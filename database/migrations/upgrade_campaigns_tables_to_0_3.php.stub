@@ -1,0 +1,35 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+/*
+ * What 0.3 adds to the tables the earlier migrations made. Published
+ * migrations already ran, so each version's changes come as a migration of
+ * their own.
+ */
+return new class extends Migration
+{
+    public function up(): void
+    {
+        // MySQL's default collations treat "josé" and "jose" as one value, so
+        // the unique address index compares bytes there instead. Addresses are
+        // stored lower-cased, so nothing else changes.
+        $binary = in_array(Schema::getConnection()->getDriverName(), ['mysql', 'mariadb'], true)
+            ? 'utf8mb4_bin'
+            : null;
+
+        // Test addresses added while the app runs, beside the configured
+        // ones (campaigns.test_addresses), which only the app's environment
+        // changes. added_by names the token or person who added one.
+        Schema::create('campaign_test_addresses', function (Blueprint $table) use ($binary): void {
+            $table->id();
+            $table->string('email', 254)->collation($binary)->unique();
+            $table->string('added_by', 255)->nullable();
+            $table->timestamps();
+        });
+    }
+};

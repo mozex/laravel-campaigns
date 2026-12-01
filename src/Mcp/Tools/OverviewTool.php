@@ -63,7 +63,7 @@ class OverviewTool extends CampaignsTool
                 'from_name' => $schema->string()->nullable()->required(),
                 'reply_to' => $schema->string()->nullable()->required(),
                 'domain' => $schema->string()->nullable()->required()->description('The marketing domain campaigns are sent from.'),
-                'test_addresses' => $schema->array()->items($schema->string())->required(),
+                'test_addresses' => $schema->array()->items($schema->string())->required()->description('Every address a test email may go to: the configured ones (campaigns.test_addresses), then any added with add_test_address.'),
                 'spam_score_check' => $schema->boolean()->required(),
                 'notes' => $schema->array()->items($schema->string())->required()->description('What is switched off or missing, in words.'),
             ]),

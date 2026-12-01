@@ -41,6 +41,7 @@ use Mozex\Campaigns\Models\SavedAudience;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\Subscription;
 use Mozex\Campaigns\Models\Template;
+use Mozex\Campaigns\Models\TestAddress;
 use Mozex\Campaigns\Models\TestSend;
 use Mozex\Campaigns\Models\Upload;
 use Mozex\Campaigns\Models\WebhookToken;
@@ -57,7 +58,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
      * The migration stubs, oldest first. A published migration has already
      * run, so a change to the tables after a release is a new stub here.
      */
-    public const MIGRATIONS = ['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_2'];
+    public const MIGRATIONS = ['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_2', 'upgrade_campaigns_tables_to_0_3'];
 
     protected string $repository = 'https://github.com/mozex/laravel-campaigns';
 
@@ -101,6 +102,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
             'campaigns.campaign' => Campaign::class,
             'campaigns.message' => CampaignMessage::class,
             'campaigns.test_send' => TestSend::class,
+            'campaigns.test_address' => TestAddress::class,
             'campaigns.provider_event' => ProviderEvent::class,
             'campaigns.api_token' => ApiToken::class,
             'campaigns.template' => Template::class,

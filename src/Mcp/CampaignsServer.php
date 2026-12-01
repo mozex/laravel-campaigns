@@ -16,6 +16,7 @@ use Mozex\Campaigns\Mcp\Resources\GuideResource;
 use Mozex\Campaigns\Mcp\Tools\AddContactsTool;
 use Mozex\Campaigns\Mcp\Tools\AddImageTool;
 use Mozex\Campaigns\Mcp\Tools\AddRevisionTool;
+use Mozex\Campaigns\Mcp\Tools\AddTestAddressTool;
 use Mozex\Campaigns\Mcp\Tools\ArchiveListTool;
 use Mozex\Campaigns\Mcp\Tools\ArchiveTemplateTool;
 use Mozex\Campaigns\Mcp\Tools\BlockContactTool;
@@ -46,6 +47,7 @@ use Mozex\Campaigns\Mcp\Tools\PauseCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\PreviewAudienceTool;
 use Mozex\Campaigns\Mcp\Tools\PreviewContactsImportTool;
 use Mozex\Campaigns\Mcp\Tools\RemoveContactsTool;
+use Mozex\Campaigns\Mcp\Tools\RemoveTestAddressTool;
 use Mozex\Campaigns\Mcp\Tools\RestoreRevisionTool;
 use Mozex\Campaigns\Mcp\Tools\ResumeCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\RunChecksTool;
@@ -121,6 +123,8 @@ class CampaignsServer extends Server
         ListAudiencesTool::class,
         SaveAudienceTool::class,
         PreviewAudienceTool::class,
+        AddTestAddressTool::class,
+        RemoveTestAddressTool::class,
         SendTestTool::class,
         GetTestSendsTool::class,
         StartCampaignTool::class,

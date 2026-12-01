@@ -19,6 +19,7 @@ use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\Rights;
 use Mozex\Campaigns\Jobs\SendTestJob;
+use Mozex\Campaigns\Mcp\Tools\AddTestAddressTool;
 use Mozex\Campaigns\Mcp\Tools\CreateCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\DuplicateCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\GetCampaignTool;
@@ -26,7 +27,9 @@ use Mozex\Campaigns\Mcp\Tools\GetPreviewLinkTool;
 use Mozex\Campaigns\Mcp\Tools\GetTestSendsTool;
 use Mozex\Campaigns\Mcp\Tools\ListAudiencesTool;
 use Mozex\Campaigns\Mcp\Tools\ListCampaignsTool;
+use Mozex\Campaigns\Mcp\Tools\OverviewTool;
 use Mozex\Campaigns\Mcp\Tools\PreviewAudienceTool;
+use Mozex\Campaigns\Mcp\Tools\RemoveTestAddressTool;
 use Mozex\Campaigns\Mcp\Tools\SaveAudienceTool;
 use Mozex\Campaigns\Mcp\Tools\SendTestTool;
 use Mozex\Campaigns\Mcp\Tools\UpdateCampaignTool;
@@ -436,7 +439,7 @@ describe('tests and previews', function (): void {
 
         Queue::assertPushed(SendTestJob::class, 2);
 
-        agent()->tool(SendTestTool::class, ['campaign' => 'march', 'addresses' => ['someone@else.com']])->assertHasErrors(['Test emails go only to the addresses in campaigns.test_addresses']);
+        agent()->tool(SendTestTool::class, ['campaign' => 'march', 'addresses' => ['someone@else.com']])->assertHasErrors(['Test emails go only to the app\'s test addresses']);
         agent()->tool(SendTestTool::class, ['template' => 'nope'])->assertHasErrors(['There is no template with the key "nope".']);
         agent()->tool(SendTestTool::class, ['template' => 'starter'])->assertHasErrors(['"starter" is a starter template, which is read-only: copy it with create_template\'s from (create_campaign\'s template takes it too), then use the copy\'s key.']);
         agent(Rights::Read)->tool(GetTestSendsTool::class, ['tests' => ['not-a-uuid']])->assertHasErrors(['tests.0']);
@@ -445,6 +448,44 @@ describe('tests and previews', function (): void {
         agent()->tool(SendTestTool::class, ['campaign' => 'march'])->assertHasErrors(['switched off']);
 
         expect(TestSend::query()->count())->toBe(2);
+    })->with('databases');
+
+    it('adds a test address the person named, which gets tests at once, and takes it off again', function (string $driver): void {
+        useDatabase($driver);
+        $this->travelTo(Carbon::parse('2026-12-01 10:00:00', 'UTC'));
+        Queue::fake([SendTestJob::class]);
+        config(['campaigns.enabled' => true, 'campaigns.test_addresses' => ['me@example.com']]);
+        app(CreateCampaignAction::class)->execute('march', 'March', EmailSource::contents([campaignEmail()]));
+
+        $added = structuredContent(agent(person: true)->tool(AddTestAddressTool::class, ['email' => ' Reviewer@Example.org '])->assertOk());
+        $again = structuredContent(agent()->tool(AddTestAddressTool::class, ['email' => 'reviewer@example.org'])->assertOk());
+        $configured = structuredContent(agent()->tool(AddTestAddressTool::class, ['email' => 'ME@example.com'])->assertOk());
+        $sent = structuredContent(agent()->tool(SendTestTool::class, ['campaign' => 'march'])->assertOk());
+        $overview = structuredContent(agent(Rights::Read)->tool(OverviewTool::class)->assertOk());
+
+        expect($added)->toBe([
+            'changed' => true,
+            'test_addresses' => ['me@example.com', 'reviewer@example.org'],
+            'test_addresses_added' => [['email' => 'reviewer@example.org', 'added_by' => 'Ann Agent', 'added_at' => '2026-12-01T10:00:00+00:00']],
+            'notes' => [],
+        ])
+            ->and($again['changed'])->toBeFalse()
+            ->and($configured['changed'])->toBeFalse()
+            ->and($configured['test_addresses_added'])->toHaveCount(1)
+            ->and(array_column($sent['tests'], 'email'))->toBe(['me@example.com', 'reviewer@example.org'])
+            ->and($overview['sending']['test_addresses'])->toBe(['me@example.com', 'reviewer@example.org']);
+
+        $removed = structuredContent(agent()->tool(RemoveTestAddressTool::class, ['email' => 'REVIEWER@example.org'])->assertOk());
+        $kept = structuredContent(agent()->tool(RemoveTestAddressTool::class, ['email' => 'me@example.com'])->assertOk());
+
+        expect($removed)->toBe(['changed' => true, 'test_addresses' => ['me@example.com'], 'test_addresses_added' => [], 'notes' => []])
+            ->and($kept['changed'])->toBeFalse()
+            ->and($kept['notes'])->toBe(['The address stays a test address: it is one of the configured ones (campaigns.test_addresses), which only a change to the app\'s settings removes.']);
+
+        agent()->tool(SendTestTool::class, ['campaign' => 'march', 'addresses' => ['reviewer@example.org']])->assertHasErrors(['1 of the addresses given is not among them']);
+        agent()->tool(AddTestAddressTool::class, ['email' => 'not an address'])->assertHasErrors(['not an email address']);
+        agent(Rights::Read)->tool(AddTestAddressTool::class, ['email' => 'reader@example.org'])->assertNotRegistered();
+        agent(Rights::Read)->tool(RemoveTestAddressTool::class, ['email' => 'me@example.com'])->assertNotRegistered();
     })->with('databases');
 
     it('says when the provider reported a test delivered, which proves its feedback reaches the app', function (): void {

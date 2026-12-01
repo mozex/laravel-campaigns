@@ -6,6 +6,7 @@ use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Mozex\Campaigns\Actions\AddTestAddressAction;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Contracts\Drivers\ChecksSetup;
 use Mozex\Campaigns\Contracts\Drivers\ReadsEvents;
@@ -22,6 +23,7 @@ use Mozex\Campaigns\Models\ApiToken;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\Subscriber;
+use Mozex\Campaigns\Models\TestAddress;
 use Mozex\Campaigns\Reports\DomainSummary;
 use Mozex\Campaigns\Reports\GmailReading;
 use Mozex\Campaigns\Reports\Overview;
@@ -198,6 +200,12 @@ it('stays under the answer limit with every column at its longest', function (st
     config(['campaigns.driver' => $name, 'campaigns.enabled' => false, 'campaigns.test_addresses' => [], 'campaigns.alert_address' => null]);
     cache()->put(WebhookController::refusedMark($name), true, 86400);
 
+    // Every test address an agent may add, each at the longest an address
+    // can be: they cost more than the note their absence gives.
+    foreach (range(1, AddTestAddressAction::MAX) as $n) {
+        TestAddress::factory()->create(['email' => str_pad("r{$n}-", 64, 'r').'@'.str_repeat('d', 63).'.'.str_repeat('d', 63).'.'.str_repeat('d', 57).'.com']);
+    }
+
     foreach (range(0, DomainSummary::DAYS - 1) as $day) {
         $driver->count(now()->utc()->subDays($day)->toDateString(), array_fill_keys(DomainMetrics::COUNTS, 1_000_000_000));
     }
@@ -229,8 +237,9 @@ it('stays under the answer limit with every column at its longest', function (st
         ->assertOk()
         ->assertHasNoErrors());
 
-    expect($content['sending']['notes'])->toHaveCount(6)
+    expect($content['sending']['notes'])->toHaveCount(5)
         ->and($content['sending']['notes'][0])->toContain('reached its webhook route')
+        ->and($content['sending']['test_addresses'])->toHaveCount(AddTestAddressAction::MAX)
         ->and($content['domain']['provider']['days'])->toHaveCount(DomainSummary::DAYS)
         ->and($content['domain']['gmail']['warning'])->toContain('stop line')
         ->and($content['domain']['gmail']['compliance']['subdomain']['requirements'])->toHaveCount(GmailReading::REQUIREMENTS)

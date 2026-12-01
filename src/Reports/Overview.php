@@ -209,7 +209,7 @@ class Overview
         }
 
         if ($testAddresses === []) {
-            $notes[] = 'No test addresses are set (campaigns.test_addresses), so no test email can go out.';
+            $notes[] = 'No test addresses are set (campaigns.test_addresses) or added (add_test_address), so no test email can go out.';
         }
 
         if (! filled(config('campaigns.alert_address'))) {

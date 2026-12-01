@@ -19,7 +19,7 @@ use Mozex\Campaigns\Models\TestSend;
 
 #[Name('send_test')]
 #[Title('Send a test email')]
-#[Description('Queues test emails of a template\'s or a campaign\'s email to the app\'s test addresses (campaigns.test_addresses, which the overview lists) and nowhere else: one per address and language, at most '.SendTestAction::MAX.' a call, in the default language unless locales are given. A draft\'s test is its current email; a started campaign\'s is the frozen one it sends, UTM tags and all. Tests carry their own tag and never count in a campaign\'s numbers, and their links open the real pages while changing nothing. Read whether each went out with get_test_sends. Refused while sending is switched off.')]
+#[Description('Queues test emails of a template\'s or a campaign\'s email to the app\'s test addresses (the configured ones and any added with add_test_address, which the overview lists) and nowhere else: one per address and language, at most '.SendTestAction::MAX.' a call, in the default language unless locales are given. A draft\'s test is its current email; a started campaign\'s is the frozen one it sends, UTM tags and all. Tests carry their own tag and never count in a campaign\'s numbers, and their links open the real pages while changing nothing. Read whether each went out with get_test_sends. Refused while sending is switched off.')]
 #[IsOpenWorld]
 #[IsDestructive(false)]
 class SendTestTool extends CampaignsTool
@@ -32,7 +32,7 @@ class SendTestTool extends CampaignsTool
     {
         return [
             ...static::ownerInput($schema),
-            'addresses' => $schema->array()->items($schema->string())->description('Some of the test addresses; all of them by default.'),
+            'addresses' => $schema->array()->items($schema->string())->description('Some of the test addresses; all of them by default. Name them, so the person asked to approve sees who gets the email.'),
             'locales' => $schema->array()->items($schema->string())->description('The languages to send, like ["en", "fr"]; the default language by default.'),
         ];
     }

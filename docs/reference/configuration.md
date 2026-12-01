@@ -29,7 +29,7 @@ weight: 1
 | `postal_address` | `CAMPAIGNS_POSTAL_ADDRESS` | none | shown in the footer |
 | `privacy_url` | `CAMPAIGNS_PRIVACY_URL` | none | linked in the footer |
 | `alert_address` | `CAMPAIGNS_ALERT_ADDRESS` | none | gets the alert mail |
-| `test_addresses` | `CAMPAIGNS_TEST_ADDRESSES` | none | the only addresses test emails may go to, comma-separated |
+| `test_addresses` | `CAMPAIGNS_TEST_ADDRESSES` | none | addresses test emails may go to, comma-separated; an agent can add up to 10 more with `add_test_address` |
 | `locale` | `CAMPAIGNS_LOCALE` | `app.locale` | the language every email must have |
 | `utm.source`, `utm.medium`, `utm.hosts` | | `newsletter`, `email`, your app's hosts | the UTM tags added to links to your own sites when a campaign starts |
 

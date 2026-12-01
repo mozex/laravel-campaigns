@@ -27,6 +27,7 @@ use Mozex\Campaigns\Jobs\SendTestJob;
 use Mozex\Campaigns\Mcp\Tools\AddContactsTool;
 use Mozex\Campaigns\Mcp\Tools\AddImageTool;
 use Mozex\Campaigns\Mcp\Tools\AddRevisionTool;
+use Mozex\Campaigns\Mcp\Tools\AddTestAddressTool;
 use Mozex\Campaigns\Mcp\Tools\ArchiveListTool;
 use Mozex\Campaigns\Mcp\Tools\ArchiveTemplateTool;
 use Mozex\Campaigns\Mcp\Tools\BlockContactTool;
@@ -57,6 +58,7 @@ use Mozex\Campaigns\Mcp\Tools\PauseCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\PreviewAudienceTool;
 use Mozex\Campaigns\Mcp\Tools\PreviewContactsImportTool;
 use Mozex\Campaigns\Mcp\Tools\RemoveContactsTool;
+use Mozex\Campaigns\Mcp\Tools\RemoveTestAddressTool;
 use Mozex\Campaigns\Mcp\Tools\RestoreRevisionTool;
 use Mozex\Campaigns\Mcp\Tools\ResumeCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\RunChecksTool;
@@ -358,6 +360,8 @@ it('answers every tool within its output schema, through a template\'s checks an
     answered(ListAudiencesTool::class);
     answered(ListAssetsTool::class);
 
+    answered(AddTestAddressTool::class, ['email' => 'reviewer@example.org']);
+    answered(RemoveTestAddressTool::class, ['email' => 'me@example.com']);
     $tests = answered(SendTestTool::class, ['campaign' => 'march', 'addresses' => ['me@example.com'], 'locales' => ['en', 'fr']]);
     fakeDriver()->failNext(new SendFailed(SendFailure::Rejected, 'The server refused the address.', 550));
     workQueued(SendTestJob::class);

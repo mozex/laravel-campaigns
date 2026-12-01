@@ -63,7 +63,7 @@ class SendTestJob implements ShouldQueue
         }
 
         if (! TestAddresses::allows($test->email)) {
-            $this->markFailed($test, 'The address is no longer one of the test addresses (campaigns.test_addresses).', claimed: false);
+            $this->markFailed($test, 'The address is no longer one of the test addresses.', claimed: false);
 
             return;
         }

@@ -6,6 +6,7 @@ namespace Mozex\Campaigns;
 
 use Mozex\Campaigns\Contracts\CampaignDriver;
 use Mozex\Campaigns\Contracts\ListSource;
+use Mozex\Campaigns\Enums\BlockReason;
 use Mozex\Campaigns\Enums\UploadPurpose;
 use Mozex\Campaigns\Imports\ImportedContact;
 use Mozex\Campaigns\Templates\StarterTemplates;
@@ -166,7 +167,22 @@ class CampaignsException extends RuntimeException
 
     public static function testAddressesNotConfigured(): self
     {
-        return new self('No test addresses are configured (campaigns.test_addresses, CAMPAIGNS_TEST_ADDRESSES), so no test email can go out.');
+        return new self('No test addresses are configured (campaigns.test_addresses, CAMPAIGNS_TEST_ADDRESSES) or added, so no test email can go out.');
+    }
+
+    public static function blockedTestAddress(BlockReason $reason): self
+    {
+        return new self("That address is blocked ({$reason->value}), so it can't be a test address: mail to it would bounce or reach someone who reported it as spam. Unblock it first if the block was a mistake.");
+    }
+
+    public static function testAddressNotPlain(): self
+    {
+        return new self('A test address can\'t hold a quote, a backslash or a control character.');
+    }
+
+    public static function tooManyTestAddresses(int $max): self
+    {
+        return new self("{$max} test addresses are already added, the most there may be: remove one before adding another.");
     }
 
     /**
@@ -175,7 +191,7 @@ class CampaignsException extends RuntimeException
      */
     public static function notTestAddresses(int $refused): self
     {
-        return new self("Test emails go only to the addresses in campaigns.test_addresses, and {$refused} of the addresses given ".($refused === 1 ? 'is' : 'are').' not among them.');
+        return new self("Test emails go only to the app's test addresses (campaigns.test_addresses and those added), and {$refused} of the addresses given ".($refused === 1 ? 'is' : 'are').' not among them.');
     }
 
     public static function tooManyTestSends(int $max): self

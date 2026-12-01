@@ -55,7 +55,7 @@ it('publishes each migration once, in the order they run', function (): void {
         CampaignsServiceProvider::MIGRATIONS,
     );
 
-    expect(CampaignsServiceProvider::MIGRATIONS)->toBe(['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_2']);
+    expect(CampaignsServiceProvider::MIGRATIONS)->toBe(['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_2', 'upgrade_campaigns_tables_to_0_3']);
 
     foreach (CampaignsServiceProvider::MIGRATIONS as $index => $name) {
         expect($published[$index])->toHaveCount(1)
@@ -64,23 +64,28 @@ it('publishes each migration once, in the order they run', function (): void {
     }
 
     // The timestamp prefix sets the order an app's migrator runs them in.
-    expect(strcmp(basename($published[0][0]), basename($published[1][0])))->toBeLessThan(0);
+    foreach (array_slice($published, 1) as $index => $later) {
+        expect(strcmp(basename($published[$index][0]), basename($later[0])))->toBeLessThan(0);
+    }
 });
 
-it('publishes only the new migration beside the one an earlier version published', function (): void {
+it('publishes only the new migration beside the ones an earlier version published', function (): void {
     $earlier = app()->databasePath('migrations/2026_01_01_000000_create_campaigns_tables.php');
+    $previous = app()->databasePath('migrations/2026_02_01_000000_upgrade_campaigns_tables_to_0_2.php');
     file_put_contents($earlier, '<?php // published by an earlier version');
+    file_put_contents($previous, '<?php // published by the version before');
 
     // The provider reads the app's migrations when it boots.
     $this->refreshApplication();
     $this->artisan('campaigns:install')->expectsConfirmation(STAR_QUESTION, 'no')->assertSuccessful();
 
-    $upgrade = glob($this->app->databasePath('migrations/*_upgrade_campaigns_tables_to_0_2.php')) ?: [];
+    $upgrade = glob($this->app->databasePath('migrations/*_upgrade_campaigns_tables_to_0_3.php')) ?: [];
 
     expect(glob($this->app->databasePath('migrations/*_create_campaigns_tables.php')))->toBe([$earlier])
-        ->and(file_get_contents($earlier))->toBe('<?php // published by an earlier version')
+        ->and(glob($this->app->databasePath('migrations/*_upgrade_campaigns_tables_to_0_2.php')))->toBe([$previous])
+        ->and(file_get_contents($previous))->toBe('<?php // published by the version before')
         ->and($upgrade)->toHaveCount(1)
-        ->and(strcmp(basename($earlier), basename($upgrade[0])))->toBeLessThan(0);
+        ->and(strcmp(basename($previous), basename($upgrade[0])))->toBeLessThan(0);
 });
 
 it('leaves an existing config file alone', function (): void {

@@ -3,7 +3,7 @@ title: The MCP Server
 weight: 1
 ---
 
-The server has 48 tools. Each one calls a package action and holds no logic of its own, so a screen you build later can call the same actions and get the same answers and refusals. [Connecting Agents](../getting-started/connecting-agents.md) covers signing in.
+The server has 50 tools. Each one calls a package action and holds no logic of its own, so a screen you build later can call the same actions and get the same answers and refusals. [Connecting Agents](../getting-started/connecting-agents.md) covers signing in.
 
 ## Rights
 
@@ -57,6 +57,8 @@ Tools marked "asks" carry the `anthropic/requiresUserInteraction` flag, so Claud
 | `create_campaign`, `update_campaign`, `duplicate_campaign` | W | a draft from a template, an upload or inline content; its settings; a copy |
 | `list_audiences`, `save_audience` | R, W | your named audiences and saved ones; save a set of filters under a name |
 | `preview_audience` | R | how many a campaign would reach, who was dropped and why, and the breakdowns |
+| `add_test_address` | W, asks | an address test emails may go to, beside the configured ones, up to 10 |
+| `remove_test_address` | W | take an added test address off |
 | `send_test` | W, asks | the email to the app's test addresses |
 | `get_test_sends` | R | whether each test went, and when the service reported it delivered |
 

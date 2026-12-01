@@ -146,9 +146,11 @@ return [
     'alert_address' => env('CAMPAIGNS_ALERT_ADDRESS'),
 
     /*
-     * The only addresses a test email may go to, comma-separated in the
-     * environment. Default: none, so no test email goes out until you list
-     * one.
+     * The addresses a test email may go to, comma-separated in the
+     * environment. An agent can add up to 10 more while the app runs, each
+     * one approved by the person it works for, and take them off again;
+     * these stay until the environment changes. Default: none, so no test
+     * email goes out until you list or add one.
      */
     'test_addresses' => array_values(array_filter(array_map(
         'trim',

@@ -7,6 +7,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 use Laravel\Mcp\Server\Transport\FakeTransporter;
 use Mozex\Campaigns\Enums\Rights;
 use Mozex\Campaigns\Mcp\CampaignsServer;
+use Mozex\Campaigns\Mcp\Tools\AddTestAddressTool;
 use Mozex\Campaigns\Mcp\Tools\ArchiveListTool;
 use Mozex\Campaigns\Mcp\Tools\ArchiveTemplateTool;
 use Mozex\Campaigns\Mcp\Tools\CampaignsTool;
@@ -117,6 +118,7 @@ it('asks the person before exactly the risky calls', function (): void {
     sort($asking);
 
     expect($asking)->toBe([
+        AddTestAddressTool::class,
         ArchiveListTool::class,
         ArchiveTemplateTool::class,
         ResumeCampaignTool::class,
