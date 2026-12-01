@@ -146,3 +146,18 @@ it('sends no more tests to an added address once it is blocked', function (): vo
         ->and(TestAddress::query()->pluck('email')->all())->toBe(['reviewer@example.org'])
         ->and(fn () => app(SendTestAction::class)->execute($campaign, ['reviewer@example.org']))->toThrow(CampaignsException::class, '1 of the addresses given is not among them');
 });
+
+it('reads the added addresses with none of them among the query\'s bindings', function (): void {
+    // The send job reads them outside any scrubbing, and a database
+    // error's message carries its bindings.
+    TestAddress::factory()->create(['email' => 'reviewer@example.org']);
+    app(BlockAction::class)->execute(Subscriber::forEmail('blocked@example.org'), BlockReason::Manual, new ConsentContext('system'));
+    TestAddress::factory()->create(['email' => 'blocked@example.org']);
+
+    DB::enableQueryLog();
+    $added = TestAddresses::added();
+    $bindings = array_merge(...array_column(DB::getQueryLog(), 'bindings'));
+
+    expect($added)->toBe(['reviewer@example.org'])
+        ->and(array_filter($bindings, fn (mixed $binding): bool => is_string($binding) && str_contains($binding, '@')))->toBe([]);
+});

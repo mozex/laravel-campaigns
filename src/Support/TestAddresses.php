@@ -63,16 +63,31 @@ class TestAddresses
      */
     public static function added(): array
     {
-        /** @var list<string> $added */
-        $added = array_values(TestAddress::query()->orderBy('id')->limit(AddTestAddressAction::MAX)->pluck('email')->all());
+        // One query whose only binding is the limit: the send job reads it
+        // outside any scrubbing, and a database error's message carries
+        // its bindings.
+        $blocked = Subscriber::query()
+            ->selectRaw('1')
+            ->whereColumn((new Subscriber)->qualifyColumn('email'), (new TestAddress)->qualifyColumn('email'))
+            ->whereNotNull('blocked_at');
 
-        if ($added === []) {
-            return [];
+        $rows = TestAddress::query()
+            ->select('email')
+            ->selectSub($blocked, 'blocked')
+            ->orderBy('id')
+            ->limit(AddTestAddressAction::MAX)
+            ->toBase()
+            ->get();
+
+        $added = [];
+
+        foreach ($rows as $row) {
+            if ($row->blocked === null) {
+                $added[] = (string) $row->email;
+            }
         }
 
-        $blocked = Subscriber::query()->whereIn('email', $added)->whereNotNull('blocked_at')->pluck('email')->all();
-
-        return array_values(array_diff($added, $blocked));
+        return $added;
     }
 
     public static function allows(string $address): bool
