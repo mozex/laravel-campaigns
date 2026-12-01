@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Mozex\Campaigns\Actions\AddTestAddressAction;
 use Mozex\Campaigns\Actions\BlockAction;
@@ -17,7 +18,6 @@ use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\TestAddress;
 use Mozex\Campaigns\Sending\OutgoingMessage;
 use Mozex\Campaigns\Support\ConsentContext;
-use Mozex\Campaigns\Support\Rows;
 use Mozex\Campaigns\Support\TestAddresses;
 
 beforeEach(function (): void {
@@ -100,20 +100,49 @@ it('reads only the first addresses added when two adds at once passed the most',
         ->and(TestAddresses::allows('reviewer9@example.org'))->toBeTrue();
 });
 
-it('keeps addresses apart that differ only in an accent, and finds a row another request made first', function (string $driver): void {
+it('keeps addresses apart that differ only in an accent', function (string $driver): void {
     useDatabase($driver);
     config()->set('campaigns.test_addresses', []);
 
-    $made = app(AddTestAddressAction::class)->execute('josé@example.org');
-    $plain = app(AddTestAddressAction::class)->execute('jose@example.org');
-
-    // Another request's row, made after this one read the list.
-    $existing = Rows::firstOrCreate(TestAddress::query(), ['email' => 'jose@example.org']);
-
-    expect($made)->toBeTrue()
-        ->and($plain)->toBeTrue()
-        ->and($existing->wasRecentlyCreated)->toBeFalse()
+    expect(app(AddTestAddressAction::class)->execute('josé@example.org'))->toBeTrue()
+        ->and(app(AddTestAddressAction::class)->execute('jose@example.org'))->toBeTrue()
         ->and(TestAddresses::added())->toBe(['josé@example.org', 'jose@example.org'])
         ->and(app(RemoveTestAddressAction::class)->execute('JOSÉ@example.org'))->toBeTrue()
         ->and(TestAddresses::added())->toBe(['jose@example.org']);
 })->with('databases');
+
+it('answers that nothing changed when another request added the same address first', function (string $driver): void {
+    useDatabase($driver);
+    $raced = false;
+
+    // A second connection to the same database stands in for the other
+    // request, committing after this one read the list, just before its
+    // own insert.
+    config()->set('database.connections.other', config("database.connections.{$driver}"));
+
+    TestAddress::creating(function () use (&$raced): void {
+        if (! $raced) {
+            $raced = true;
+            DB::connection('other')->table('campaign_test_addresses')->insert(['email' => 'race@example.org', 'added_by' => 'other', 'created_at' => now(), 'updated_at' => now()]);
+        }
+    });
+
+    expect(app(AddTestAddressAction::class)->execute('race@example.org', 'this one'))->toBeFalse()
+        ->and(TestAddress::query()->pluck('added_by', 'email')->all())->toBe(['race@example.org' => 'other']);
+})->with(['mysql', 'pgsql']);
+
+it('sends no more tests to an added address once it is blocked', function (): void {
+    $campaign = Campaign::factory()->create();
+    Revision::factory()->of($campaign)->withContent('en')->create();
+    app(AddTestAddressAction::class)->execute('reviewer@example.org');
+
+    Queue::fake();
+    [, $queued] = app(SendTestAction::class)->execute($campaign);
+    app(BlockAction::class)->execute(Subscriber::forEmail('reviewer@example.org'), BlockReason::Complaint, new ConsentContext('webhook'));
+    app()->call([new SendTestJob($queued->id), 'handle']);
+
+    expect(TestAddresses::configured())->toBe(['owner@example.com'])
+        ->and($queued->fresh()->failure)->toContain('no longer one of the test addresses')
+        ->and(TestAddress::query()->pluck('email')->all())->toBe(['reviewer@example.org'])
+        ->and(fn () => app(SendTestAction::class)->execute($campaign, ['reviewer@example.org']))->toThrow(CampaignsException::class, '1 of the addresses given is not among them');
+});

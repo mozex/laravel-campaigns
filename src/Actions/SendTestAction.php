@@ -19,7 +19,8 @@ use Mozex\Campaigns\Support\TestAddresses;
 
 /**
  * Queues test emails of a campaign's or a template's email to the app's
- * test addresses (campaigns.test_addresses) and nowhere else: one per
+ * test addresses (TestAddresses::configured(): campaigns.test_addresses
+ * and those added with AddTestAddressAction) and nowhere else: one per
  * address and language. A draft campaign's test is its current revision; a
  * started one's is the revision it froze, UTM tags and all. Each test keeps
  * the revision it was made of, and its job makes the links' token, so the

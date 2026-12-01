@@ -94,7 +94,7 @@ CAMPAIGNS_TEST_ADDRESSES=you@example.com,colleague@example.com
 
 - The From address must be on the sending domain. Replies can go anywhere someone reads them.
 - The postal address and privacy link appear in every email's footer. Some laws require the address (the US CAN-SPAM Act among them), and mailbox providers and sending services ask for the link. Check what yours ask for.
-- Test emails go only to the test addresses: these, and up to 10 more an agent adds while the app runs, each approved by you. Until there's one, no test email goes out.
+- Test emails go only to the test addresses: these, and up to 10 more an agent adds while the app runs, which Claude Code asks you about first (in other clients, the agent is told to ask). Until there's one, no test email goes out.
 - On your own machine, any postal address and privacy link will do. The pre-send checks report the privacy link only: `privacy_link` fails while `CAMPAIGNS_PRIVACY_URL` is unset, and `links` while the address doesn't answer.
 
 Every link the package puts in an email (unsubscribe, confirmation, the web version, tracked links) starts with `CAMPAIGNS_URL`, which defaults to `APP_URL`, and must be https in production: mail apps' one-click unsubscribe takes only an https address. Mail already delivered keeps pointing there, so that host must keep answering those links for as long as the mail exists. Nothing refuses an http address, so on your own machine an app served over plain http (`php artisan serve`) sends and tracks test emails, but can't use images, which must be https ([below](#store-email-images)).

@@ -147,8 +147,9 @@ return [
 
     /*
      * The addresses a test email may go to, comma-separated in the
-     * environment. An agent can add up to 10 more while the app runs, each
-     * one approved by the person it works for, and take them off again;
+     * environment. An agent can add up to 10 more while the app runs (Claude
+     * Code asks the person first; other clients rely on the agent asking)
+     * and take them off again;
      * these stay until the environment changes. Default: none, so no test
      * email goes out until you list or add one.
      */

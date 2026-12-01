@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mozex\Campaigns\Support;
 
 use Mozex\Campaigns\Actions\AddTestAddressAction;
+use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\TestAddress;
 
 /**
@@ -53,14 +54,25 @@ class TestAddresses
     }
 
     /**
-     * The addresses added while the app runs, oldest first: at most
-     * AddTestAddressAction::MAX, which two adds at once may pass.
+     * The addresses added while the app runs, oldest first: the first
+     * AddTestAddressAction::MAX rows, which two adds at once may pass, less
+     * any blocked since it was added (a bounce, a spam report), since a test
+     * email's own feedback never blocks it.
      *
      * @return list<string>
      */
     public static function added(): array
     {
-        return array_values(TestAddress::query()->orderBy('id')->limit(AddTestAddressAction::MAX)->pluck('email')->all());
+        /** @var list<string> $added */
+        $added = array_values(TestAddress::query()->orderBy('id')->limit(AddTestAddressAction::MAX)->pluck('email')->all());
+
+        if ($added === []) {
+            return [];
+        }
+
+        $blocked = Subscriber::query()->whereIn('email', $added)->whereNotNull('blocked_at')->pluck('email')->all();
+
+        return array_values(array_diff($added, $blocked));
     }
 
     public static function allows(string $address): bool
