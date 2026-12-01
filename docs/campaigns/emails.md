@@ -74,7 +74,7 @@ A revision that breaks any of these is refused, with every problem listed in one
 
 ## Previews and test emails
 
-`get_preview_link` makes a link, good for a week, to a page showing the email at 600 and 375 pixels wide with made-up details, its plain text and its latest checks. Nothing in the email can run there, and its links open the real pages without changing anything, so the link is safe to pass around. Each frame is a screen tall, so the page also links the email on a page of its own at its full length, under the same rules; the tool answers that address as `email_url`, for an agent's full-page screenshot.
+`get_preview_link` makes a link, good for a week, to a page showing the email at 600 and 375 pixels wide with made-up details, its plain text and its latest checks. Nothing in the email can run there, and its links open the real pages without changing anything, so the link is safe to pass around. Each frame is a screen tall, so the page also links the email on a page of its own at its full length, under the same rules; the tool answers that address as `email_url`, for an agent's full-page screenshot. That page is a document of its own, as in a mail app that opens the email whole, so its doctype decides how it lays out, while the frames always lay out in standards mode: an email without a doctype can differ slightly between the two.
 
 `send_test` sends the email to `campaigns.test_addresses` only, one per address and language, at most 25 a call. A draft's test is its current revision; a started campaign's is the frozen one it sends. With Mailgun, test emails carry their own tag, so its numbers never mix them with a campaign's.
 

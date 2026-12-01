@@ -52,7 +52,7 @@ The package keeps addresses out of its own exception messages and reports, and n
 An email an agent uploads is shown on your app's own domain in three places, each locked down so nothing in it can run:
 
 - **The web version** (`/campaigns/v/...`) answers with a `sandbox` Content-Security-Policy: no scripts, no same-origin access, no forms.
-- **The preview page** shows the email inside `<iframe sandbox srcdoc>` frames under a policy that allows no script, filled only with made-up details, never a real subscriber's.
+- **The preview page** shows the email inside `<iframe sandbox srcdoc>` frames under a policy that allows no script, filled only with made-up details, never a real subscriber's. With `email=1`, the same signed link answers the email alone as a page of its own under that policy, whose `sandbox` gives it no scripts and no same-origin access, as the web version has.
 - **Downloads** are always attachments (`Content-Disposition: attachment`, `nosniff`), never pages.
 
 SVG images are refused, since an SVG can carry script, and an image's type comes from its bytes, never its name.

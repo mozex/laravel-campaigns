@@ -76,6 +76,21 @@ it('refuses bytes that are neither a zip nor HTML in UTF-8 before reading them',
     'a zip whose email isn\'t UTF-8' => [fn (): string => zipOf(['email.html' => "<title>Caf\xE9</title>", 'email.txt' => "a\0b"]), '"email.html" isn\'t UTF-8 text'],
 ]);
 
+it('names only the refused file, never its text file as alone', function (): void {
+    try {
+        EmailArchive::fromBytes(zipOf(['email.html' => "<p>Caf\xE9</p>", 'email.txt' => 'Hi', 'translations/fr.html' => str_repeat('x', EmailArchive::MAX_DOCUMENT + 1), 'translations/fr.txt' => 'Salut']));
+    } catch (CampaignsException $exception) {
+        expect($exception->getMessage())
+            ->toContain('"email.html" isn\'t UTF-8 text.')
+            ->toContain('"translations/fr.html" is over 1 MB.')
+            ->not->toContain('has no HTML file beside it');
+
+        return;
+    }
+
+    $this->fail('The zip was not refused.');
+});
+
 it('reads HTML without its byte order mark, and HTML holding "ustar" where a tar has it', function (): void {
     $ustar = str_repeat('<!-- -->', 32).'mustard<p>Hi</p>';
 

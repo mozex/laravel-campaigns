@@ -143,8 +143,8 @@ Agents run campaigns through the server's tools, never through app code, and the
 1. `get_overview`: whether sending is on, the sender, the lists with their counts, the sending domain's standing, the readings and what's switched off (`sending.notes`).
 2. `get_guide` and the app's resources it names. A brand guide holds the owner's voice: go through it with them before the first campaign.
 3. The email: `list_templates` and `get_template`, or a file sent through `create_upload_link`, then `create_campaign` (without lists, it takes the default lists).
-4. `get_preview_link`, `run_checks` and `get_check_results`, then `send_test` and `get_test_sends`.
-5. `preview_audience` for the count, the person's approval of that count and the pace, then `start_campaign`.
+4. `get_preview_link`, then `send_test` and `get_test_sends`.
+5. `preview_audience` for the count, `run_checks` and `get_check_results`, `get_overview` again for the domain's standing, the person's approval of the count and the pace, then `start_campaign`.
 6. `get_campaign_status` and `get_campaign_report` while it sends; `pause_campaign` the moment something looks wrong.
 
 What an email may hold (placeholders, the unsubscribe link, https images, the 90 KB limit) is in the docs' `campaigns/emails.md`.

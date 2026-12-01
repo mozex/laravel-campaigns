@@ -175,6 +175,9 @@ readonly class EmailArchive
         $documents = [];
         $images = [];
         $seen = [];
+        // The HTML and text files the zip names, read or refused, so one
+        // refused file never reads as missing beside the other.
+        $named = [];
         $unpacked = 0;
 
         foreach ($entries as $name => $index) {
@@ -194,6 +197,10 @@ readonly class EmailArchive
                 $problems[] = static::shown($path).' is not expected: a zip holds email.html, an optional email.txt, translations/<locale>.html and .txt, and an images folder.';
 
                 continue;
+            }
+
+            if ($kind === 'document') {
+                $named[$path] = true;
             }
 
             $limit = $kind === 'image' ? (int) config('campaigns.assets.max_size') : static::MAX_DOCUMENT;
@@ -239,14 +246,14 @@ readonly class EmailArchive
 
         $default = strtolower(str_replace('-', '_', Locales::default()));
 
-        foreach (array_keys($documents) as $path) {
+        foreach (array_keys($named) as $path) {
             if (strtolower(str_replace('-', '_', $path)) === "translations/{$default}.html") {
                 $problems[] = "{$path} is in ".Locales::default().', the language email.html is in: leave one of them out.';
             }
 
             // A text file goes with the HTML file of its name; alone, it
             // would be dropped without a word.
-            if (str_ends_with($path, '.txt') && ! isset($documents[substr($path, 0, -strlen('.txt')).'.html'])) {
+            if (str_ends_with($path, '.txt') && ! isset($named[substr($path, 0, -strlen('.txt')).'.html'])) {
                 $problems[] = static::shown($path).' has no HTML file beside it of the same name.';
             }
         }
