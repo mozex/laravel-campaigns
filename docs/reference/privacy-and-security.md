@@ -10,6 +10,7 @@ weight: 6
 - **Campaign messages:** one row per recipient with the address it went to, so a report and an old email's unsubscribe link keep working.
 - **Provider events:** what the sending service reported (delivered, bounced, complained) and the opens and clicks the package's own pixel and links recorded, without the address, the IP or the browser: an open or a click keeps only whether a machine made it. A clicked link keeps no part that holds an address or a link token. Events go after `campaigns.event_retention_days` (180), once their campaign's report is kept.
 - **Tracked links:** one row per address a campaign's links lead to, kept for good so an old email's links keep working. They hold the email's addresses as written, never a recipient's.
+- **Test addresses:** the ones an agent adds with `add_test_address`, each with the name of the token or person who added it, until someone removes it with `remove_test_address`.
 - **Tokens:** MCP tokens and the tokens in an email's links are stored as SHA-256 hashes; the raw value exists only in the email or the command output that carries it.
 
 ## Forgetting someone
