@@ -2,6 +2,22 @@
 
 All notable changes to `laravel-campaigns` will be documented in this file.
 
+## 0.2.4 - 2026-12-01
+
+### What's Changed
+
+* An uploaded email that is neither a zip nor UTF-8 HTML is now refused with a message saying what it is and what to send instead. A tar archive named `email.zip` (GNU tar ignores `-a`, and it's the `tar` in Git Bash on Windows) used to be read as one HTML file and failed the tool with an internal error. HTML saved as UTF-16 or in another encoding is refused the same way, inside a zip too, and a UTF-8 byte order mark is dropped.
+* An HTML attribute named only in digits (`<p 7>`, `<td 0="">`) no longer breaks the uploads, revisions and checks that read an email's images, and a zip entry named only in digits is refused by name instead of failing the upload.
+* Campaign and test emails carry a `List-Id` header naming the From address's domain (`<campaigns.news.example.com>` for mail from `news.example.com`), one for all of an app's campaigns from that domain. The pre-send spam check scores it too, and a custom driver that sends `OutgoingMessage::headers()` sends it.
+* `get_preview_link` answers `email_url`: the email alone on a page of its own at its full length, for a full-page screenshot at 600 or 375 pixels wide. The preview page links it for each language.
+* The Laravel Boost skill has a "Running a campaign" section with the order an agent calls the tools in, so a session in the app can plan a campaign before anyone signs a client in to the server.
+* The agent guide's workflow starts with the app's resources and tells the agent to say where a request differs from a brand guide. Its advice for zipping without a `zip` command puts `python -m zipfile` first, warns about Git Bash's GNU tar, and says how to check a zip.
+* `{{footer}}`'s description says the privacy link and postal address appear only where they're set. The docs now describe the start, resume and speed-up readings as the latest ones, each kept up to an hour with its `read_at`.
+
+Update with `composer update mozex/laravel-campaigns`; there's nothing to publish or migrate.
+
+**Full Changelog**: https://github.com/mozex/laravel-campaigns/compare/0.2.3...0.2.4
+
 ## 0.2.3 - 2026-11-26
 
 ### What's Changed
