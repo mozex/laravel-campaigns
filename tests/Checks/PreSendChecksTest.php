@@ -101,6 +101,7 @@ it('scores a campaign\'s email from the campaign\'s sender, with the headers a s
         ->and($sent)->toContain('Reply-To: help@example.com')
         ->and($sent)->toContain('List-Unsubscribe: '.$headers['List-Unsubscribe'])
         ->and($sent)->toContain('List-Unsubscribe-Post: '.$headers['List-Unsubscribe-Post'])
+        ->and($sent)->toContain('List-Id: <campaigns.news.example.com>')
         ->and($sent)->not->toContain('news@news.example.com');
 });
 

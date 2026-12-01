@@ -45,6 +45,7 @@ class MessageComposer
         $isTest = $email instanceof TestSend;
         $trackOpens = ($campaign === null || $campaign->track_opens) && ! $this->opensUntracked($subscriber);
         $trackClicks = $campaign === null || $campaign->track_clicks;
+        $fromEmail = $campaign === null ? $this->appSender() : $campaign->from_email;
 
         // A campaign's rows were made as it started; a test's revision gets
         // them the first time one of its emails is composed.
@@ -57,7 +58,7 @@ class MessageComposer
         return new OutgoingMessage(
             uuid: $email->uuid,
             to: $person->email,
-            fromEmail: $campaign === null ? $this->appSender() : $campaign->from_email,
+            fromEmail: $fromEmail,
             fromName: $campaign === null ? Sender::name() : $campaign->from_name,
             replyTo: $campaign === null ? Sender::replyTo() : $campaign->reply_to,
             subject: $rendered->subject,
@@ -68,6 +69,7 @@ class MessageComposer
             trackOpens: $trackOpens,
             trackClicks: $trackClicks,
             isTest: $isTest,
+            listId: OutgoingMessage::listIdFor($fromEmail),
         );
     }
 

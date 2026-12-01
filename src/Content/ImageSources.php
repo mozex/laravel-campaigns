@@ -73,12 +73,14 @@ class ImageSources extends MarkupScanner
     }
 
     /**
-     * @param  array<string, array{0: int, 1: int, 2: int, 3: int}>  $attributes
+     * @param  array<array-key, array{0: int, 1: int, 2: int, 3: int}>  $attributes
      * @param  list<object>  $found
      */
     protected static function element(string $html, string $name, array $attributes, int $end, int $base, array &$found): void
     {
-        foreach ($attributes as $attribute => [$offset, $valueLength]) {
+        foreach ($attributes as $key => [$offset, $valueLength]) {
+            $attribute = (string) $key;
+
             if ($attribute === 'style') {
                 static::css($html, $offset, $valueLength, $base, true, $found);
             } elseif (static::namesImage($name, $attribute, $attributes, $html)) {
@@ -109,7 +111,7 @@ class ImageSources extends MarkupScanner
     }
 
     /**
-     * @param  array<string, array{0: int, 1: int, 2: int, 3: int}>  $attributes
+     * @param  array<array-key, array{0: int, 1: int, 2: int, 3: int}>  $attributes
      */
     protected static function namesImage(string $element, string $attribute, array $attributes, string $html): bool
     {

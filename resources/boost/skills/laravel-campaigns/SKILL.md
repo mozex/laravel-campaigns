@@ -1,6 +1,6 @@
 ---
 name: laravel-campaigns
-description: "Set up mozex/laravel-campaigns in a Laravel app and extend it - the setup in order (sending domain and its DNS, the campaigns mailer and feedback path for Mailgun, Amazon SES, SMTP or a custom driver, images, queue, scheduler, CDN and proxies) and the optional extras, dynamic lists from app models (ListSource, HasCampaignSubscriber, campaigns:sync-list), recording consent on sign-up forms (withCampaignConsent, ConsentContext), newsletter and double opt-in sign-ups, imports from another email service (ImportContactsAction), named audiences and agent resources, MCP tokens, OAuth guards and who may connect (HasCampaignRights), events, error-tracker redaction, and testing with the fake driver. Use whenever the user works on email marketing, newsletters, unsubscribes, marketing consent, mailing lists or campaigns in an app that has this package, even when they don't name it."
+description: "Set up mozex/laravel-campaigns in a Laravel app and extend it - the setup in order (sending domain and its DNS, the campaigns mailer and feedback path for Mailgun, Amazon SES, SMTP or a custom driver, images, queue, scheduler, CDN and proxies) and the optional extras, dynamic lists from app models (ListSource, HasCampaignSubscriber, campaigns:sync-list), recording consent on sign-up forms (withCampaignConsent, ConsentContext), newsletter and double opt-in sign-ups, imports from another email service (ImportContactsAction), named audiences and agent resources, MCP tokens, OAuth guards and who may connect (HasCampaignRights), events, error-tracker redaction, testing with the fake driver, and the order an agent runs a campaign in through the MCP tools. Use whenever the user works on email marketing, newsletters, unsubscribes, marketing consent, mailing lists or campaigns in an app that has this package, even when they don't name it."
 ---
 
 # Laravel Campaigns
@@ -135,6 +135,19 @@ Each is off until set up, and a missing one fails nothing: `get_overview`'s `sen
 - `campaigns.checks.spam_score`: a SpamAssassin score from Postmark's free checker among the pre-send checks.
 - OAuth for chat apps (claude.ai, Claude's desktop app, ChatGPT): Passport with laravel/mcp's `Mcp::oauthRoutes()`, then `'guards' => ['campaigns', 'api']` under `campaigns.mcp`, and the user model implementing `Mozex\Campaigns\Contracts\HasCampaignRights`: `campaignRights(): ?Rights` answers `Rights::Full`, `Rights::Read` or `null` (refused with a 403, as is a model without the contract), read once a request. The package asks Laravel's Gate nothing, so a `Gate::before()` or a permission package's super-admin role grants nothing unless the method calls `can()`. The method holds the app's own account checks (a ban), since the server's route runs none of the app's `web` or `api` middleware, only `campaigns.mcp.middleware`. An OAuth sign-in makes `api` the default guard, so with spatie/laravel-permission name the guard: `$this->can('manage campaigns', 'web')`. Under a token the request's user is an `ApiToken`: code an MCP call reaches (audiences, resources, listeners on the package's events) never asks the Gate about the request's user, since callbacks written for the app's user model throw on it, Spatie's and Filament Shield's included; use `Gate::forUser($user)` for a user it holds.
 - `campaigns.mcp.instructions` for the app's own rules for agents: about 2,100 characters fit beside the package's.
+
+## Running a campaign
+
+Agents run campaigns through the server's tools, never through app code, and the server's `get_guide` holds the rules in full. Before anyone has signed a client in to the server, plan from this order:
+
+1. `get_overview`: whether sending is on, the sender, the lists with their counts, the sending domain's standing, the readings and what's switched off (`sending.notes`).
+2. `get_guide` and the app's resources it names. A brand guide holds the owner's voice: go through it with them before the first campaign.
+3. The email: `list_templates` and `get_template`, or a file sent through `create_upload_link`, then `create_campaign` (without lists, it takes the default lists).
+4. `get_preview_link`, `run_checks` and `get_check_results`, then `send_test` and `get_test_sends`.
+5. `preview_audience` for the count, the person's approval of that count and the pace, then `start_campaign`.
+6. `get_campaign_status` and `get_campaign_report` while it sends; `pause_campaign` the moment something looks wrong.
+
+What an email may hold (placeholders, the unsubscribe link, https images, the 90 KB limit) is in the docs' `campaigns/emails.md`.
 
 ## Another sending service
 

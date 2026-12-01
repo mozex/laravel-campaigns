@@ -125,6 +125,7 @@ describe('sending', function (): void {
             ->and($command['Destination']['ToAddresses'])->toBe(['reader@example.org'])
             ->and($raw)->toContain('List-Unsubscribe: <https://app.example.com/campaigns/u/abc>')
             ->and($raw)->toContain('List-Unsubscribe-Post: List-Unsubscribe=One-Click')
+            ->and($raw)->toContain('List-Id: <campaigns.news.example.com>')
             ->and($raw)->toContain('Subject: Spring sale')
             ->and($raw)->not->toContain('X-Tag')
             ->and($raw)->not->toContain('spring-sale');

@@ -43,7 +43,7 @@ class Placeholders
         'unsubscribe_url' => 'The page where the recipient unsubscribes from every campaign this app sends, or subscribes again.',
         'preferences_url' => 'The same page as unsubscribe_url.',
         'web_version_url' => 'The email as a web page, for a "view in your browser" link.',
-        'footer' => 'Who the email went to, the unsubscribe and privacy links and the postal address, in the email\'s language where the app has the package\'s strings in it, else in the app\'s language.',
+        'footer' => 'Who the email went to and the unsubscribe link, with the privacy link and the postal address where they are set, in the email\'s language where the app has the package\'s strings in it, else in the app\'s language.',
         'postal_address' => 'The sender\'s postal address (campaigns.postal_address).',
         'privacy_url' => 'The privacy policy\'s address (campaigns.privacy_url).',
         'preheader' => 'Where the preheader goes. Without it, the preheader goes in a hidden block at the start of the body.',

@@ -39,7 +39,7 @@ Placeholders are a fixed set, filled in one pass and never compiled, so a recipi
 | `{{email}}` | the recipient's address |
 | `{{unsubscribe_url}}`, `{{preferences_url}}` | the page where they unsubscribe from every campaign the app sends, or subscribe again (one page) |
 | `{{web_version_url}}` | the email as a web page |
-| `{{footer}}` | who the email went to, the unsubscribe and privacy links and the postal address |
+| `{{footer}}` | who the email went to and the unsubscribe link, with the privacy link and the postal address when you've set them |
 | `{{postal_address}}`, `{{privacy_url}}` | from `campaigns.postal_address` and `campaigns.privacy_url` |
 | `{{preheader}}` | where the preheader goes; without it, the preheader goes in a hidden block at the start of the body |
 
@@ -74,7 +74,7 @@ A revision that breaks any of these is refused, with every problem listed in one
 
 ## Previews and test emails
 
-`get_preview_link` makes a link, good for a week, to a page showing the email at 600 and 375 pixels wide with made-up details, its plain text and its latest checks. Nothing in the email can run there, and its links open the real pages without changing anything, so the link is safe to pass around.
+`get_preview_link` makes a link, good for a week, to a page showing the email at 600 and 375 pixels wide with made-up details, its plain text and its latest checks. Nothing in the email can run there, and its links open the real pages without changing anything, so the link is safe to pass around. Each frame is a screen tall, so the page also links the email on a page of its own at its full length, under the same rules; the tool answers that address as `email_url`, for an agent's full-page screenshot.
 
 `send_test` sends the email to `campaigns.test_addresses` only, one per address and language, at most 25 a call. A draft's test is its current revision; a started campaign's is the frozen one it sends. With Mailgun, test emails carry their own tag, so its numbers never mix them with a campaign's.
 

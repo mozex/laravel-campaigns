@@ -27,7 +27,7 @@ use Mozex\Campaigns\Support\Links;
  */
 #[Name('get_preview_link')]
 #[Title('Get a preview link')]
-#[Description('A link, valid '.Links::PREVIEW_DAYS.' days, to a page on the app showing a template\'s or a campaign\'s email as it will look: From, subject and preheader, the email at 600 and 375 px, a tab per language, the plain text and the pre-send checks\' results, filled in with made-up details. Give it to the person deciding to look at in a browser. It shows that revision for good: after a new revision, ask for a new link. Clicking the email\'s links there changes nothing.')]
+#[Description('A link, valid '.Links::PREVIEW_DAYS.' days, to a page on the app showing a template\'s or a campaign\'s email as it will look: From, subject and preheader, the email at 600 and 375 px, a tab per language, the plain text and the pre-send checks\' results, filled in with made-up details. Give it to the person deciding to look at in a browser. email_url is the email alone at its full length, for a full-page screenshot at 600 or 375 px wide. It shows that revision for good: after a new revision, ask for a new link. Clicking the email\'s links there changes nothing.')]
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
@@ -48,6 +48,7 @@ class GetPreviewLinkTool extends CampaignsTool
     {
         return [
             'url' => $schema->string(),
+            'email_url' => $schema->string()->description('The email alone, in the default language, at its full length (the page\'s frames are a screen tall); add &locale=<one of locales> for another language.'),
             'expires_at' => $schema->string(),
             'revision' => $schema->integer()->description('The revision it shows.'),
             'locales' => $schema->array()->items($schema->string()),
@@ -64,9 +65,11 @@ class GetPreviewLinkTool extends CampaignsTool
         $revision = static::revision(static::owner($input), isset($input['revision']) ? (int) $input['revision'] : null);
         $revision->load('contents:id,revision_id,locale');
         $expires = Links::previewExpiresAt();
+        $url = $createLink->execute($revision, $expires);
 
         return Response::structured([
-            'url' => $createLink->execute($revision, $expires),
+            'url' => $url,
+            'email_url' => $url.'&email=1',
             'expires_at' => $expires->toIso8601String(),
             'revision' => $revision->number,
             'locales' => $revision->locales(),

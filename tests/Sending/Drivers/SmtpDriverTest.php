@@ -32,6 +32,7 @@ it('hands the email to the server in one conversation, its service headers left 
         ->and($stream->commands[1])->toBe('NOOP')
         ->and($stream->data)->toContain('List-Unsubscribe: <https://app.example.com/campaigns/u/abc>')
         ->and($stream->data)->toContain('List-Unsubscribe-Post: List-Unsubscribe=One-Click')
+        ->and($stream->data)->toContain('List-Id: <campaigns.news.example.com>')
         ->and($stream->data)->toContain('Subject: Spring sale')
         ->and($stream->data)->toContain('Reply-To: help@example.com')
         ->and($stream->data)->not->toContain('X-Tag')

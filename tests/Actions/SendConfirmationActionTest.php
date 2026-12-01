@@ -77,6 +77,7 @@ it('sends it as no marketing: no unsubscribe header, never tracked, under its ow
     [$sent] = fakeDriver()->sent();
 
     expect($sent->unsubscribeUrl)->toBeNull()
+        ->and($sent->listId)->toBeNull()
         ->and($sent->headers())->toBe([])
         ->and($sent->toEmail()->getHeaders()->has('List-Unsubscribe'))->toBeFalse()
         ->and($sent->trackOpens)->toBeFalse()

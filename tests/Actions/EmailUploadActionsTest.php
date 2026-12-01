@@ -145,6 +145,15 @@ describe('saving an uploaded email', function (): void {
             ->and($campaign->currentRevision()->sole()->id)->toBe($saved->revision->id);
     });
 
+    it('reads attributes named only in digits as any others', function (): void {
+        $saved = app(AddUploadedRevisionAction::class)->execute(Template::factory()->create(), uploaded(zipOf([
+            'email.html' => '<title>Hi</title><p 7>hi</p><table><tr><td 0="">x</td></tr></table><img 123="x" src="images/a.png" alt="">{{footer}}',
+            'images/a.png' => testImage(),
+        ])));
+
+        expect($saved->revision->contentFor('en')->html)->toContain('<img 123="x" src="'.assetUrl(testImage(), 'png').'"');
+    });
+
     it('refuses a broken upload whole, storing nothing', function (string $bytes, array $subjects, array $problems): void {
         $template = Template::factory()->create();
 
@@ -189,6 +198,11 @@ describe('saving an uploaded email', function (): void {
             ]),
             [],
             ['en: the HTML has no unsubscribe link'],
+        ],
+        'a tar named as a zip' => [
+            tarOf(['email.html' => '<title>Hi</title><p 7>hi</p>{{footer}}', 'images/a.png' => testImage()]),
+            [],
+            ['The file is a tar archive, not a zip'],
         ],
         'a relative image in a single HTML file' => [
             '<title>Hi</title><img src="logo.png" alt="">{{footer}}',

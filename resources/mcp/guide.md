@@ -27,16 +27,17 @@ Call `get_overview` first. It tells you:
 
 ## The workflow
 
-1. Write the email in your own working folder (or start from a template: `list_templates`, `get_template`).
-2. Upload it as a template or a campaign's email (`create_upload_link`, then `create_template`, `create_campaign` or `add_revision`).
-3. Open it in a browser (`get_preview_link`) after every new revision.
-4. Send a test (`send_test`) and read whether it went (`get_test_sends`).
-5. Set the campaign's lists (left out, the default lists), audience, sender and pace (`create_campaign`, `update_campaign`), and count who it reaches (`preview_audience`).
-6. Run the pre-send checks (`run_checks`, then `get_check_results`).
-7. Read the sending domain's standing (`get_overview`).
-8. Ask the person to approve the recipient count and the pace, with the checks' results and the domain's numbers in hand.
-9. Start or schedule it (`start_campaign`) with that count, and read `get_campaign_status` until it is sending or scheduled.
-10. Watch it (`get_campaign_status`, `get_campaign_report`), and pause it the moment something looks wrong.
+1. Read the app's resources `get_guide` names. A brand guide holds the person's own choices of voice and style: when what they ask for differs from it, tell them which part, so they can change one or the other.
+2. Write the email in your own working folder (or start from a template: `list_templates`, `get_template`).
+3. Upload it as a template or a campaign's email (`create_upload_link`, then `create_template`, `create_campaign` or `add_revision`).
+4. Open it in a browser (`get_preview_link`) after every new revision.
+5. Send a test (`send_test`) and read whether it went (`get_test_sends`).
+6. Set the campaign's lists (left out, the default lists), audience, sender and pace (`create_campaign`, `update_campaign`), and count who it reaches (`preview_audience`).
+7. Run the pre-send checks (`run_checks`, then `get_check_results`).
+8. Read the sending domain's standing (`get_overview`).
+9. Ask the person to approve the recipient count and the pace, with the checks' results and the domain's numbers in hand.
+10. Start or schedule it (`start_campaign`) with that count, and read `get_campaign_status` until it is sending or scheduled.
+11. Watch it (`get_campaign_status`, `get_campaign_report`), and pause it the moment something looks wrong.
 
 ## Lists and people
 
@@ -61,11 +62,11 @@ Call `get_overview` first. It tells you:
 ## Writing an email
 
 - An upload is one HTML file, or a zip holding `email.html` (the default language), an optional `email.txt`, `translations/<locale>.html` with an optional `translations/<locale>.txt` for each other language, and an `images/` folder. One folder wrapping everything is stepped into, and `__MACOSX/`, `.DS_Store` and `Thumbs.db` are skipped. A name given twice, or a translation in the default language beside `email.html`, is refused. At most 200 files and 50 MB unpacked, and 1 MB for each HTML or text file.
-- Without a `zip` command: `tar.exe -a -cf email.zip email.html email.txt translations images` on Windows, or `python -m zipfile -c email.zip email.html email.txt translations images`, naming only the files and folders you have. Not Windows PowerShell's `Compress-Archive`: it writes folder paths with backslashes, which the upload refuses.
+- Without a `zip` command: `python -m zipfile -c email.zip email.html email.txt translations images`, or on Windows `tar.exe -a -cf email.zip email.html email.txt translations images` in PowerShell or cmd, naming only the files and folders you have. In Git Bash, `tar` is GNU tar, which ignores `-a` and writes a tar archive whatever the file is called: call Windows' own, `/c/Windows/System32/tar.exe`. Not Windows PowerShell's `Compress-Archive`: it writes folder paths with backslashes, which the upload refuses. A zip's first two bytes are `PK`, and `unzip -l email.zip` or `python -m zipfile -l email.zip` lists it.
 - Images referenced by a relative path (`images/hero.png`) join the asset library and their paths become its public addresses, so the working folder previews the same way locally. That holds wherever the email loads them, Outlook's conditional comments and VML, `<picture>` sources, `background` attributes and CSS `image-set()` included. `add_image` adds one from an image upload, inline as base64 (up to 4 MB), or from an https address; `list_assets` finds them. Every image must be on https, and none is ever deleted, since delivered mail keeps loading them.
 - Each language's subject is the one you pass for its locale, else the HTML's `<title>`. A preheader is only the one you pass. Subjects and preheaders aren't files: `get_template` names them, and an edit passes them again.
 - At most 20 languages. The default language must be there. Elements may nest at most 200 deep.
-- Placeholders are a fixed set in double braces; `get_overview` lists them with this app's values. Anything else in double braces is refused, since it would reach every inbox as written. A subject or preheader holds only `{{first_name}}`, `{{name}}` and `{{email}}`. `{{first_name|there}}` gives a fallback. `{{footer}}` puts in who the email went to, the unsubscribe and privacy links and the postal address, in the email's language where the app has the package's strings in it, else in the app's language. `{{preheader}}` places the preheader; without it, the preheader goes in a hidden block at the start of the body. `{{web_version_url}}` is the email as a web page.
+- Placeholders are a fixed set in double braces; `get_overview` lists them with this app's values. Anything else in double braces is refused, since it would reach every inbox as written. A subject or preheader holds only `{{first_name}}`, `{{name}}` and `{{email}}`. `{{first_name|there}}` gives a fallback. `{{footer}}` puts in who the email went to and the unsubscribe link, with the privacy link and the postal address where they are set (`get_overview` shows their values), in the email's language where the app has the package's strings in it, else in the app's language. `{{preheader}}` places the preheader; without it, the preheader goes in a hidden block at the start of the body. `{{web_version_url}}` is the email as a web page.
 - Every email needs an unsubscribe link in its HTML and its text (`{{footer}}`, `{{unsubscribe_url}}` or `{{preferences_url}}`).
 - At most 90 KB of HTML once filled in, its links wrapped for click tracking and its open pixel added, since Gmail clips longer emails.
 - Links are tracked unless the campaign's `track_clicks` is off: each `http` or `https` link goes out wrapped in a redirect through the app, and, unless `track_opens` is off, an open pixel goes in after the preheader. A link whose address holds a placeholder, whose text is the address itself, or that carries `data-campaigns-no-track` goes out as written.
@@ -83,7 +84,7 @@ Call `get_overview` first. It tells you:
 
 ## Checks and previews
 
-- `get_preview_link` gives a link, good for a week, to a page showing the email at desktop and phone width with made-up details, its plain text and its latest check results. Nothing in the email can run there, and its links open the real pages while changing nothing. Make a new one after every revision; a read-only caller may make one too.
+- `get_preview_link` gives a link, good for a week, to a page showing the email at desktop and phone width with made-up details, its plain text and its latest check results. Nothing in the email can run there, and its links open the real pages while changing nothing. Make a new one after every revision; a read-only caller may make one too. The page's frames are a screen tall; its `email_url` is the email alone at its full length, for a full-page screenshot at 600 or 375 pixels wide (add `&locale=` for another language).
 - `run_checks` queues the pre-send checks on an email's current revision: the languages, the unsubscribe and privacy links, the size, the images (alt text, https) and every link (fetched from the server), and a spam score where the app turns it on. `get_check_results` reads them; name a check to page through its problems. The checks report and never block (only the revision rules refuse); the person decides with the results in hand.
 
 ## Drafting a campaign
@@ -116,7 +117,7 @@ A new or quiet sending domain starts slowly: a small first day that grows each d
 - It answers at once with status `starting` while the audience and email are frozen. Read `get_campaign_status` until it is `sending`, `scheduled`, or a `draft` with `start_error` (the count changed, say: preview again and ask again).
 - A scheduled campaign is frozen when scheduled and starts at its time. People who unsubscribe or are blocked in between are still skipped when their turn comes.
 - Starting is refused while sending is switched off.
-- `start_campaign`, `resume_campaign` and `speed_up_campaign` answer the campaign with `readings` (Gmail's numbers for its sending domain and the provider's usage, as `get_overview` shows them) and `warnings`, a list in words. A warning comes when Gmail's spam rate is at 0.1% or above (worded for the stop line at 0.3%), when the emails still to send would take the account past its plan this month (this campaign's and the app's other open campaigns') or past what its quota leaves in the next 24 hours (what this campaign's pace can send in that time), and when readings couldn't be read. Tell the person each warning; the rules above say when to pause.
+- `start_campaign`, `resume_campaign` and `speed_up_campaign` answer the campaign with `readings` (Gmail's numbers for its sending domain and the provider's usage, the latest `get_overview` shows: each is kept up to an hour, and its `read_at` says when it was read) and `warnings`, a list in words. A warning comes when Gmail's spam rate is at 0.1% or above (worded for the stop line at 0.3%), when the emails still to send would take the account past its plan this month (this campaign's and the app's other open campaigns') or past what its quota leaves in the next 24 hours (what this campaign's pace can send in that time), and when readings couldn't be read. Tell the person each warning; the rules above say when to pause.
 - When the driver reads nothing back from its service (no webhooks, no logs: SMTP, say), `get_overview`'s notes say so, and `start_campaign` and `resume_campaign` add the same text to `warnings`: no bounce or spam report reaches the package, so the stop-loss sees only what the service refuses while sending, and every email ends `sent`, never `delivered`. Make sure the person knows before they approve.
 
 ## The pace and the allowance

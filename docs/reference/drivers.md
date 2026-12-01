@@ -60,7 +60,7 @@ A driver that sends through a Laravel mailer uses `campaigns.mail.mailer` and re
 
 Decide by transport facts (no connection, no answer), the service's status and its error code, never by the words in its answer, which change without notice. Keep addresses out of the exception's message and never chain the transport's exception: both reach logs and error trackers.
 
-The receipt holds the service's own id for the email, which the package stores and matches events against when an event carries no uuid. Send `OutgoingMessage::metadata()` with the email, so the service can echo the uuid back in its events.
+The receipt holds the service's own id for the email, which the package stores and matches events against when an event carries no uuid. Send `OutgoingMessage::metadata()` with the email, so the service can echo the uuid back in its events, and `OutgoingMessage::headers()` as the email's headers: the one-click unsubscribe pair and the `List-Id`. RFC 8058 asks for a DKIM signature covering both unsubscribe headers, so check that your service signs them.
 
 Turn the service's own open and click tracking off on every email, and drop any open or click event it still reports: the package has already wrapped the email's links and added its open pixel ([Opens and Clicks](../campaigns/tracking.md)), and a second count would follow other machine rules. `OutgoingMessage::$trackOpens` and `$trackClicks` say whether the package tracked this email; they ask nothing of the driver.
 

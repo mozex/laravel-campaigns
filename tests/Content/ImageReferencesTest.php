@@ -4,6 +4,16 @@ declare(strict_types=1);
 
 use Mozex\Campaigns\Content\ImageReferences;
 
+// PHP keeps an attribute named in digits alone as an int key, which the
+// image reader was handed as a name and threw on.
+it('reads an element whose attribute names are only digits', function (string $html, array $relative): void {
+    expect(ImageReferences::relative($html))->toBe($relative);
+})->with([
+    'beside an image' => ['<img 123="x" src="images/a.png">', ['images/a.png']],
+    'with an empty value' => ['<td 0="">x</td>', []],
+    'with no value' => ['<p 7>hi</p>', []],
+]);
+
 it('finds relative image paths and swaps them in place, leaving everything else byte for byte', function (): void {
     $html = <<<'HTML'
         <html><head><style>.hero { background: url('images/bg.png'); } .icon { background: url(https://cdn.example.com/i.png); }</style></head>

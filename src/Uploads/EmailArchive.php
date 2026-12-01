@@ -15,7 +15,9 @@ use ZipArchive;
  * hold only those names: no path that climbs out (..), starts at the root
  * or is a link, no encrypted entry, and limits on its entries and unpacked
  * size, counted on the bytes read rather than on the sizes it declares.
- * Every problem is reported at once.
+ * Every HTML or text file must be UTF-8 text without a NUL, its byte order
+ * mark dropped, so a binary file (a tar named email.zip) is refused before
+ * anything reads it as HTML. Every problem is reported at once.
  */
 readonly class EmailArchive
 {
@@ -28,6 +30,18 @@ readonly class EmailArchive
 
     /** What zip tools add on their own, skipped rather than refused. */
     protected const JUNK = '#(^|/)(__MACOSX/|\.DS_Store\z|Thumbs\.db\z)#';
+
+    /**
+     * The archives an upload is mistaken for, by where their signature sits
+     * and what it is, only to name one in the refusal: every one of them is
+     * refused as text that isn't UTF-8 or holds a NUL.
+     */
+    protected const ARCHIVES = [
+        'tar' => [257, 'ustar'],
+        'gzip' => [0, "\x1F\x8B"],
+        '7z' => [0, "7z\xBC\xAF\x27\x1C"],
+        'rar' => [0, "Rar!\x1A\x07"],
+    ];
 
     /**
      * @param  array<string, string>  $documents  the HTML and text files by their path in the zip
@@ -47,11 +61,13 @@ readonly class EmailArchive
             return static::fromZip($bytes);
         }
 
-        if (strlen($bytes) > static::MAX_DOCUMENT) {
+        $html = static::text($bytes) ?? throw CampaignsException::invalidUpload([static::notText($bytes)]);
+
+        if (strlen($html) > static::MAX_DOCUMENT) {
             throw CampaignsException::invalidUpload(['The HTML is over 1 MB.']);
         }
 
-        return new static(['email.html' => $bytes]);
+        return new static(['email.html' => $html]);
     }
 
     /**
@@ -76,6 +92,38 @@ readonly class EmailArchive
         }
 
         return $locales;
+    }
+
+    /**
+     * A document's text without its UTF-8 byte order mark, or null when it
+     * holds a NUL or isn't UTF-8.
+     */
+    protected static function text(string $bytes): ?string
+    {
+        if (str_starts_with($bytes, "\u{FEFF}")) {
+            $bytes = substr($bytes, 3);
+        }
+
+        return str_contains($bytes, "\0") || ! mb_check_encoding($bytes, 'UTF-8') ? null : $bytes;
+    }
+
+    /**
+     * Why bytes that are no zip aren't HTML either, with what to send
+     * instead.
+     */
+    protected static function notText(string $bytes): string
+    {
+        foreach (static::ARCHIVES as $kind => [$offset, $signature]) {
+            if (substr($bytes, $offset, strlen($signature)) === $signature) {
+                return "The file is a {$kind} archive, not a zip: make a zip of the same files (zip -r, or python -m zipfile -c) and upload that.";
+            }
+        }
+
+        if (str_starts_with($bytes, "\xFF\xFE") || str_starts_with($bytes, "\xFE\xFF")) {
+            return 'The file is HTML saved as UTF-16: save it as UTF-8 and upload it again.';
+        }
+
+        return 'The file is neither a zip nor an HTML file in UTF-8: save the HTML as UTF-8, or upload a zip.';
     }
 
     /**
@@ -123,14 +171,15 @@ readonly class EmailArchive
             throw CampaignsException::invalidUpload(['The zip holds more than '.static::MAX_ENTRIES.' files.']);
         }
 
-        $prefix = static::commonFolder(array_keys($entries));
+        $prefix = static::commonFolder(array_map(strval(...), array_keys($entries)));
         $documents = [];
         $images = [];
         $seen = [];
         $unpacked = 0;
 
         foreach ($entries as $name => $index) {
-            $path = substr($name, strlen($prefix));
+            // A name of digits alone is an int key.
+            $path = substr((string) $name, strlen($prefix));
 
             if (isset($seen[strtolower($path)])) {
                 $problems[] = "{$path} is in the zip twice (names are compared without case).";
@@ -177,8 +226,10 @@ readonly class EmailArchive
 
             if ($kind === 'image') {
                 $images[$path] = $content;
+            } elseif (($text = static::text($content)) === null) {
+                $problems[] = static::shown($path).' isn\'t UTF-8 text.';
             } else {
-                $documents[$path] = $content;
+                $documents[$path] = $text;
             }
         }
 
@@ -213,7 +264,7 @@ readonly class EmailArchive
      * backslash or a control character; a link; an encrypted file.
      * Folders and the files zip tools add on their own are skipped.
      *
-     * @return array{0: array<string, int>, 1: list<string>} the entries' indexes by name, and the problems
+     * @return array{0: array<array-key, int>, 1: list<string>} the entries' indexes by name (a name of digits alone an int key), and the problems
      */
     protected static function entries(ZipArchive $zip): array
     {

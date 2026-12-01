@@ -149,7 +149,7 @@ it('shows a campaign\'s own sender, a tab per language, and its frozen copy\'s s
         ->assertSee('the copy sent, made from revision '.$source->number)
         ->assertSee('Not run yet.');
 
-    $tabs = collect(iterator_to_array(previewDocument((string) $page->getContent())->getElementsByTagName('a')))
+    $tabs = collect(iterator_to_array(previewDocument((string) $page->getContent())->getElementsByTagName('ul')->item(0)?->getElementsByTagName('a') ?? []))
         ->mapWithKeys(fn (DOMElement $tab): array => [trim($tab->textContent) => $tab->getAttribute('href')]);
     $french = $this->get(parse_url($link, PHP_URL_PATH).$tabs['fr'])->assertOk()->assertSee('Bonjour');
 
@@ -158,6 +158,44 @@ it('shows a campaign\'s own sender, a tab per language, and its frozen copy\'s s
         ->and(previewDocument((string) $french->getContent())->getElementsByTagName('iframe')->item(0)?->getAttribute('srcdoc'))
         ->toContain(Links::unsubscribe(PreviewToken::for($revision, 'fr')))
         ->and(TestSend::query()->where('revision_id', $revision->id)->pluck('locale')->sort()->values()->all())->toBe(['en', 'fr']);
+});
+
+// A frame is a screen tall, so a full-page screenshot of the preview showed
+// only the email's first screen.
+it('answers the email alone at its full length, under the same policy, from a link on the page', function (): void {
+    $campaign = Campaign::factory()->create(['from_email' => 'sales@news.example.com']);
+    $revision = Revision::factory()->of($campaign)
+        ->withContent('en', ['html' => '<html><head><title>T</title></head><body><p>Hello {{first_name}}</p><script>alert(1)</script>{{footer}}</body></html>'])
+        ->withContent('fr', ['subject' => 'Bonjour', 'html' => '<p>Bonjour {{first_name}}</p>{{footer}}'])
+        ->create();
+    $link = previewPath(app(CreatePreviewLinkAction::class)->execute($revision, Links::previewExpiresAt()));
+
+    $french = $this->get($link.'&locale=fr')->assertOk();
+    $alone = '';
+
+    foreach (previewDocument((string) $french->getContent())->getElementsByTagName('a') as $anchor) {
+        $alone = str_contains($anchor->getAttribute('href'), 'email=1') ? $anchor->getAttribute('href') : $alone;
+    }
+
+    $email = $this->get($link.'&email=1')->assertOk()
+        ->assertHeader('Content-Type', 'text/html; charset=UTF-8')
+        ->assertHeader('X-Frame-Options', 'DENY')
+        ->assertHeader('Referrer-Policy', 'no-referrer');
+
+    expect($email->getContent())->toStartWith('<html><head><base target="_blank"><title>T</title>')
+        ->and($email->getContent())->toContain('<p>Hello Alexandra</p><script>alert(1)</script>')
+        ->and($email->getContent())->toContain(Links::unsubscribe(PreviewToken::for($revision, 'en')))
+        ->and($email->headers->get('Content-Security-Policy'))->toContain("script-src 'none'")
+        ->and($email->headers->get('Content-Security-Policy'))->toContain('sandbox allow-popups allow-popups-to-escape-sandbox')
+        ->and($alone)->toContain('locale=fr')
+        ->and($this->get(parse_url($link, PHP_URL_PATH).$alone)->assertOk()->getContent())->toContain('<p>Bonjour Alexandra</p>');
+
+    // Only email=1 answers the email alone; the link's own refusals come first.
+    $this->get($link.'&email=yes')->assertOk()->assertSee('<iframe', false);
+    $this->get($link.'0&email=1')->assertForbidden();
+    $this->travel(Links::PREVIEW_DAYS)->days();
+    $this->travel(1)->minutes();
+    $this->get($link.'&email=1')->assertStatus(410);
 });
 
 it('refuses a changed, moved or expired link, and a revision that is gone', function (): void {

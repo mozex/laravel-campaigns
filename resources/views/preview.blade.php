@@ -25,6 +25,8 @@
         .tabs a { display: inline-block; padding: .25rem .75rem; border: 1px solid #d4d4d8; border-radius: 999px; color: #18181b; text-decoration: none; font-size: .875rem; }
         .tabs a[aria-current] { background: #18181b; border-color: #18181b; color: #fff; }
         .note { margin: 1rem 0 0; padding: .625rem .875rem; background: #fef9c3; border-radius: 8px; font-size: .875rem; }
+        .alone { margin: 0 0 1rem; font-size: .875rem; }
+        .alone a { color: #18181b; }
         .frames { display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: flex-start; }
         figure { margin: 0; max-width: 100%; }
         figcaption { margin: 0 0 .5rem; color: #52525b; font-size: .875rem; font-weight: 600; }
@@ -98,6 +100,9 @@
         </section>
 
         <section>
+            <p class="alone">
+                <a href="{{ $alone }}" target="_blank" rel="noopener">{{ __('campaigns::pages.preview.alone') }}</a>
+            </p>
             <div class="frames">
                 @foreach ([600 => 'desktop', 375 => 'phone'] as $width => $label)
                     <figure>

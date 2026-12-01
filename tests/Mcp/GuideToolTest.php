@@ -73,7 +73,8 @@ beforeEach(function (): void {
 
 /**
  * What a file of the package's guidance names in backticks the way a tool
- * is named (a verb, then words), leaving out the answer fields named so.
+ * is named (a verb, then words), leaving out the answer field, config
+ * keys and filter named so.
  *
  * @return list<string>
  */
@@ -81,7 +82,7 @@ function namedTools(string $file): array
 {
     preg_match_all('/`((?:get|list|create|update|archive|add|remove|set|unsubscribe|block|unblock|preview|run|restore|send|start|pause|resume|slow|speed|cancel|duplicate|save)(?:_[a-z]+)+)`/', (string) file_get_contents($file), $matches);
 
-    return array_values(array_diff(array_unique($matches[1]), ['start_error']));
+    return array_values(array_diff(array_unique($matches[1]), ['start_error', 'list_sources', 'list_status', 'unsubscribe_rate', 'unsubscribe_min_sends']));
 }
 
 /**
@@ -186,14 +187,23 @@ it('keeps the guide beside the most resources it names under the answer limit', 
 })->with('costly characters');
 
 it('names in its guidance only tools the server has, and every tool in its guide', function (): void {
-    $root = dirname(__DIR__, 2).'/resources/mcp/';
+    $root = dirname(__DIR__, 2).'/';
     $tools = serverTools();
+    $files = [
+        'resources/mcp/instructions.md',
+        'resources/mcp/guide.md',
+        'resources/boost/skills/laravel-campaigns/SKILL.md',
+        'resources/boost/guidelines/core.blade.php',
+        'README.md',
+        ...array_map(fn (string $path): string => substr($path, strlen($root)), [...glob($root.'docs/*.md') ?: [], ...glob($root.'docs/*/*.md') ?: []]),
+    ];
 
-    foreach (['instructions.md', 'guide.md'] as $file) {
+    foreach ($files as $file) {
         expect(array_values(array_diff(namedTools($root.$file), $tools)))->toBe([], "{$file} names a tool the server doesn't have.");
     }
 
-    expect(array_values(array_diff($tools, namedTools($root.'guide.md'))))->toBe([], 'The guide never names these tools.');
+    expect(count($files))->toBeGreaterThan(20)
+        ->and(array_values(array_diff($tools, namedTools($root.'resources/mcp/guide.md'))))->toBe([], 'The guide never names these tools.');
 });
 
 it('leaves an app room for its own instructions', function (): void {

@@ -119,6 +119,7 @@ it('posts the message as Mailgun\'s API fields, with Mailgun\'s tracking off how
         ->and($fields['h:Reply-To'])->toBe(['help@example.com'])
         ->and($fields['h:List-Unsubscribe'])->toBe(['<https://app.example.com/campaigns/u/abc>'])
         ->and($fields['h:List-Unsubscribe-Post'])->toBe(['List-Unsubscribe=One-Click'])
+        ->and($fields['h:List-Id'])->toBe(['<campaigns.news.example.com>'])
         ->and($fields['o:tag'])->toBe(['spring-sale'])
         ->and($fields['v:campaign-message'])->toBe(['0a1b2c3d-0000-4000-8000-000000000001'])
         ->and($fields)->not->toHaveKey('v:campaign-test')

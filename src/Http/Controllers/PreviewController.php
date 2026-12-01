@@ -32,6 +32,11 @@ use Mozex\Campaigns\Support\Sender;
  * all. Its links carry the revision's preview token, so the unsubscribe
  * page and the web version open as a test email's do and change nothing;
  * they open in a new tab, since the package's pages refuse to be framed.
+ *
+ * With email=1 the same link answers the email alone, under the same
+ * policy, whose sandbox gives it no origin and no scripts as the frames
+ * have none: a frame has a fixed height, and this page has the email's own,
+ * for a full-length look or screenshot at any width.
  */
 class PreviewController extends PageController
 {
@@ -50,8 +55,9 @@ class PreviewController extends PageController
         /** @var UrlGenerator $urls */
         $urls = app('url');
 
-        // The language tabs add a locale to the address it was signed with.
-        if (! $urls->hasCorrectSignature($request, absolute: false, ignoreQuery: ['locale'])) {
+        // The language tabs and the email's own page add to the address it
+        // was signed with.
+        if (! $urls->hasCorrectSignature($request, absolute: false, ignoreQuery: ['locale', 'email'])) {
             return $this->invalid(403);
         }
 
@@ -73,6 +79,13 @@ class PreviewController extends PageController
         $content = $found->contentFor(is_string($locale) ? $locale : null);
         $email = $renderer->render($content, Personalization::sample($content->locale, PreviewToken::shown($found, $content->locale)));
 
+        if ($request->query('email') === '1') {
+            return response($this->framed($email->html), 200, [
+                'Content-Type' => 'text/html; charset=UTF-8',
+                'Content-Security-Policy' => static::POLICY,
+            ]);
+        }
+
         $response = $this->render('campaigns::preview', [
             'owner' => $owner,
             'kind' => $owner instanceof Campaign ? 'campaign' : 'template',
@@ -82,6 +95,7 @@ class PreviewController extends PageController
             'framed' => $this->framed($email->html),
             'sandbox' => static::FRAME_SANDBOX,
             'tabs' => $this->tabs($request, $found, $content),
+            'alone' => '?'.Arr::query([...$request->query(), 'locale' => $content->locale, 'email' => '1']),
             'checks' => CheckSummary::status($found),
             'failed' => array_values(array_filter(CheckSummary::checks($found), fn (array $check): bool => $check['status'] === 'failed')),
         ]);

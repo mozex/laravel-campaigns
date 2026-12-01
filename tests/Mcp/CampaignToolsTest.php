@@ -481,6 +481,11 @@ describe('tests and previews', function (): void {
         $this->get((string) parse_url($current['url'], PHP_URL_PATH).'?'.parse_url($current['url'], PHP_URL_QUERY))->assertOk()->assertSee('Welcome');
         $this->get((string) parse_url($campaign['url'], PHP_URL_PATH).'?'.parse_url($campaign['url'], PHP_URL_QUERY))->assertOk()->assertSee('March');
 
+        // The email alone, at its full length, in its default language.
+        expect($current['email_url'])->toBe($current['url'].'&email=1');
+        $this->get((string) parse_url($current['email_url'], PHP_URL_PATH).'?'.parse_url($current['email_url'], PHP_URL_QUERY))
+            ->assertOk()->assertSee('Hello', false)->assertDontSee('<iframe', false);
+
         agent(Rights::Read)->tool(GetPreviewLinkTool::class, ['template' => 'welcome', 'revision' => 2])->assertHasErrors(['The revision 2 doesn\'t exist.']);
         // Past the column's integer, which PostgreSQL answers with an error rather than no row.
         agent(Rights::Read)->tool(GetPreviewLinkTool::class, ['template' => 'welcome', 'revision' => 3_000_000_000])->assertHasErrors(['revision']);

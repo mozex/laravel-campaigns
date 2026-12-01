@@ -98,3 +98,4 @@ class CourseCatalog implements AgentResource
 - The guide names up to 25 resources with their descriptions, each cut to 300 characters.
 - The server lists your resources on every request. One whose class fails to load or whose `description()` throws is reported to your error tracker and left out, so a broken resource never stops an agent from pausing a campaign.
 - Name resources with letters, digits and dashes: the name becomes part of an address.
+- Agents follow a brand guide or style resource as written, so it holds the decisions of whoever owns the voice (the tone, a sign-off, what never to say). Go through it with them before the first campaign, and change it when they decide otherwise, so the next email follows the new choice.

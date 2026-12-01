@@ -76,22 +76,23 @@ Tools marked "asks" carry the `anthropic/requiresUserInteraction` flag, so Claud
 
 The server's instructions tell an agent to call `get_overview` first and read the guide before writing or sending anything. The guide (the `campaigns://guide` resource, or `get_guide` for clients that read no resources) walks through the whole loop:
 
-1. Write the email in a working folder, or start from a template.
-2. Upload it and save it as a template or a campaign's email.
-3. Open the preview link after every new version.
-4. Send a test to the app's test addresses and check it went.
-5. Set the campaign's lists (left out, the default lists), audience, sender and pace, and count who it reaches.
-6. Run the pre-send checks and read the results.
-7. Read the sending domain's standing.
-8. Ask the person to approve the exact recipient count and the pace, with the checks and the domain's numbers in hand.
-9. Start or schedule it with that count, and poll its status until it's sending or scheduled.
-10. Watch it, and pause it the moment something looks wrong.
+1. Read the app's resources, a brand guide among them, and tell the person where what they ask for differs from it.
+2. Write the email in a working folder, or start from a template.
+3. Upload it and save it as a template or a campaign's email.
+4. Open the preview link after every new version.
+5. Send a test to the app's test addresses and check it went.
+6. Set the campaign's lists (left out, the default lists), audience, sender and pace, and count who it reaches.
+7. Run the pre-send checks and read the results.
+8. Read the sending domain's standing.
+9. Ask the person to approve the exact recipient count and the pace, with the checks and the domain's numbers in hand.
+10. Start or schedule it with that count, and poll its status until it's sending or scheduled.
+11. Watch it, and pause it the moment something looks wrong.
 
 A start freezes the audience and the email in a queued job and answers `starting` at once. When the count it finds differs from the one approved, the campaign goes back to a draft with `start_error` saying why, and the agent previews and asks again.
 
 ## The same checks in every client
 
-`start_campaign`, `resume_campaign` and `speed_up_campaign` read the server's own numbers again once the change is made, and answer them beside the campaign: `readings` holds Gmail's spam rate for the sending domain and the provider's usage, as `get_overview` shows them, and `warnings` lists in words what needs the person's attention. A warning comes when Gmail's rate is at 0.1% or above (worded for Google's stop line at 0.3%), when the campaign would take the account past its plan's monthly volume or its daily quota, and, on a start or a resume, when the driver reads nothing back from its service.
+`start_campaign`, `resume_campaign` and `speed_up_campaign` answer the server's own numbers beside the campaign once the change is made: `readings` holds Gmail's spam rate for the sending domain and the provider's usage, the latest readings `get_overview` shows (each is kept up to an hour, and its `read_at` says when the service answered), and `warnings` lists in words what needs the person's attention. A warning comes when Gmail's rate is at 0.1% or above (worded for Google's stop line at 0.3%), when the campaign would take the account past its plan's monthly volume or its daily quota, and, on a start or a resume, when the driver reads nothing back from its service.
 
 Because the server reads these itself, an agent in Claude Code, Claude's desktop app, claude.ai or ChatGPT works from the same numbers. The guide tells it to read `get_overview` before asking for a start, a resume or a speed-up, to tell the person and pause a campaign as soon as it can be paused when a start's or a resume's answer shows Gmail's rate at 0.3% or above (a start only once it's sending or scheduled), to never speed up at 0.1% or above, and to read the overview again before a scheduled campaign's start time. A warning refuses nothing: the person decides. A reading that fails is a warning too, since the change is already made.
 

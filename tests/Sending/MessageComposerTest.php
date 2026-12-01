@@ -12,6 +12,7 @@ use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\Template;
 use Mozex\Campaigns\Models\TestSend;
 use Mozex\Campaigns\Sending\MessageComposer;
+use Mozex\Campaigns\Sending\OutgoingMessage;
 use Mozex\Campaigns\Support\Links;
 use Mozex\Campaigns\Support\Token;
 
@@ -61,6 +62,8 @@ it('builds a campaign message from the frozen revision in the recipient\'s langu
         ->and($message->trackOpens)->toBeTrue()
         ->and($message->trackClicks)->toBeTrue()
         ->and($message->isTest)->toBeFalse()
+        ->and($message->listId)->toBe('campaigns.news.example.com')
+        ->and($message->headers()['List-Id'])->toBe('<campaigns.news.example.com>')
         ->and($message->metadata())->toBe(['campaign-message' => $english->uuid])
         ->and($toFrance->subject)->toStartWith('Salut')
         ->and($toFrance->trackOpens)->toBeFalse()
@@ -101,8 +104,21 @@ it('builds a test email from its own revision, from the app\'s sender for a temp
         ->and($message->replyTo)->toBe('replies@example.com')
         ->and($message->tag)->toBe(TestSend::TAG)
         ->and($message->isTest)->toBeTrue()
+        ->and($message->listId)->toBe('campaigns.news.example.com')
         ->and($message->metadata())->toBe(['campaign-test' => $test->uuid]);
 });
+
+it('names one list per sending domain, and none for a domain a header can\'t carry', function (string $from, ?string $listId): void {
+    expect(OutgoingMessage::listIdFor($from))->toBe($listId);
+})->with([
+    'a subdomain' => ['team@news.example.com', 'campaigns.news.example.com'],
+    'capitals' => ['Team@News.Example.COM', 'campaigns.news.example.com'],
+    'punycode' => ['team@xn--bcher-kva.example', 'campaigns.xn--bcher-kva.example'],
+    'an IDN as written' => ['team@bücher.example', null],
+    'a label starting with a hyphen' => ['team@-news.example.com', null],
+    'no domain' => ['team@', null],
+    'no address' => ['team', null],
+]);
 
 /**
  * A sending campaign frozen with the given HTML, its link rows written as its

@@ -46,9 +46,10 @@ abstract class MarkupScanner
      * What one start tag holds, added to $found: called with the element's
      * name, its attributes (each value as written: where it starts and its
      * length, then where the whole attribute starts and ends; a parser keeps
-     * the first of a repeated attribute) and where the tag ends.
+     * the first of a repeated attribute) and where the tag ends. A name of
+     * digits alone (<p 7>) is an int key, as PHP keeps one.
      *
-     * @param  array<string, array{0: int, 1: int, 2: int, 3: int}>  $attributes
+     * @param  array<array-key, array{0: int, 1: int, 2: int, 3: int}>  $attributes
      * @param  list<object>  $found
      */
     abstract protected static function element(string $html, string $name, array $attributes, int $end, int $base, array &$found): void;

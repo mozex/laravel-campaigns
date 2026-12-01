@@ -340,10 +340,12 @@ class PreSendChecks
             ? Campaign::query()->find($revision->revisable_id)
             : null;
 
+        $fromEmail = $campaign === null ? (Sender::address() ?? throw CampaignsException::noSendingDomain()) : $campaign->from_email;
+
         return (new OutgoingMessage(
             uuid: $revision->uuid,
             to: $person->email,
-            fromEmail: $campaign === null ? (Sender::address() ?? throw CampaignsException::noSendingDomain()) : $campaign->from_email,
+            fromEmail: $fromEmail,
             fromName: $campaign === null ? Sender::name() : $campaign->from_name,
             replyTo: $campaign === null ? Sender::replyTo() : $campaign->reply_to,
             subject: $email->subject,
@@ -353,6 +355,7 @@ class PreSendChecks
             tag: $campaign === null ? TestSend::TAG : $campaign->tag,
             trackOpens: false,
             trackClicks: false,
+            listId: OutgoingMessage::listIdFor($fromEmail),
         ))->toEmail()->toString();
     }
 

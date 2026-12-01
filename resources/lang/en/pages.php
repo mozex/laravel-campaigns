@@ -74,6 +74,7 @@ return [
         'desktop' => 'Desktop (600 px)',
         'phone' => 'Phone (375 px)',
         'frame' => 'The email at :width px',
+        'alone' => 'Open the email on its own page, at its full length',
         'text' => 'Plain text',
         'checks' => 'Pre-send checks',
         'checks_none' => 'Not run yet.',

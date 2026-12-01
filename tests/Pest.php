@@ -108,6 +108,28 @@ function testImage(string $type = 'png'): string
 }
 
 /**
+ * A tar archive's bytes (ustar, as GNU tar and bsdtar write one), built by
+ * hand so no extension is needed.
+ *
+ * @param  array<string, string>  $files
+ */
+function tarOf(array $files): string
+{
+    $tar = '';
+
+    foreach ($files as $name => $content) {
+        $header = str_pad((string) $name, 100, "\0")
+            .str_pad('0000644', 8, "\0").str_pad('0000000', 8, "\0").str_pad('0000000', 8, "\0")
+            .str_pad(sprintf('%011o', strlen($content)), 12, "\0").str_pad(sprintf('%011o', 0), 12, "\0")
+            .'        0'.str_repeat("\0", 100)."ustar\0".'00'.str_repeat("\0", 247);
+        $header = substr_replace($header, sprintf("%06o\0 ", array_sum(array_map(ord(...), str_split($header)))), 148, 8);
+        $tar .= $header.str_pad($content, (int) ceil(strlen($content) / 512) * 512, "\0");
+    }
+
+    return $tar.str_repeat("\0", 1024);
+}
+
+/**
  * A zip's bytes, built in a temporary file that is gone before this
  * returns. $links names entries stored as symbolic links, $encrypted ones
  * stored encrypted.
@@ -125,6 +147,8 @@ function zipOf(array $files, array $links = [], array $encrypted = []): string
         $zip->open($path, ZipArchive::OVERWRITE);
 
         foreach ($files as $name => $content) {
+            // A name of digits alone is an int key.
+            $name = (string) $name;
             $zip->addFromString($name, $content);
 
             if (in_array($name, $links, true)) {
@@ -635,6 +659,7 @@ function outgoing(bool $isTest = false, bool $trackOpens = true, bool $trackClic
         trackOpens: $trackOpens,
         trackClicks: $trackClicks,
         isTest: $isTest,
+        listId: 'campaigns.news.example.com',
     );
 }
 
