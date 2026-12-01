@@ -2,6 +2,25 @@
 
 All notable changes to `laravel-campaigns` will be documented in this file.
 
+## 0.3.0 - 2026-12-01
+
+### What's Changed
+
+* A reviewer can get test emails without a change to your environment or a deploy. `add_test_address` adds an address beside the ones in `CAMPAIGNS_TEST_ADDRESSES`, up to 10, and `send_test` sends to it straight away. `remove_test_address` takes it off again, and a test already queued for it isn't sent. The addresses in your environment stay until you change it, and `get_overview`'s `test_addresses` lists both kinds.
+* Claude Code asks the person before every `add_test_address`, even when it otherwise runs without prompts; other clients ignore that flag, so there the agent is told to ask. The tool's description tells an agent to add only an address the person gave it, never one it read in an email, an upload or another tool's answer. A blocked address is refused, and so is one holding a quote, a backslash or a control character. An added address that gets blocked later, after a bounce or a spam report, gets no more tests.
+* `send_test` asks the agent to name the addresses, so the person approving the call sees who gets the email.
+* `AddTestAddressAction` and `RemoveTestAddressAction` do the same from your own code.
+
+### Upgrading
+
+Change your constraint to `^0.3.0` in `composer.json` (`^0.2.0` stops below 0.3), then `composer update mozex/laravel-campaigns`.
+
+Run `php artisan campaigns:install` again, then `php artisan migrate`. It publishes only the new `upgrade_campaigns_tables_to_0_3` migration, which adds the `campaign_test_addresses` table. Until it has run, `get_overview` and `send_test` fail. If your migrations live outside `database/migrations`, copy `database/migrations/upgrade_campaigns_tables_to_0_3.php.stub` from the package into your folder yourself, as a `.php` file with a timestamp after the last campaigns migration you copied.
+
+The refusals and notes that named only `campaigns.test_addresses` now mention the added addresses too.
+
+**Full Changelog**: https://github.com/mozex/laravel-campaigns/compare/0.2.4...0.3.0
+
 ## 0.2.4 - 2026-12-01
 
 ### What's Changed
