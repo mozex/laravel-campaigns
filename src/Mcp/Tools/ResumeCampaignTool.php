@@ -13,6 +13,7 @@ use Laravel\Mcp\Server\Attributes\Title;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Mozex\Campaigns\Actions\ResumeCampaignAction;
+use Mozex\Campaigns\Mcp\Principal;
 use Mozex\Campaigns\Mcp\Tools\Concerns\SendsCampaigns;
 use Mozex\Campaigns\Models\Campaign;
 
@@ -45,6 +46,6 @@ class ResumeCampaignTool extends CampaignsTool
             'key' => ['required', 'string'],
         ]);
 
-        return static::checked($resume->execute(Campaign::forKey($input['key'])), readBack: true);
+        return static::checked($resume->execute(Campaign::forKey($input['key']), Principal::current()?->name()), readBack: true);
     }
 }

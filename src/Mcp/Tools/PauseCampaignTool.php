@@ -14,6 +14,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Mozex\Campaigns\Actions\PauseCampaignAction;
+use Mozex\Campaigns\Mcp\Principal;
 use Mozex\Campaigns\Mcp\Tools\Concerns\SendsCampaigns;
 use Mozex\Campaigns\Models\Campaign;
 
@@ -31,7 +32,7 @@ class PauseCampaignTool extends CampaignsTool
     {
         return [
             'key' => static::keyInput($schema),
-            'reason' => $schema->string()->description('Why, kept on the campaign as its pause_reason.'),
+            'reason' => $schema->string()->description('Why, kept on the campaign as its pause_reason and with the pause in its history.'),
         ];
     }
 
@@ -42,6 +43,6 @@ class PauseCampaignTool extends CampaignsTool
             'reason' => ['nullable', 'string'],
         ]);
 
-        return static::progress($pause->execute(Campaign::forKey($input['key']), $input['reason'] ?? null));
+        return static::progress($pause->execute(Campaign::forKey($input['key']), $input['reason'] ?? null, by: Principal::current()?->name()));
     }
 }

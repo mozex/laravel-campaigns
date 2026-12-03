@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Eloquent\Factories\Sequence;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Exceptions;
@@ -31,9 +32,11 @@ use Mozex\Campaigns\Mcp\Tools\StartCampaignTool;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
+use Mozex\Campaigns\Models\CampaignPause;
 use Mozex\Campaigns\Models\ProviderEvent;
 use Mozex\Campaigns\Reports\CampaignReport;
 use Mozex\Campaigns\Reports\GmailReading;
+use Mozex\Campaigns\Reports\PauseHistory;
 use Mozex\Campaigns\Reports\ProviderUsage;
 use Mozex\Campaigns\Reports\ReportSummary;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
@@ -205,6 +208,24 @@ it('shows where sending stands: failures by kind, unclear sends, a stall and the
 
     expect(structuredContent(agent(Rights::Read)->tool(GetCampaignStatusTool::class, ['key' => 'march']))['campaign']['pace']['allowance_now'])->toBe(0);
 })->with('databases');
+
+it('answers a finished campaign\'s pace as its settings alone, never as one still pacing', function (CampaignStatus $status): void {
+    Queue::fake([SendMessageJob::class]);
+    config(['campaigns.pace.per_minute' => 6]);
+    $campaign = sendingCampaign(2, key: 'march');
+    $campaign->forceFill(['status' => $status, 'rate_halved_until' => now()->addMinutes(10)])->save();
+
+    $pace = structuredContent(agent(Rights::Read)->tool(GetCampaignStatusTool::class, ['key' => 'march'])->assertOk())['campaign']['pace'];
+
+    expect($pace)->toMatchArray([
+        'per_minute' => 6,
+        'rate_halved_until' => null,
+        'day' => null,
+        'day_volume' => null,
+        'in_sending_hours' => null,
+        'allowance_now' => null,
+    ]);
+})->with([CampaignStatus::Completed, CampaignStatus::Canceled]);
 
 it('describes every pace setting the pace takes', function (): void {
     foreach (Pace::KEYS as $key) {
@@ -450,7 +471,17 @@ it('answers a start whose readings can\'t be read, since the start is already ma
 it('stays under the answer limit with the readings at their longest', function (string $character): void {
     Queue::fake([FreezeCampaignJob::class, SendMessageJob::class]);
     draftFor(1);
-    Campaign::forKey('march')->forceFill(['name' => mb_substr(str_repeat($character, 255), 0, 255)])->save();
+    $longest = fn (int $length): string => mb_substr(str_repeat($character, $length), 0, $length);
+    $campaign = Campaign::forKey('march');
+    $campaign->forceFill(['name' => $longest(255), 'pause_reason' => $longest(5000), 'start_error' => $longest(5000)])->save();
+    // More pauses than the status shows, each at its longest.
+    CampaignPause::factory()->count(PauseHistory::LATEST + 2)->sequence(fn (Sequence $sequence): array => ['paused_at' => now()->subMinutes($sequence->index + 1)])->create([
+        'campaign_id' => $campaign->id,
+        'reason' => $longest(5000),
+        'paused_by' => $longest(CampaignPause::NAME_LENGTH),
+        'resumed_at' => now(),
+        'resumed_by' => $longest(CampaignPause::NAME_LENGTH),
+    ]);
 
     $days = [];
 
@@ -473,5 +504,8 @@ it('stays under the answer limit with the readings at their longest', function (
 
     expect(mb_strlen((string) json_encode($answer, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)))->toBeLessThan(CampaignsTool::RESULT_LIMIT)
         ->and($answer['readings']['gmail']['compliance']['subdomain']['requirements'])->toHaveCount(GmailReading::REQUIREMENTS)
-        ->and($answer['warnings'])->toHaveCount(2);
+        ->and($answer['warnings'])->toHaveCount(2)
+        ->and($answer['campaign']['pauses']['total'])->toBe(PauseHistory::LATEST + 2)
+        ->and($answer['campaign']['pauses']['latest'])->toHaveCount(PauseHistory::LATEST)
+        ->and(mb_strlen((string) $answer['campaign']['pauses']['latest'][0]['paused_by']))->toBeBetween(PauseHistory::NAME_LENGTH, PauseHistory::NAME_LENGTH + 3);
 })->with('costly characters');

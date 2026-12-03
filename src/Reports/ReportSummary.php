@@ -43,7 +43,9 @@ class ReportSummary
                 'url' => (string) ShownText::of((string) (((array) $link)['url'] ?? ''), static::URL_LENGTH),
             ], array_slice($links, 0, static::LINKS)),
             // The report keeps the links the most people clicked and their
-            // total; one kept before it counted them has only its list.
+            // total; one kept before it counted them has only its list, and
+            // one kept before it listed the links nobody clicked counts only
+            // the clicked ones.
             'links_total' => is_int($report['links_total'] ?? null) ? $report['links_total'] : count($links),
             ...static::largest($report, 'by_list', 'lists_total'),
             ...static::largest($report, 'by_locale', 'locales_total'),

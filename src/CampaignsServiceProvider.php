@@ -33,6 +33,7 @@ use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignLink;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
+use Mozex\Campaigns\Models\CampaignPause;
 use Mozex\Campaigns\Models\ConsentRecord;
 use Mozex\Campaigns\Models\ProviderEvent;
 use Mozex\Campaigns\Models\Revision;
@@ -58,7 +59,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
      * The migration stubs, oldest first. A published migration has already
      * run, so a change to the tables after a release is a new stub here.
      */
-    public const MIGRATIONS = ['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_2', 'upgrade_campaigns_tables_to_0_3'];
+    public const MIGRATIONS = ['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_2', 'upgrade_campaigns_tables_to_0_3', 'upgrade_campaigns_tables_to_0_4'];
 
     protected string $repository = 'https://github.com/mozex/laravel-campaigns';
 
@@ -101,6 +102,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
             'campaigns.consent_record' => ConsentRecord::class,
             'campaigns.campaign' => Campaign::class,
             'campaigns.message' => CampaignMessage::class,
+            'campaigns.pause' => CampaignPause::class,
             'campaigns.test_send' => TestSend::class,
             'campaigns.test_address' => TestAddress::class,
             'campaigns.provider_event' => ProviderEvent::class,

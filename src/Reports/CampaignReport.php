@@ -17,6 +17,7 @@ use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\MailboxProvider;
 use Mozex\Campaigns\Enums\MessageStatus;
 use Mozex\Campaigns\Models\Campaign;
+use Mozex\Campaigns\Models\CampaignLink;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\ConsentRecord;
@@ -29,8 +30,9 @@ use Mozex\Campaigns\Sending\Drivers\DriverManager;
  * failures by kind, hard bounces, spam reports and unsubscribes (split by
  * how: a mail app's one-click, the page, the provider's own link); the
  * people who opened and clicked, with every human and machine open and click
- * the package's own pixel and links recorded, and per link the people who
- * clicked it as well as its raw clicks; the rates, spam reports and
+ * the package's own pixel and links recorded, and per link the email tracks
+ * the people who clicked it as well as its raw clicks, a link nobody
+ * clicked included; the rates, spam reports and
  * unsubscribes per send as the stop-loss measures them, opens and clicks
  * per delivery, machines left out; the same numbers by list, language,
  * engagement tier (as it stood at the start) and mailbox provider; a
@@ -97,13 +99,24 @@ class CampaignReport
 
     /**
      * The report an agent reads: the frozen one when there is one, else
-     * worked out now; its queue always now.
+     * worked out now; whether it tracked opens and clicks, its pauses and its
+     * queue always now.
      *
      * @return array<string, mixed>
      */
     public static function for(Campaign $campaign): array
     {
-        return [...($campaign->report ?? static::build($campaign)), 'queue' => static::queue($campaign)];
+        $report = $campaign->report ?? static::build($campaign);
+        $about = is_array($report['campaign'] ?? null) ? $report['campaign'] : [];
+
+        return [
+            ...$report,
+            // Read now, so a report kept before they were counted shows them
+            // too: neither changes once the campaign is done.
+            'campaign' => [...$about, 'track_opens' => $campaign->track_opens, 'track_clicks' => $campaign->track_clicks],
+            'pauses' => PauseHistory::counts($campaign),
+            'queue' => static::queue($campaign),
+        ];
     }
 
     /**
@@ -368,8 +381,15 @@ class CampaignReport
     /**
      * Every open and click recorded about the campaign's messages, a
      * person's or a machine's; per link (the LINKS the most people clicked),
-     * the people who clicked it and its raw clicks; and how many links were
-     * clicked in all.
+     * the people who clicked it and its raw clicks; and how many links there
+     * are in all.
+     *
+     * The links are every address the email it sent tracks (its revision's
+     * CampaignLink rows, which the freeze writes whether or not clicks are
+     * tracked, so only while they are), each at 0 until clicked, so a link
+     * nobody clicked reads as a result rather than as no link at all; a
+     * clicked address that is none of them (a click recorded another way)
+     * is listed too.
      *
      * A link's people are the emails with at least one person's click on
      * it. Raw clicks also count a person clicking again and a mail app
@@ -401,6 +421,18 @@ class CampaignReport
 
         $clicks = ['human' => 0, 'machine' => 0];
         $links = [];
+
+        if ($campaign->track_clicks && $campaign->frozen_revision_id !== null) {
+            $tracked = CampaignLink::query()
+                ->where('revision_id', $campaign->frozen_revision_id)
+                ->toBase()
+                ->orderBy('id')
+                ->pluck('url');
+
+            foreach ($tracked as $url) {
+                $links[(string) $url] = ['url' => (string) $url, 'people' => 0, 'human' => 0, 'machine' => 0];
+            }
+        }
 
         // A block of emails at a time, so what is held is the links and one
         // block's pairs of link and email, never every pair the campaign has.

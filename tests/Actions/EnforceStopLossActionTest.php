@@ -5,14 +5,18 @@ declare(strict_types=1);
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Schema;
 use Mozex\Campaigns\Actions\EnforceStopLossAction;
 use Mozex\Campaigns\Actions\ResumeCampaignAction;
+use Mozex\Campaigns\DatabaseFailedException;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\DeliveryFailure;
 use Mozex\Campaigns\Events\CampaignFirstComplaintEvent;
 use Mozex\Campaigns\Events\CampaignPausedEvent;
 use Mozex\Campaigns\Jobs\EnforceStopLossJob;
 use Mozex\Campaigns\Models\Campaign;
+use Mozex\Campaigns\Models\CampaignPause;
+use Mozex\Campaigns\Reports\PauseHistory;
 use Mozex\Campaigns\Sending\AppliedFeedback;
 
 beforeEach(function (): void {
@@ -67,6 +71,42 @@ it('pauses a campaign past its limit, and a resume gives it and its domain a fre
         ->pause_reason->toContain('10 of 15 emails bounced hard')
         ->and($paused)->toHaveCount(2);
 });
+
+it('keeps its pause as the package\'s own, which a resume never hides', function (): void {
+    $campaign = Campaign::factory()->sending()->create();
+    sends($campaign, 90);
+    sends($campaign, 10, hardBounce());
+
+    enforce($campaign);
+    app(ResumeCampaignAction::class)->execute($campaign->fresh(), 'Sam');
+
+    expect(CampaignPause::query()->sole())
+        ->reason->toStartWith('The stop-loss paused it: 10 of 100 emails bounced hard')
+        ->automatic->toBeTrue()
+        ->paused_by->toBeNull()
+        ->resumed_by->toBe('Sam')
+        ->and(PauseHistory::counts($campaign->fresh()))->toBe(['total' => 1, 'automatic' => 1, 'unrecorded' => false]);
+});
+
+it('pauses past its limit even when the pause can\'t be recorded, its limits starting again with it', function (string $driver): void {
+    useDatabase($driver);
+    Exceptions::fake();
+    $campaign = Campaign::factory()->sending()->create();
+    sends($campaign, 90);
+    sends($campaign, 10, hardBounce());
+    // An app that took the version before migrating its table.
+    Schema::drop('campaign_pauses');
+
+    enforce($campaign);
+
+    // The pause and its limits' new start committed together; only the
+    // record failed, reported without the SQL.
+    expect($campaign->fresh())
+        ->status->toBe(CampaignStatus::Paused)
+        ->limits_reset_at->toEqual(now())
+        ->domain_limits_reset_at->toEqual(now());
+    Exceptions::assertReported(DatabaseFailedException::class);
+})->with('databases');
 
 it('checks only after a failure, a spam report or an unsubscribe', function (): void {
     $campaign = Campaign::factory()->sending()->create();

@@ -103,6 +103,20 @@ it('lists subscribers a page at a time, narrowed by the filters', function (stri
     agent(Rights::Read)->tool(ListSubscribersTool::class, ['filters' => ['lists' => ['nope']]])->assertHasErrors(['No list has the key "nope".']);
 })->with('databases');
 
+it('counts subscribers with nobody listed when asked for a page of none', function (): void {
+    $readers = CampaignList::factory()->create(['key' => 'readers']);
+
+    foreach (['a', 'b', 'c'] as $name) {
+        subscriberOn([$readers], ['email' => "{$name}@example.com"]);
+    }
+
+    subscriberOn([$readers], ['email' => 'out@example.com', 'opted_out_at' => now()]);
+
+    $count = structuredContent(agent(Rights::Read)->tool(ListSubscribersTool::class, ['filters' => ['lists' => ['readers'], 'opted_out' => false], 'per_page' => 0])->assertOk());
+
+    expect($count)->toBe(['subscribers' => [], 'total' => 3, 'next_cursor' => null]);
+});
+
 it('never echoes an agent\'s input past a short refusal', function (): void {
     $long = str_repeat('x', 60000);
     $unknownFilter = structuredContent(agent(Rights::Read)->tool(ListSubscribersTool::class, ['filters' => [$long => 1]]));

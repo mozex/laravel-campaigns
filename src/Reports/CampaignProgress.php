@@ -17,6 +17,7 @@ use Mozex\Campaigns\Support\ShownText;
 /**
  * Where a campaign's sending stands, as an agent polls it after a start and
  * while it watches: its status and times, why a start or a pause happened,
+ * each pause it made and who resumed it (PauseHistory),
  * its messages by status, its failures by kind, the queue (a stall
  * included), and the pace and limits in effect with what the pace allows
  * now. Its settings as given are get_campaign's.
@@ -42,6 +43,7 @@ class CampaignProgress
             'started_at' => $campaign->started_at?->toIso8601String(),
             'paused_at' => $campaign->paused_at?->toIso8601String(),
             'pause_reason' => ShownText::of($campaign->pause_reason, CampaignSummary::REASON_LENGTH),
+            'pauses' => PauseHistory::of($campaign),
             'completed_at' => $campaign->completed_at?->toIso8601String(),
             'canceled_at' => $campaign->canceled_at?->toIso8601String(),
             'messages' => static::messages($campaign),
@@ -110,13 +112,20 @@ class CampaignProgress
      * day of it the campaign is on, that day's volume, whether now is inside
      * its sending hours, and how many emails it may hand out this minute,
      * while it sends: none while sending is switched off or its queue is
-     * stalled, since the pump then hands out nothing.
+     * stalled, since the pump then hands out nothing. A completed or
+     * cancelled campaign keeps only its settings, so it never reads as one
+     * still pacing.
      *
      * @return array<string, mixed>
      */
     protected static function pace(Campaign $campaign, bool $stalled): array
     {
         $pace = Pace::resolve($campaign->pace);
+
+        if (in_array($campaign->status, [CampaignStatus::Completed, CampaignStatus::Canceled], true)) {
+            return [...$pace, 'rate_halved_until' => null, 'day' => null, 'day_volume' => null, 'in_sending_hours' => null, 'allowance_now' => null];
+        }
+
         $started = $campaign->pace_started_at ?? $campaign->started_at;
         $day = $started === null ? null : intdiv(max(0, now()->getTimestamp() - $started->getTimestamp()), Allowance::DAY) + 1;
 

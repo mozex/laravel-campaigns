@@ -3,16 +3,22 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Queue;
+use Mozex\Campaigns\Actions\CreateCampaignAction;
 use Mozex\Campaigns\Actions\FreezeCampaignAction;
 use Mozex\Campaigns\Actions\FreezeReportAction;
 use Mozex\Campaigns\Actions\PumpCampaignsAction;
+use Mozex\Campaigns\Actions\StartCampaignAction;
 use Mozex\Campaigns\Actions\UnsubscribeAction;
 use Mozex\Campaigns\CampaignsException;
+use Mozex\Campaigns\Content\EmailSource;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\ConsentAction;
 use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\MessageStatus;
+use Mozex\Campaigns\Jobs\SendMessageJob;
 use Mozex\Campaigns\Models\Campaign;
+use Mozex\Campaigns\Models\CampaignLink;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\ConsentRecord;
@@ -216,7 +222,14 @@ it('freezes a finished campaign\'s report once, which then stays as it was', fun
             ['url' => 'https://example.com/sale', 'people' => 1, 'human' => 1, 'machine' => 1],
             ['url' => 'https://example.com/terms', 'people' => 0, 'human' => 0, 'machine' => 1],
         ])
-        ->and($report)->toEqual([...$frozen, 'queue' => CampaignReport::queue($campaign)])
+        // Read now beside it: whether it tracked opens and clicks, its pauses
+        // and its queue.
+        ->and($report)->toEqual([
+            ...$frozen,
+            'campaign' => [...$frozen['campaign'], 'track_opens' => true, 'track_clicks' => true],
+            'pauses' => ['total' => 0, 'automatic' => 0, 'unrecorded' => false],
+            'queue' => CampaignReport::queue($campaign),
+        ])
         ->and(CampaignReport::build($campaign->fresh()))->delivered->toBe(2);
 })->with('databases');
 
@@ -323,6 +336,38 @@ it('counts the people who clicked each link apart from its raw clicks', function
             ['url' => 'https://example.com/terms', 'people' => 0, 'human' => 0, 'machine' => 1],
         ]);
 })->with('databases');
+
+it('lists every link the sent email tracks, those nobody clicked at 0, and counts them all', function (bool $tracked): void {
+    Queue::fake([SendMessageJob::class]);
+    sendFromExample();
+    $readers = CampaignList::factory()->create(['key' => 'readers']);
+    subscriberOn([$readers], ['email' => 'reader@example.org']);
+    $html = '<p><a href="https://example.com/sale">Sale</a> <a href="https://example.com/terms">Terms</a> <a href="https://example.com/about">About</a></p>{{footer}}';
+
+    $campaign = app(CreateCampaignAction::class)->execute('spring', 'Spring', EmailSource::contents([campaignEmail(html: $html)]), ['lists' => ['readers'], 'track_clicks' => $tracked])->campaign;
+    $campaign = app(StartCampaignAction::class)->execute($campaign, 1)->refresh();
+    $message = CampaignMessage::query()->where('campaign_id', $campaign->id)->sole();
+
+    // The freeze wrote the email's links, clicks tracked or not.
+    expect(CampaignLink::query()->where('revision_id', $campaign->frozen_revision_id)->pluck('url')->sort()->values()->all())
+        ->toBe(['https://example.com/about', 'https://example.com/sale', 'https://example.com/terms']);
+
+    clickOn($message, 'https://example.com/terms');
+    // A click on an address the email doesn't track, recorded another way.
+    clickOn($message, 'https://example.com/elsewhere', bot: true);
+
+    $report = CampaignReport::build($campaign);
+
+    expect($report['links'])->toBe($tracked ? [
+        ['url' => 'https://example.com/terms', 'people' => 1, 'human' => 1, 'machine' => 0],
+        ['url' => 'https://example.com/elsewhere', 'people' => 0, 'human' => 0, 'machine' => 1],
+        ['url' => 'https://example.com/about', 'people' => 0, 'human' => 0, 'machine' => 0],
+        ['url' => 'https://example.com/sale', 'people' => 0, 'human' => 0, 'machine' => 0],
+    ] : [
+        ['url' => 'https://example.com/terms', 'people' => 1, 'human' => 1, 'machine' => 0],
+        ['url' => 'https://example.com/elsewhere', 'people' => 0, 'human' => 0, 'machine' => 1],
+    ])->and($report['links_total'])->toBe($tracked ? 4 : 2);
+})->with(['clicks tracked' => true, 'clicks not tracked' => false]);
 
 it('ranks links by the people who clicked them before their raw clicks', function (): void {
     $campaign = Campaign::factory()->create();

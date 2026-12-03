@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Mozex\Campaigns\Actions\AddRevisionAction;
@@ -24,6 +25,7 @@ use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Content\EmailContent;
 use Mozex\Campaigns\Content\EmailSource;
 use Mozex\Campaigns\Contracts\Audience;
+use Mozex\Campaigns\DatabaseFailedException;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Events\CampaignPausedEvent;
 use Mozex\Campaigns\Events\CampaignStartedEvent;
@@ -32,8 +34,10 @@ use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignLink;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
+use Mozex\Campaigns\Models\CampaignPause;
 use Mozex\Campaigns\Models\Revision;
 use Mozex\Campaigns\Models\Subscriber;
+use Mozex\Campaigns\Reports\PauseHistory;
 use Mozex\Campaigns\Tests\Fixtures\MembersInCountry;
 
 beforeEach(function (): void {
@@ -417,6 +421,114 @@ describe('pausing, resuming and cancelling', function (): void {
         expect($campaign->fresh()->pace_started_at)->toEqual(now()->startOfSecond())
             ->and($campaign->fresh()->started_at)->toEqual($started->startOfSecond());
     });
+
+    it('keeps each pause with who made it and who resumed it, through every later pause', function (string $driver): void {
+        useDatabase($driver);
+        $this->freezeSecond();
+        $campaign = Campaign::factory()->sending()->create();
+        $first = now()->toImmutable();
+
+        app(PauseCampaignAction::class)->execute($campaign, 'A look', by: 'Sam');
+        // Pausing a paused campaign changes nothing, so it adds no pause.
+        app(PauseCampaignAction::class)->execute($campaign, 'Again', by: 'Kim');
+        $this->travel(5)->minutes();
+        app(ResumeCampaignAction::class)->execute($campaign, 'Kim');
+        $this->travel(5)->minutes();
+        app(PauseCampaignAction::class)->execute($campaign, 'The stop-loss paused it: too many bounces.', automatic: true);
+
+        $pauses = CampaignPause::query()->where('campaign_id', $campaign->id)->orderBy('paused_at')->get();
+
+        expect($pauses->map->only(['reason', 'automatic', 'paused_by', 'resumed_by'])->all())->toBe([
+            ['reason' => 'A look', 'automatic' => false, 'paused_by' => 'Sam', 'resumed_by' => 'Kim'],
+            ['reason' => 'The stop-loss paused it: too many bounces.', 'automatic' => true, 'paused_by' => null, 'resumed_by' => null],
+        ])
+            ->and($pauses[0]->paused_at)->toEqual($first)
+            ->and($pauses[0]->resumed_at)->toEqual($first->addMinutes(5))
+            ->and($pauses[1]->resumed_at)->toBeNull()
+            ->and(PauseHistory::counts($campaign->fresh()))->toBe(['total' => 2, 'automatic' => 1, 'unrecorded' => false]);
+
+        // Resumed, the package's own pause still counts.
+        app(ResumeCampaignAction::class)->execute($campaign);
+
+        expect(PauseHistory::counts($campaign->fresh()))->toBe(['total' => 2, 'automatic' => 1, 'unrecorded' => false])
+            ->and(CampaignPause::query()->whereNull('resumed_at')->count())->toBe(0);
+    })->with('databases');
+
+    it('keeps a pause made in a transaction once it commits, and none rolled back', function (): void {
+        $campaign = Campaign::factory()->sending()->create();
+
+        DB::transaction(function () use ($campaign): void {
+            app(PauseCampaignAction::class)->execute($campaign, 'Inside');
+
+            expect(CampaignPause::query()->count())->toBe(0);
+        });
+
+        expect(CampaignPause::query()->sole()->reason)->toBe('Inside');
+
+        $other = Campaign::factory()->sending()->create();
+
+        try {
+            DB::transaction(function () use ($other): never {
+                app(PauseCampaignAction::class)->execute($other, 'Rolled back');
+
+                throw new RuntimeException('The caller failed.');
+            });
+        } catch (RuntimeException) {
+        }
+
+        expect($other->fresh()->status)->toBe(CampaignStatus::Sending)
+            ->and(CampaignPause::query()->where('campaign_id', $other->id)->exists())->toBeFalse();
+    });
+
+    it('cuts the names it keeps to what the table holds', function (): void {
+        $campaign = Campaign::factory()->sending()->create();
+        $long = str_repeat('é', CampaignPause::NAME_LENGTH + 20);
+
+        app(PauseCampaignAction::class)->execute($campaign, by: $long);
+        app(ResumeCampaignAction::class)->execute($campaign, $long);
+
+        expect(CampaignPause::query()->sole())
+            ->paused_by->toBe(str_repeat('é', CampaignPause::NAME_LENGTH))
+            ->resumed_by->toBe(str_repeat('é', CampaignPause::NAME_LENGTH));
+    });
+
+    it('reads a pause with no record as unknown, and a resume keeps it so', function (): void {
+        $this->freezeSecond();
+        // Paused before the package kept pauses.
+        $campaign = Campaign::factory()->create(['status' => CampaignStatus::Paused, 'started_at' => now()->subHour(), 'paused_at' => now()->subMinutes(10), 'pause_reason' => 'Before the records']);
+
+        expect(PauseHistory::counts($campaign))->toBe(['total' => 0, 'automatic' => 0, 'unrecorded' => true]);
+
+        app(ResumeCampaignAction::class)->execute($campaign, 'Kim');
+
+        expect(CampaignPause::query()->sole())
+            ->paused_at->toEqual(now()->subMinutes(10))
+            ->reason->toBe('Before the records')
+            ->automatic->toBeNull()
+            ->resumed_by->toBe('Kim');
+
+        // A later pause, recorded, never hides the unknown one.
+        $this->travel(1)->minute();
+        app(PauseCampaignAction::class)->execute($campaign, 'A look', by: 'Sam');
+
+        expect(PauseHistory::counts($campaign->fresh()))->toBe(['total' => 2, 'automatic' => 0, 'unrecorded' => true]);
+    });
+
+    it('stays paused when its pause can\'t be recorded, and a resume that can\'t record itself fails', function (string $driver): void {
+        useDatabase($driver);
+        Exceptions::fake();
+        $campaign = Campaign::factory()->sending()->create();
+        // An app that took the version before migrating its table.
+        Schema::drop('campaign_pauses');
+
+        app(PauseCampaignAction::class)->execute($campaign, 'For reader@example.org', by: 'sam@example.org');
+
+        expect($campaign->fresh()->status)->toBe(CampaignStatus::Paused);
+        Exceptions::assertReported(fn (DatabaseFailedException $exception): bool => ! str_contains($exception->getMessage(), 'example.org'));
+
+        expect(fn () => app(ResumeCampaignAction::class)->execute($campaign))->toThrow(QueryException::class)
+            ->and($campaign->fresh()->status)->toBe(CampaignStatus::Paused);
+    })->with('databases');
 
     it('cancels a campaign in any status but completed', function (CampaignStatus $status): void {
         config()->set('campaigns.enabled', false);

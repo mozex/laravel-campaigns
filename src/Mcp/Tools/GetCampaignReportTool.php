@@ -18,13 +18,14 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 use Mozex\Campaigns\Enums\EngagementTier;
 use Mozex\Campaigns\Enums\MailboxProvider;
 use Mozex\Campaigns\Enums\MessageStatus;
+use Mozex\Campaigns\Mcp\Schemas;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Reports\CampaignReport;
 use Mozex\Campaigns\Reports\ReportSummary;
 
 #[Name('get_campaign_report')]
 #[Title('Get a campaign\'s report')]
-#[Description('A campaign\'s numbers, in counts only: its messages by status; its sends (emails the provider took), deliveries, failures by kind, hard bounces, spam reports and unsubscribes (by how they came); the people who opened and clicked, with every open and click by people and by machines (Apple\'s privacy opens, link scanners, and anything that opened or clicked as the email arrived), and per link the people who clicked it beside its raw clicks; rates (bounces, spam reports and unsubscribes per send, as the stop-loss measures them; opens and clicks per delivery, machines left out, or per sent email for a driver that reads nothing back, as their basis says); the same by list, language, engagement tier (as it stood at the start) and mailbox provider; a timeline by day in the app\'s timezone; and the queue now. It is worked out when read, so it keeps moving after the campaign completes (late bounces, opens, the reconciler), and is kept once events are pruned. The '.ReportSummary::LINKS.' links the most people clicked, the '.ReportSummary::BREAKDOWN.' largest lists and languages and the latest '.ReportSummary::DAYS.' days are shown, each with its total.')]
+#[Description('A campaign\'s numbers, in counts only: its messages by status; its sends (emails the provider took), deliveries, failures by kind, hard bounces, spam reports and unsubscribes (by how they came); the people who opened and clicked, with every open and click by people and by machines (Apple\'s privacy opens, link scanners, and anything that opened or clicked as the email arrived), and per link the email tracks the people who clicked it beside its raw clicks, a link nobody clicked at 0; rates (bounces, spam reports and unsubscribes per send, as the stop-loss measures them; opens and clicks per delivery, machines left out, or per sent email for a driver that reads nothing back, as their basis says); the same by list, language, engagement tier (as it stood at the start) and mailbox provider; a timeline by day in the app\'s timezone; how often it paused, the pauses the package made itself counted apart; and the queue now. It is worked out when read, so it keeps moving after the campaign completes (late bounces, opens, the reconciler), and is kept once events are pruned. The '.ReportSummary::LINKS.' links the most people clicked (then the rest by address), the '.ReportSummary::BREAKDOWN.' largest lists and languages and the latest '.ReportSummary::DAYS.' days are shown, each with its total.')]
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
@@ -83,6 +84,8 @@ class GetCampaignReportTool extends CampaignsTool
                 'started_at' => $schema->string()->nullable()->required(),
                 'completed_at' => $schema->string()->nullable()->required(),
                 'canceled_at' => $schema->string()->nullable()->required(),
+                'track_opens' => $schema->boolean()->required()->description('False: its opens weren\'t counted, so opens read 0 whatever happened.'),
+                'track_clicks' => $schema->boolean()->required()->description('False: its clicks weren\'t counted and no link is listed.'),
             ]),
             'messages' => $schema->integer(),
             'statuses' => $schema->object($statuses),
@@ -115,8 +118,8 @@ class GetCampaignReportTool extends CampaignsTool
                 'people' => $schema->integer()->required()->description('Emails with a person\'s click on the link: the number to compare links by.'),
                 'human' => $schema->integer()->required()->description('Every click counted as a person\'s, repeat clicks included, and a mail app fetching a clicked link again (Gmail can).'),
                 'machine' => $schema->integer()->required(),
-            ]))->description('The links the most people clicked first; each address cut to '.ReportSummary::URL_LENGTH.' characters.'),
-            'links_total' => $schema->integer(),
+            ]))->description('Every link the email tracks (none while it tracks no clicks), the links the most people clicked first and those nobody clicked last; each address cut to '.ReportSummary::URL_LENGTH.' characters.'),
+            'links_total' => $schema->integer()->description('How many links the email tracks, with any other address a click was recorded for.'),
             'by_list' => $schema->object()->description('By target list key, the largest first.'),
             'lists_total' => $schema->integer(),
             'by_locale' => $schema->object()->description('By the language each email went in, the largest first.'),
@@ -127,6 +130,7 @@ class GetCampaignReportTool extends CampaignsTool
             'days_total' => $schema->integer(),
             'computed_at' => $schema->string()->nullable(),
             'frozen_at' => $schema->string()->nullable()->description('When it was kept on the campaign, once its events were to be pruned.'),
+            'pauses' => $schema->object(Schemas::pauseCounts($schema))->description('How often it paused and how often the package paused it itself; get_campaign_status lists the latest with their reasons.'),
             'queue' => $schema->object()->description('Where its sending stands now, as get_campaign_status shows it.'),
         ];
     }

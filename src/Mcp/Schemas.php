@@ -18,6 +18,7 @@ use Mozex\Campaigns\Reports\AssetSummary;
 use Mozex\Campaigns\Reports\CampaignSummary;
 use Mozex\Campaigns\Reports\ListActivity;
 use Mozex\Campaigns\Reports\ListSummary;
+use Mozex\Campaigns\Reports\PauseHistory;
 use Mozex\Campaigns\Reports\ProviderUsage;
 use Mozex\Campaigns\Reports\SubscriberSummary;
 use Mozex\Campaigns\Sending\Usage;
@@ -426,6 +427,17 @@ class Schemas
             'started_at' => $schema->string()->nullable()->required(),
             'paused_at' => $schema->string()->nullable()->required(),
             'pause_reason' => $schema->string()->nullable()->required()->description('An automatic pause names the numbers and the limit (its key) that stopped it.'),
+            'pauses' => $schema->object([
+                ...static::pauseCounts($schema),
+                'latest' => $schema->array()->items($schema->object([
+                    'paused_at' => $schema->string()->required(),
+                    'reason' => $schema->string()->nullable()->required()->description('Cut to '.CampaignSummary::REASON_LENGTH.' characters.'),
+                    'automatic' => $schema->boolean()->nullable()->required()->description('True when the package paused it itself, false when someone did through pause_campaign or the app\'s code; null when unknown.'),
+                    'paused_by' => $schema->string()->nullable()->required()->description('The token or person who paused it through this server, cut to '.PauseHistory::NAME_LENGTH.' characters.'),
+                    'resumed_at' => $schema->string()->nullable()->required()->description('Null while it stays paused, or after it was cancelled while paused.'),
+                    'resumed_by' => $schema->string()->nullable()->required(),
+                ]))->required()->description('The latest '.PauseHistory::LATEST.', the latest first.'),
+            ])->required()->description('Every pause it made, kept through completion, so why it paused can still be read after a resume.'),
             'completed_at' => $schema->string()->nullable()->required(),
             'canceled_at' => $schema->string()->nullable()->required(),
             'messages' => $schema->object($statuses)->required()->description('Its messages by status: pending (not handed out yet), queued (waiting on the queue), sending, sent (the provider took it; where an email ends when the driver reads nothing back), delivered, failed, skipped (not mailable by the time its turn came), unknown (a send that ended unclear and the provider\'s logs could no longer settle, or can\'t, through a driver without logs).'),
@@ -448,13 +460,27 @@ class Schemas
                 'sending_hours' => $schema->array()->items($schema->string())->nullable()->required()->description('["09:00", "17:00"] in timezone; null sends all day.'),
                 'timezone' => $schema->string()->required(),
                 'rate_halved_until' => $schema->string()->nullable()->required()->description('The per-minute rate is halved until then, after the provider took nothing (a rate limit or an outage) or a send ended without a clear answer.'),
-                'day' => $schema->integer()->nullable()->required()->description('The day of the pace it is on, counted in 24 hours from its start (or from a resume after a pause of more than a day).'),
+                'day' => $schema->integer()->nullable()->required()->description('The day of the pace it is on, counted in 24 hours from its start (or from a resume after a pause of more than a day); null before it starts and once it is completed or cancelled.'),
                 'day_volume' => $schema->integer()->nullable()->required()->description('How many that day may send.'),
-                'in_sending_hours' => $schema->boolean()->required(),
+                'in_sending_hours' => $schema->boolean()->nullable()->required()->description('Null once it is completed or cancelled.'),
                 'allowance_now' => $schema->integer()->nullable()->required()->description('How many it may hand out this minute, while sending: the least of the per-minute rate, the day\'s volume and the domain\'s daily cap, each less what was used; 0 outside its sending hours, while sending is switched off, or while its queue is stalled.'),
-            ])->required()->description('The pace in effect: its own settings over the app\'s config.'),
+            ])->required()->description('The pace in effect: its own settings over the app\'s config; a completed or cancelled campaign answers only its settings, the rest null.'),
             'limits' => $schema->object()->required()->description('The stop-loss limits in effect: its own thresholds over the app\'s config.'),
         ]);
+    }
+
+    /**
+     * A campaign's pauses counted (PauseHistory::counts()).
+     *
+     * @return array<string, Type>
+     */
+    public static function pauseCounts(JsonSchema $schema): array
+    {
+        return [
+            'total' => $schema->integer()->required(),
+            'automatic' => $schema->integer()->required()->description('The pauses the package made itself: a stop-loss limit, the domain\'s limits, a run of unclear or refused sends, or the provider refusing the domain.'),
+            'unrecorded' => $schema->boolean()->required()->description('True when a pause went unrecorded or without saying who made it (before the app took the version that keeps them, or its record failed): read it as unknown, never as no pause.'),
+        ];
     }
 
     /**

@@ -23,7 +23,7 @@ use Mozex\Campaigns\Reports\SubscriberSummary;
 
 #[Name('list_subscribers')]
 #[Title('List subscribers')]
-#[Description('Subscribers a page at a time, oldest first, narrowed by the built-in filters: '.Schemas::FILTERS.'. Pass next_cursor back as cursor for the next page. One person whole, with their consent history: get_subscriber.')]
+#[Description('Subscribers a page at a time, oldest first, narrowed by the built-in filters: '.Schemas::FILTERS.'. Pass next_cursor back as cursor for the next page. To count people without reading their details, pass per_page 0: it answers total alone. One person whole, with their consent history: get_subscriber.')]
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
@@ -43,7 +43,7 @@ class ListSubscribersTool extends CampaignsTool
         return [
             'filters' => $schema->object()->description('The built-in filters, as the description says; none lists everyone.'),
             'cursor' => $schema->string()->description('next_cursor from the page before.'),
-            'per_page' => $schema->integer()->min(1)->max(static::MAX_PER_PAGE)->description('Default '.static::PER_PAGE.'.'),
+            'per_page' => $schema->integer()->min(0)->max(static::MAX_PER_PAGE)->description('Default '.static::PER_PAGE.'; 0 answers total alone, with nobody listed.'),
         ];
     }
 
@@ -61,7 +61,7 @@ class ListSubscribersTool extends CampaignsTool
         $input = $request->validate([
             'filters' => ['nullable', 'array'],
             'cursor' => ['nullable', 'string', 'regex:/^[0-9]{1,19}\z/'],
-            'per_page' => ['nullable', 'integer', 'min:1', 'max:'.static::MAX_PER_PAGE],
+            'per_page' => ['nullable', 'integer', 'min:0', 'max:'.static::MAX_PER_PAGE],
         ]);
 
         $perPage = (int) ($input['per_page'] ?? static::PER_PAGE);
@@ -70,6 +70,12 @@ class ListSubscribersTool extends CampaignsTool
         $filters = $request->get('filters') ?? [];
         $query = SubscriberFilters::fromArray($filters)->apply(Subscriber::query());
         $total = (clone $query)->count();
+
+        // A count alone: nobody's address or name goes into the agent's
+        // context to get a number.
+        if ($perPage === 0) {
+            return Response::structured(['subscribers' => [], 'total' => $total, 'next_cursor' => null]);
+        }
 
         $page = $query
             ->when(isset($input['cursor']), fn (Builder $query): Builder => $query->where('id', '>', (int) $input['cursor']))

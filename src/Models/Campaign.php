@@ -181,6 +181,12 @@ class Campaign extends Model
         return $this->hasMany(CampaignMessage::class);
     }
 
+    /** @return HasMany<CampaignPause, $this> */
+    public function pauses(): HasMany
+    {
+        return $this->hasMany(CampaignPause::class);
+    }
+
     /** @return HasMany<TestSend, $this> */
     public function testSends(): HasMany
     {

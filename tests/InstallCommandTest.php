@@ -55,7 +55,7 @@ it('publishes each migration once, in the order they run', function (): void {
         CampaignsServiceProvider::MIGRATIONS,
     );
 
-    expect(CampaignsServiceProvider::MIGRATIONS)->toBe(['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_2', 'upgrade_campaigns_tables_to_0_3']);
+    expect(CampaignsServiceProvider::MIGRATIONS)->toBe(['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_2', 'upgrade_campaigns_tables_to_0_3', 'upgrade_campaigns_tables_to_0_4']);
 
     foreach (CampaignsServiceProvider::MIGRATIONS as $index => $name) {
         expect($published[$index])->toHaveCount(1)

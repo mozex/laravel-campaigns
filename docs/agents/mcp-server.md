@@ -29,7 +29,7 @@ Tools marked "asks" carry the `anthropic/requiresUserInteraction` flag, so Claud
 | `archive_list` | W, asks | hide a static list and close it to additions, or restore it |
 | `add_contacts`, `remove_contacts` | W | up to 100 people on or off a static list |
 | `set_contact_fields` | W | a person's custom fields |
-| `list_subscribers` | R | people a page at a time, with filters |
+| `list_subscribers` | R | people a page at a time, with filters, or only how many (`per_page` 0) |
 | `get_subscriber` | R | one person, their lists and their latest consent records |
 | `unsubscribe_contact`, `block_contact` | W | opt a person out of everything, or block an address |
 | `unblock_contact` | W, asks | clear a block, and say whether the sending service still holds the address |
@@ -71,7 +71,7 @@ Tools marked "asks" carry the `anthropic/requiresUserInteraction` flag, so Claud
 | `resume_campaign` | W, asks | carry on after a pause |
 | `slow_down_campaign` | W | any pace change that sends no faster |
 | `speed_up_campaign` | W, asks | any pace change |
-| `get_campaign_status` | R | where sending stands: messages by status, failures by kind, the queue, the pace and limits in effect |
+| `get_campaign_status` | R | where sending stands: messages by status, failures by kind, each pause and who resumed it, the queue, the pace and limits in effect |
 | `get_campaign_report` | R | sends, deliveries, bounces, spam reports, unsubscribes, opens and clicks, with breakdowns and a timeline |
 
 ## How agents work with it
