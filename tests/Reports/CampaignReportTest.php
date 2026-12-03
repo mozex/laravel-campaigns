@@ -342,12 +342,15 @@ it('lists every link the sent email tracks, those nobody clicked at 0, and count
     sendFromExample();
     $readers = CampaignList::factory()->create(['key' => 'readers']);
     subscriberOn([$readers], ['email' => 'reader@example.org', 'locale' => 'en']);
+    $french = subscriberOn([$readers], ['email' => 'lecteur@example.org', 'locale' => 'fr']);
     // A profile link holds an "@", which a click's stored address leaves out.
     $english = '<p><a href="https://example.com/sale">Sale</a> <a href="https://social.example.com/@brand">Follow us</a> <a href="https://example.com/about">About</a></p>{{footer}}';
-    $french = '<p><a href="https://example.com/fr/offre">Offre</a></p>{{footer}}';
+    $frenchHtml = '<p><a href="https://example.com/fr/offre">Offre</a></p>{{footer}}';
 
-    $campaign = app(CreateCampaignAction::class)->execute('spring', 'Spring', EmailSource::contents([campaignEmail(html: $english), campaignEmail('fr', $french)]), ['lists' => ['readers'], 'track_clicks' => $tracked])->campaign;
-    $campaign = app(StartCampaignAction::class)->execute($campaign, 1)->refresh();
+    $campaign = app(CreateCampaignAction::class)->execute('spring', 'Spring', EmailSource::contents([campaignEmail(html: $english), campaignEmail('fr', $frenchHtml)]), ['lists' => ['readers'], 'track_clicks' => $tracked])->campaign;
+    $campaign = app(StartCampaignAction::class)->execute($campaign, 2)->refresh();
+    // The French reader opts out before their turn, so their email is skipped.
+    $french->forceFill(['opted_out_at' => now()])->save();
     app(PumpCampaignsAction::class)->execute();
     Queue::pushed(SendMessageJob::class)->each(fn (SendMessageJob $job) => app()->call([$job, 'handle']));
     $email = collect(fakeDriver()->sent())->sole();
@@ -366,11 +369,12 @@ it('lists every link the sent email tracks, those nobody clicked at 0, and count
     }
 
     // A click on an address the email doesn't track, recorded another way.
-    clickOn(CampaignMessage::query()->where('campaign_id', $campaign->id)->sole(), 'https://example.com/elsewhere', bot: true);
+    clickOn(CampaignMessage::query()->where('campaign_id', $campaign->id)->where('locale', 'en')->sole(), 'https://example.com/elsewhere', bot: true);
 
     $report = CampaignReport::build($campaign);
 
-    // The French link went to nobody, so it isn't listed.
+    // The French email went to nobody, so its link isn't listed.
+    expect(CampaignMessage::query()->where('locale', 'fr')->sole()->status)->toBe(MessageStatus::Skipped);
     expect($report['links'])->toBe($tracked ? [
         ['url' => 'https://social.example.com/[address]', 'people' => 1, 'human' => 1, 'machine' => 0],
         ['url' => 'https://example.com/elsewhere', 'people' => 0, 'human' => 0, 'machine' => 1],

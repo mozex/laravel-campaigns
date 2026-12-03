@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mozex\Campaigns\Reports;
 
 use Closure;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Queue;
 use Mozex\Campaigns\Actions\FreezeCampaignAction;
@@ -495,7 +496,14 @@ class CampaignReport
             return [];
         }
 
-        $locales = CampaignMessage::query()->where('campaign_id', $campaign->id)->toBase()->distinct()->pluck('locale');
+        // The emails that went out, or may have (an unclear send), never one
+        // still waiting or skipped.
+        $locales = CampaignMessage::query()
+            ->where('campaign_id', $campaign->id)
+            ->where(fn (Builder $query): Builder => $query->whereNotNull('sent_at')->orWhere('status', MessageStatus::Unknown))
+            ->toBase()
+            ->distinct()
+            ->pluck('locale');
         $contents = [];
 
         foreach ($locales as $locale) {
