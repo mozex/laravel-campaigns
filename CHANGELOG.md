@@ -2,6 +2,28 @@
 
 All notable changes to `laravel-campaigns` will be documented in this file.
 
+## 0.4.0 - 2026-12-03
+
+### What's Changed
+
+* A campaign keeps every pause through its completion: when it paused, why, whether the package paused it itself or someone did, who paused it through the MCP server, and when and by whom it was resumed. Before, a resume cleared the reason and kept only the latest pause's time.
+* `get_campaign_status`, and every tool that answers a campaign's status (start, pause, resume, cancel, speed up, slow down), shows them as `pauses`: `total`, `automatic` (the pauses the package made itself, from a stop-loss limit, the domain's limits, a run of unclear or refused sends, or the provider refusing the domain), `unrecorded` and the latest 10 in full. `get_campaign_report` shows the counts.
+* `unrecorded` is true when a pause has no record of who made it, such as one made before this version. Read it as unknown, never as no pause.
+* `get_campaign_report` lists every link the email tracks in the languages it went out in, with 0 for a link nobody clicked, and `links_total` counts them all. A link whose address holds an email address or a handle with `@` shows as `[address]`, as its clicks always have. Before, it listed only clicked links, so an email nobody clicked read as one with no links. Its `campaign` block now says whether opens and clicks were tracked. A report kept on a campaign before this version keeps its old list.
+* `list_subscribers` with `per_page` 0 answers only `total`, so an agent can count people (who opened, who is blocked) without a reader's address in its answer.
+* A completed or cancelled campaign's status answers only its pace settings. `day`, `day_volume`, `in_sending_hours`, `rate_halved_until` and `allowance_now` are null, so a finished campaign no longer reads as one still pacing.
+* `PauseCampaignAction` and `ResumeCampaignAction` take who paused or resumed as an optional `$by`.
+
+### Upgrading
+
+Change your constraint to `^0.4.0` in `composer.json` (`^0.3.0` stops below 0.4), then `composer update mozex/laravel-campaigns`.
+
+Run `php artisan campaigns:install` again, then `php artisan migrate`. It publishes only the new `upgrade_campaigns_tables_to_0_4` migration, which adds the `campaign_pauses` table. Until it has run, the tools that answer a campaign's status fail, and a campaign that pauses itself still pauses but without a record. If your migrations live outside `database/migrations`, copy `database/migrations/upgrade_campaigns_tables_to_0_4.php.stub` from the package into your folder yourself, as a `.php` file with a timestamp after the last campaigns migration you copied.
+
+`in_sending_hours` in a campaign's status can now be null.
+
+**Full Changelog**: https://github.com/mozex/laravel-campaigns/compare/0.3.0...0.4.0
+
 ## 0.3.0 - 2026-12-01
 
 ### What's Changed
