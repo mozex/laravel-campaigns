@@ -118,7 +118,7 @@ class GetCampaignReportTool extends CampaignsTool
                 'people' => $schema->integer()->required()->description('Emails with a person\'s click on the link: the number to compare links by.'),
                 'human' => $schema->integer()->required()->description('Every click counted as a person\'s, repeat clicks included, and a mail app fetching a clicked link again (Gmail can).'),
                 'machine' => $schema->integer()->required(),
-            ]))->description('Every link the email tracks (none while it tracks no clicks), the links the most people clicked first and those nobody clicked last; each address cut to '.ReportSummary::URL_LENGTH.' characters.'),
+            ]))->description('Every link the email tracks in the languages it went out in (none while it tracks no clicks), the links the most people clicked first and those nobody clicked last; a part of an address that holds an email address shows as [address]; each address cut to '.ReportSummary::URL_LENGTH.' characters.'),
             'links_total' => $schema->integer()->description('How many links the email tracks, with any other address a click was recorded for.'),
             'by_list' => $schema->object()->description('By target list key, the largest first.'),
             'lists_total' => $schema->integer(),

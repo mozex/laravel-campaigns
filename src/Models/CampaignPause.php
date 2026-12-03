@@ -16,7 +16,8 @@ use Mozex\Campaigns\Database\Factories\CampaignPauseFactory;
  * paused, whether the package paused it itself (a limit passed, the
  * provider refusing) or someone did, who, and when and by whom it resumed.
  * PauseCampaignAction writes it once the pause has committed, and
- * ResumeCampaignAction closes it; automatic is null for a pause a resume
+ * ResumeCampaignAction closes it; a pause in the second of a row already
+ * there marks that row's automatic unknown; automatic is null for a pause a resume
  * found no record of (one before the package kept them, or whose record
  * failed), which reads as unknown, never as no pause.
  *

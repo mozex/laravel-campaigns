@@ -480,6 +480,18 @@ describe('pausing, resuming and cancelling', function (): void {
             ->and(CampaignPause::query()->where('campaign_id', $other->id)->exists())->toBeFalse();
     });
 
+    it('reads a pause in the second another pause and its resume took as unknown', function (): void {
+        $this->freezeTime();
+        $campaign = Campaign::factory()->sending()->create();
+
+        app(PauseCampaignAction::class)->execute($campaign, 'A look', by: 'Sam');
+        app(ResumeCampaignAction::class)->execute($campaign, 'Sam');
+        // The stop-loss, in the same second: its row would be the first's.
+        app(PauseCampaignAction::class)->execute($campaign, 'The stop-loss paused it: too many bounces.', automatic: true);
+
+        expect(PauseHistory::counts($campaign->fresh()))->toBe(['total' => 1, 'automatic' => 0, 'unrecorded' => true]);
+    });
+
     it('cuts the names it keeps to what the table holds', function (): void {
         $campaign = Campaign::factory()->sending()->create();
         $long = str_repeat('é', CampaignPause::NAME_LENGTH + 20);

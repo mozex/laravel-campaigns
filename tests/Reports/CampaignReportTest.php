@@ -341,32 +341,44 @@ it('lists every link the sent email tracks, those nobody clicked at 0, and count
     Queue::fake([SendMessageJob::class]);
     sendFromExample();
     $readers = CampaignList::factory()->create(['key' => 'readers']);
-    subscriberOn([$readers], ['email' => 'reader@example.org']);
-    $html = '<p><a href="https://example.com/sale">Sale</a> <a href="https://example.com/terms">Terms</a> <a href="https://example.com/about">About</a></p>{{footer}}';
+    subscriberOn([$readers], ['email' => 'reader@example.org', 'locale' => 'en']);
+    // A profile link holds an "@", which a click's stored address leaves out.
+    $english = '<p><a href="https://example.com/sale">Sale</a> <a href="https://social.example.com/@brand">Follow us</a> <a href="https://example.com/about">About</a></p>{{footer}}';
+    $french = '<p><a href="https://example.com/fr/offre">Offre</a></p>{{footer}}';
 
-    $campaign = app(CreateCampaignAction::class)->execute('spring', 'Spring', EmailSource::contents([campaignEmail(html: $html)]), ['lists' => ['readers'], 'track_clicks' => $tracked])->campaign;
+    $campaign = app(CreateCampaignAction::class)->execute('spring', 'Spring', EmailSource::contents([campaignEmail(html: $english), campaignEmail('fr', $french)]), ['lists' => ['readers'], 'track_clicks' => $tracked])->campaign;
     $campaign = app(StartCampaignAction::class)->execute($campaign, 1)->refresh();
-    $message = CampaignMessage::query()->where('campaign_id', $campaign->id)->sole();
+    app(PumpCampaignsAction::class)->execute();
+    Queue::pushed(SendMessageJob::class)->each(fn (SendMessageJob $job) => app()->call([$job, 'handle']));
+    $email = collect(fakeDriver()->sent())->sole();
 
-    // The freeze wrote the email's links, clicks tracked or not.
-    expect(CampaignLink::query()->where('revision_id', $campaign->frozen_revision_id)->pluck('url')->sort()->values()->all())
-        ->toBe(['https://example.com/about', 'https://example.com/sale', 'https://example.com/terms']);
+    // The freeze wrote every language's links, clicks tracked or not.
+    expect(CampaignLink::query()->where('revision_id', $campaign->frozen_revision_id)->count())->toBe(4);
 
-    clickOn($message, 'https://example.com/terms');
+    // A person clicks the profile link, as the email carries it, a while
+    // after it arrived.
+    $this->travel(1)->minute();
+
+    if ($tracked) {
+        $link = CampaignLink::query()->where('revision_id', $campaign->frozen_revision_id)->where('url', 'https://social.example.com/@brand')->sole();
+        preg_match('~https?://[^"]+/campaigns/l/'.$link->key.'/[A-Za-z0-9]+~', $email->html, $click);
+        $this->get($click[0], ['User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36'])->assertRedirect('https://social.example.com/@brand');
+    }
+
     // A click on an address the email doesn't track, recorded another way.
-    clickOn($message, 'https://example.com/elsewhere', bot: true);
+    clickOn(CampaignMessage::query()->where('campaign_id', $campaign->id)->sole(), 'https://example.com/elsewhere', bot: true);
 
     $report = CampaignReport::build($campaign);
 
+    // The French link went to nobody, so it isn't listed.
     expect($report['links'])->toBe($tracked ? [
-        ['url' => 'https://example.com/terms', 'people' => 1, 'human' => 1, 'machine' => 0],
+        ['url' => 'https://social.example.com/[address]', 'people' => 1, 'human' => 1, 'machine' => 0],
         ['url' => 'https://example.com/elsewhere', 'people' => 0, 'human' => 0, 'machine' => 1],
         ['url' => 'https://example.com/about', 'people' => 0, 'human' => 0, 'machine' => 0],
         ['url' => 'https://example.com/sale', 'people' => 0, 'human' => 0, 'machine' => 0],
     ] : [
-        ['url' => 'https://example.com/terms', 'people' => 1, 'human' => 1, 'machine' => 0],
         ['url' => 'https://example.com/elsewhere', 'people' => 0, 'human' => 0, 'machine' => 1],
-    ])->and($report['links_total'])->toBe($tracked ? 4 : 2);
+    ])->and($report['links_total'])->toBe($tracked ? 4 : 1);
 })->with(['clicks tracked' => true, 'clicks not tracked' => false]);
 
 it('ranks links by the people who clicked them before their raw clicks', function (): void {

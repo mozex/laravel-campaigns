@@ -69,17 +69,25 @@ class PauseCampaignAction
 
     /**
      * Keeps the pause once it has committed (at once outside a transaction),
-     * reported rather than thrown. A record a resume already added for it
-     * (a resume between the commit and this write) is left as it is.
+     * reported rather than thrown. A row already at that second (a resume
+     * between the commit and this write added it, or an earlier pause and
+     * its resume took the same second) is marked unknown rather than kept as
+     * it was, so this pause never reads as none.
      */
     protected function remember(Campaign $campaign, Carbon $at, ?string $reason, bool $automatic, ?string $by): void
     {
-        $campaign->getConnection()->afterCommit(fn () => rescue(fn () => DatabaseErrors::scrubbed('a pause\'s record', fn (): int => CampaignPause::query()->insertOrIgnore([
-            'campaign_id' => $campaign->id,
-            'paused_at' => $at,
-            'reason' => $reason,
-            'automatic' => $automatic,
-            'paused_by' => $by,
-        ]))));
+        $campaign->getConnection()->afterCommit(fn () => rescue(fn () => DatabaseErrors::scrubbed('the record of a pause', function () use ($campaign, $at, $reason, $automatic, $by): void {
+            $kept = CampaignPause::query()->insertOrIgnore([
+                'campaign_id' => $campaign->id,
+                'paused_at' => $at,
+                'reason' => $reason,
+                'automatic' => $automatic,
+                'paused_by' => $by,
+            ]);
+
+            if ($kept === 0) {
+                CampaignPause::query()->where('campaign_id', $campaign->id)->where('paused_at', $at)->update(['automatic' => null]);
+            }
+        })));
     }
 }

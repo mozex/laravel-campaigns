@@ -9,7 +9,9 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Queue;
 use Mozex\Campaigns\Actions\FreezeCampaignAction;
 use Mozex\Campaigns\Actions\PumpCampaignsAction;
+use Mozex\Campaigns\Actions\RecordFeedbackAction;
 use Mozex\Campaigns\Actions\UnsubscribeAction;
+use Mozex\Campaigns\Content\Tracking;
 use Mozex\Campaigns\Enums\ConsentAction;
 use Mozex\Campaigns\Enums\DeliveryFailure;
 use Mozex\Campaigns\Enums\EngagementTier;
@@ -17,11 +19,11 @@ use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\MailboxProvider;
 use Mozex\Campaigns\Enums\MessageStatus;
 use Mozex\Campaigns\Models\Campaign;
-use Mozex\Campaigns\Models\CampaignLink;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\ConsentRecord;
 use Mozex\Campaigns\Models\ProviderEvent;
+use Mozex\Campaigns\Models\Revision;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
 
 /**
@@ -384,12 +386,11 @@ class CampaignReport
      * the people who clicked it and its raw clicks; and how many links there
      * are in all.
      *
-     * The links are every address the email it sent tracks (its revision's
-     * CampaignLink rows, which the freeze writes whether or not clicks are
-     * tracked, so only while they are), each at 0 until clicked, so a link
-     * nobody clicked reads as a result rather than as no link at all; a
-     * clicked address that is none of them (a click recorded another way)
-     * is listed too.
+     * The links are every address the email tracks in the languages it
+     * went out in (trackedUrls()), each at 0 until clicked, so a link nobody
+     * clicked reads as a result rather than as no link at all; a clicked
+     * address that is none of them (a click recorded another way) is listed
+     * too.
      *
      * A link's people are the emails with at least one person's click on
      * it. Raw clicks also count a person clicking again and a mail app
@@ -422,16 +423,8 @@ class CampaignReport
         $clicks = ['human' => 0, 'machine' => 0];
         $links = [];
 
-        if ($campaign->track_clicks && $campaign->frozen_revision_id !== null) {
-            $tracked = CampaignLink::query()
-                ->where('revision_id', $campaign->frozen_revision_id)
-                ->toBase()
-                ->orderBy('id')
-                ->pluck('url');
-
-            foreach ($tracked as $url) {
-                $links[(string) $url] = ['url' => (string) $url, 'people' => 0, 'human' => 0, 'machine' => 0];
-            }
+        foreach (static::trackedUrls($campaign) as $url) {
+            $links[$url] ??= ['url' => $url, 'people' => 0, 'human' => 0, 'machine' => 0];
         }
 
         // A block of emails at a time, so what is held is the links and one
@@ -478,6 +471,48 @@ class CampaignReport
         usort($links, fn (array $a, array $b): int => [$b['people'], $b['human'], $b['machine'], $a['url']] <=> [$a['people'], $a['human'], $a['machine'], $b['url']]);
 
         return [$opens, $clicks, array_slice($links, 0, static::LINKS), count($links)];
+    }
+
+    /**
+     * The addresses the campaign's frozen email tracks in the languages its
+     * emails went out in, as a click on each is stored (without a part that
+     * holds an address), so a link and its clicks are one row: nothing while
+     * clicks aren't tracked, and a language nobody was sent adds no link
+     * nobody could click. Tracking::urls() is the rule the freeze's link rows
+     * follow too.
+     *
+     * @return list<string>
+     */
+    protected static function trackedUrls(Campaign $campaign): array
+    {
+        if (! $campaign->track_clicks || $campaign->frozen_revision_id === null) {
+            return [];
+        }
+
+        $revision = Revision::query()->with('contents')->find($campaign->frozen_revision_id);
+
+        if (! $revision instanceof Revision || $revision->contents->isEmpty()) {
+            return [];
+        }
+
+        $locales = CampaignMessage::query()->where('campaign_id', $campaign->id)->toBase()->distinct()->pluck('locale');
+        $contents = [];
+
+        foreach ($locales as $locale) {
+            $content = $revision->contentFor(is_string($locale) ? $locale : null);
+            $contents[$content->id] = $content;
+        }
+
+        ksort($contents);
+        $urls = [];
+
+        foreach ($contents as $content) {
+            foreach (Tracking::urls($content->html) as $url) {
+                $urls[RecordFeedbackAction::storedUrl($url)] = true;
+            }
+        }
+
+        return array_map(strval(...), array_keys($urls));
     }
 
     /**
