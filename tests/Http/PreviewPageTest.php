@@ -7,6 +7,7 @@ use Mozex\Campaigns\Actions\CreatePreviewLinkAction;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Content\Personalization;
 use Mozex\Campaigns\Http\Controllers\PreviewController;
+use Mozex\Campaigns\Http\Middleware\PageHeaders;
 use Mozex\Campaigns\Jobs\SendTestJob;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\Revision;
@@ -102,7 +103,9 @@ it('shows a template\'s email in two sandboxed frames with made-up details, its 
     $token = PreviewToken::for($revision, 'en');
     $test = TestSend::query()->where('token_hash', Token::hash($token))->firstOrFail();
 
-    expect($policy)->toContain("default-src 'none'")
+    // Its own stricter policy, never the pages' default.
+    expect($policy)->not->toBe(PageHeaders::POLICY)
+        ->and($policy)->toContain("default-src 'none'")
         ->and($policy)->toContain("script-src 'none'")
         ->and($policy)->toContain("base-uri 'none'")
         ->and($policy)->toContain("form-action 'none'")

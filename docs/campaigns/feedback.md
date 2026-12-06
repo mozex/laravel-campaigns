@@ -59,11 +59,13 @@ To turn it on, an [optional extra](../getting-started/optional-extras.md):
 1. [Register the sending domain](https://support.google.com/mail/answer/6227174) in Postmaster Tools and verify it with the DNS record Google gives you. Register the sending domain itself, such as `news.example.com`: the package asks Google about that exact domain.
 2. In a Google Cloud project, turn on the Gmail Postmaster Tools API, create a service account with no roles, and download a JSON key for it.
 3. In Postmaster Tools, add the service account's address (`...@<project>.iam.gserviceaccount.com`) as a user of the domain.
-4. Put the key file in your env, base64-encoded, since a `.env` value can't hold its line breaks (on macOS, `base64 -i service-account.json`):
+4. Put the key file in your env, base64-encoded (on macOS, `base64 -i service-account.json`):
 
 ```bash
 base64 -w0 service-account.json
 ```
+
+Or give its JSON on one line, in single quotes (`jq -c . service-account.json` prints it so). Double quotes would turn the key's `\n` into real line breaks, which JSON refuses.
 
 ```dotenv
 CAMPAIGNS_POSTMASTER_CREDENTIALS=eyJ0eXBlIjoic2VydmljZV9hY2NvdW50Ii...

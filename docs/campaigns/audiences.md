@@ -34,11 +34,11 @@ An agent with full rights marks the static list it makes with `create_list`, and
 | `locales`, `countries` | by language or country |
 | `tiers` | by engagement tier: `engaged`, `active`, `silent` |
 | `opted_out`, `blocked`, `sunset` | by those states, to count or find them |
-| `custom_fields` | by a custom field's value |
+| `custom_fields` | by a custom field's value, `null` matching people without the field |
 | `dates` | `created`, `last_opened`, `last_clicked`, `last_active`, `first_mailed`, `opted_out` or `blocked`, after or before a time |
 | `campaigns` | what someone did with an earlier campaign: `received`, `not_received`, `opened`, `not_opened`, `clicked`, `not_clicked` |
 
-An unknown filter, list or campaign is refused rather than matching nobody, so a typo never quietly empties a campaign. Each filter takes at most 100 values, and a blank date is refused rather than read as now.
+No filter matches by what a value isn't (every country but one, say, or a custom field other than a value). For that, use a [named audience](../agents/your-data.md#named-audiences), whose query is yours. An unknown filter, list or campaign is refused rather than matching nobody, so a typo never quietly empties a campaign. Each filter takes at most 100 values, and a blank date is refused rather than read as now.
 
 A saved audience is read when the campaign starts, so replacing it changes every campaign that names it and hasn't started yet.
 

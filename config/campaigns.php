@@ -207,8 +207,9 @@ return [
      * the user-reported spam rate, DKIM, SPF and DMARC success over the last
      * 14 days and Google's bulk-sender checks, shown in get_overview.
      * "credentials" is a Google service account's JSON key file,
-     * base64-encoded (a .env value can't hold its line breaks): turn on the
-     * Gmail Postmaster Tools API in the key's Google Cloud project and add
+     * base64-encoded, or its JSON on one line in single quotes (double
+     * quotes turn the key's \n into line breaks, which JSON refuses): turn
+     * on the Gmail Postmaster Tools API in the key's Google Cloud project and add
      * the account's address as a user of the sending domain in Postmaster
      * Tools. The package asks only for the read-only
      * postmaster.traffic.readonly scope. A reading is kept in cache_store

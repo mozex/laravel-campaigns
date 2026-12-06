@@ -14,6 +14,7 @@ use Mozex\Campaigns\Enums\BlockReason;
 use Mozex\Campaigns\Enums\ConsentAction;
 use Mozex\Campaigns\Enums\ConsentBasis;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
+use Mozex\Campaigns\Http\Middleware\PageHeaders;
 use Mozex\Campaigns\Jobs\EnforceStopLossJob;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
@@ -55,7 +56,8 @@ it('opens the page without changing anything, so link scanners can\'t unsubscrib
     $response->assertOk()
         ->assertHeader('X-Robots-Tag', 'noindex, nofollow')
         ->assertHeader('Referrer-Policy', 'no-referrer')
-        ->assertHeader('X-Frame-Options', 'DENY');
+        ->assertHeader('X-Frame-Options', 'DENY')
+        ->assertHeader('Content-Security-Policy', PageHeaders::POLICY);
 
     expect($response->headers->get('Cache-Control'))->toContain('no-store')
         ->and($response->headers->getCookies())->toBe([])
@@ -64,7 +66,7 @@ it('opens the page without changing anything, so link scanners can\'t unsubscrib
         ->and(ConsentRecord::query()->count())->toBe(0);
 
     if ($method === 'GET') {
-        $response->assertSee('Unsubscribe from all Acme News emails?')
+        $response->assertSee('Unsubscribe from all news and offers from Acme News?')
             ->assertSee((string) $message->email)
             ->assertSee('<form method="POST" action="/campaigns/u/'.$token.'">', false)
             ->assertDontSee('name="_token"', false);
@@ -287,7 +289,8 @@ it('answers a link it doesn\'t know with a 404, and a malformed one without a lo
     $this->get('/campaigns/u/'.Token::generate())
         ->assertNotFound()
         ->assertSee("This link doesn't work")
-        ->assertHeader('X-Robots-Tag', 'noindex, nofollow');
+        ->assertHeader('X-Robots-Tag', 'noindex, nofollow')
+        ->assertHeader('Content-Security-Policy', PageHeaders::POLICY);
     $this->post('/campaigns/u/'.Token::generate(), ['List-Unsubscribe' => 'One-Click'])->assertNotFound();
     $this->post('/campaigns/u/'.Token::generate().'/subscribe')->assertNotFound();
 
@@ -313,7 +316,10 @@ it('limits each link\'s posts, never the server posting them', function (): void
         $this->post("/campaigns/u/{$token}", ['List-Unsubscribe' => 'One-Click'])->assertOk();
     }
 
-    $this->post("/campaigns/u/{$token}", ['List-Unsubscribe' => 'One-Click'])->assertTooManyRequests();
+    // The throttle's answer, which the app renders, runs no script either.
+    $this->post("/campaigns/u/{$token}", ['List-Unsubscribe' => 'One-Click'])
+        ->assertTooManyRequests()
+        ->assertHeader('Content-Security-Policy', PageHeaders::POLICY);
 });
 
 it('shows the page in the subscriber\'s language and direction', function (?string $subscriberLocale, ?string $messageLocale, string $html): void {

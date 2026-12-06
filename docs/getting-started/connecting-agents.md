@@ -92,7 +92,7 @@ Under a token, the request's user is the token (`Mozex\Campaigns\Models\ApiToken
 
 ## What agents can do
 
-Each tool is either read-only or a write, and the rights decide which an agent sees. Nine writes carry Claude Code's approval flag, so Claude Code asks the person before every call even when it runs without prompts: starting, resuming and speeding up a campaign, sending a test email, adding a test address, archiving a list or a template, unblocking an address, and running a contacts import. Pausing and cancelling never ask, so stopping is never held up; the server's guidance still tells agents to cancel only when the person decides, since a cancelled campaign can't be resumed. [The MCP Server](../agents/mcp-server.md) lists every tool.
+Each tool is either read-only or a write, and the rights decide which an agent sees. Nine writes carry Claude Code's approval flag, so Claude Code asks the person before every call even when it runs without prompts: starting, resuming and speeding up a campaign, sending a test email, adding a test address, archiving a list or a template, unblocking an address, and running a contacts import. Pausing and cancelling never ask, so stopping is never held up; the server's guidance still tells agents to cancel only when the person decides, since a cancelled campaign can't be resumed. The flag is a request to the client, never a check the server makes: a script that calls the server with a token gets no prompt, so keep a full token in the clients that ask, and don't let an agent call the server from code of its own with one. [The MCP Server](../agents/mcp-server.md) lists every tool.
 
 ## Your own instructions
 

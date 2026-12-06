@@ -5,7 +5,7 @@ declare(strict_types=1);
 return [
     'subscribed' => [
         'title' => 'Unsubscribe',
-        'heading' => 'Unsubscribe from all :app emails?',
+        'heading' => 'Unsubscribe from all news and offers from :app?',
         'body' => "You'll stop getting news and offers from :app.",
         'button' => 'Unsubscribe',
     ],

@@ -39,14 +39,17 @@ use PDOException;
  * says. It doesn't overwrite what the app knows: a subscriber linked to an
  * app record keeps the details its list source gives it, and any other
  * subscriber, when the import has a list, gains only the details it lacks;
- * engagement dates only move forward. An address kept only so it is never mailed (a person who left, or
+ * engagement dates only move forward, and the other service's first email only
+ * earlier. An address kept only so it is never mailed (a person who left, or
  * a block or opt-out brought in with no list) gains nothing but the import's
  * own block or opt-out, so a person who left gets no details back. On a
  * double opt-in list the contacts wait to confirm, and nothing mails them
  * until SendConfirmationAction runs.
  *
  * Each row is its own transaction, so a long import holds its locks only
- * briefly; a dry run makes every change and rolls it back.
+ * briefly; a dry run makes every change and rolls it back. Inside a caller's
+ * transaction each row is a savepoint instead, and nothing commits or lets
+ * go of its locks until the caller's transaction ends.
  */
 class ImportContactsAction
 {
@@ -88,7 +91,7 @@ class ImportContactsAction
             throw CampaignsException::dynamicList($list->key);
         }
 
-        $onlyAddress = $only === null ? null : EmailAddress::normalize($only) ?? throw CampaignsException::invalidEmail();
+        $onlyAddress = $only === null ? null : static::address($only) ?? throw CampaignsException::invalidEmail();
 
         $context = new ConsentContext(
             source: $context->source,
@@ -101,7 +104,7 @@ class ImportContactsAction
 
         $counts = array_fill_keys(array_column(ImportChange::cases(), 'value'), 0);
         $problems = [];
-        $row = $rows = 0;
+        $row = $rows = $lost = 0;
 
         // Each address seen, as its first row's number shifted past three
         // flags: one int instead of an array keeps a long import's memory
@@ -111,7 +114,7 @@ class ImportContactsAction
 
         foreach ($contacts as $item) {
             $row++;
-            $address = EmailAddress::normalize($this->rawEmail($item));
+            $address = static::address($this->rawEmail($item));
 
             if ($onlyAddress !== null && $address !== $onlyAddress) {
                 continue;
@@ -120,7 +123,14 @@ class ImportContactsAction
             $rows++;
 
             if ($address === null) {
-                $problems[] = "Row {$row}: it has no email address that can be mailed.";
+                // Its opt-out or block has no address to go on, so it is
+                // named and counted rather than lost without a word.
+                if (ImportedContact::carriesSuppression($item)) {
+                    $lost++;
+                    $problems[] = "Row {$row}: it has no email address that can be mailed, so its opt-out or block was not recorded.";
+                } else {
+                    $problems[] = "Row {$row}: it has no email address that can be mailed.";
+                }
 
                 continue;
             }
@@ -128,6 +138,8 @@ class ImportContactsAction
             $first = $seen[$address] ?? null;
             $joins = $first === null ? $list : null;
             $refusal = null;
+            $kept = '';
+            $unreadable = false;
 
             try {
                 $contact = $item instanceof ImportedContact ? $item : ImportedContact::fromArray($item);
@@ -135,14 +147,18 @@ class ImportContactsAction
 
                 // A later row's dates are dropped anyway, so a bad one never
                 // costs it its opt-out or block.
-                $dates = $first === null ? $this->engagement($contact) : array_fill_keys(Engagement::SIGNALS, null);
+                $dates = $first === null ? $this->engagement($contact) : [];
             } catch (CampaignsException $exception) {
                 // A bad value never costs the row its opt-out or block: those
-                // are recorded alone, with no details, dates or list.
+                // are recorded alone, with no details, dates or list. An
+                // opted_out or blocked value that can't be read itself is
+                // counted as lost, whatever else of the pair is kept.
                 $suppression = ImportedContact::suppressionOf($item);
+                $unreadable = ImportedContact::unreadableSuppression($item);
+                $lost += $unreadable ? 1 : 0;
 
                 if ($suppression === null) {
-                    $problems[] = "Row {$row}: {$exception->getMessage()}";
+                    $problems[] = "Row {$row}: {$exception->getMessage()}".($unreadable ? ' Its opt-out or block was not recorded.' : '');
 
                     continue;
                 }
@@ -150,8 +166,9 @@ class ImportContactsAction
                 // Named once the write is done, so the note never claims what
                 // didn't happen.
                 $refusal = "Row {$row}: {$exception->getMessage()}";
+                $kept = $unreadable ? ' Only the part of its opt-out or block that could be read was kept.' : ' Its opt-out or block was kept.';
                 $contact = $suppression;
-                $dates = array_fill_keys(Engagement::SIGNALS, null);
+                $dates = [];
                 $joins = null;
             }
 
@@ -167,7 +184,9 @@ class ImportContactsAction
                 );
 
                 if (! $contact->suppresses()) {
-                    $problems[] = $refusal ?? 'Row '.$row.': the same address as row '.($first >> 3).', which counts instead.';
+                    $problems[] = $refusal === null
+                        ? 'Row '.$row.': the same address as row '.($first >> 3).', which counts instead.'
+                        : $refusal.($unreadable ? ' Its opt-out or block was not recorded.' : '');
 
                     continue;
                 }
@@ -179,7 +198,11 @@ class ImportContactsAction
                     $dryRun,
                 );
             } catch (CampaignsException $exception) {
-                $problems[] = $refusal ?? "Row {$row}: {$exception->getMessage()}";
+                // A row that carried an opt-out or block lost it here too,
+                // counted once whatever else it lost.
+                $lost += $contact->suppresses() && ! $unreadable ? 1 : 0;
+                $problems[] = ($refusal ?? "Row {$row}: {$exception->getMessage()}")
+                    .($contact->suppresses() || $unreadable ? ' Its opt-out or block was not recorded.' : '');
 
                 continue;
             } catch (PDOException $exception) {
@@ -197,7 +220,7 @@ class ImportContactsAction
             }
 
             if ($refusal !== null) {
-                $problems[] = "{$refusal} Its opt-out or block was kept.";
+                $problems[] = $refusal.$kept;
             }
 
             if ($first !== null) {
@@ -230,7 +253,7 @@ class ImportContactsAction
 
         $neverMailed = count(array_filter($seen, fn (int $entry): bool => ($entry & static::SUPPRESSED) !== 0));
 
-        return new ImportResult($dryRun, $rows, $counts, $neverMailed, $problems);
+        return new ImportResult($dryRun, $rows, $counts, $neverMailed, $problems, $lost);
     }
 
     /**
@@ -368,7 +391,11 @@ class ImportContactsAction
     {
         $changed = false;
 
-        foreach ($dates as $column => $date) {
+        // Only the engagement signals move forward: first_mailed_at moving
+        // later would restart the sunset.
+        foreach (Engagement::SIGNALS as $column) {
+            $date = $dates[$column] ?? null;
+
             if ($date === null) {
                 continue;
             }
@@ -377,6 +404,18 @@ class ImportContactsAction
                 ->whereKey($subscriber->id)
                 ->where(fn (Builder $query): Builder => $query->whereNull($column)->orWhere($column, '<', $date))
                 ->update([$column => $date, 'updated_at' => now()]) > 0 || $changed;
+        }
+
+        // The other service's first email only moves the date earlier, for a
+        // subscriber linked to an app record too: the sunset then counts that
+        // history, and the app's own first email, if earlier, stays.
+        $firstMailed = $dates['first_mailed_at'] ?? null;
+
+        if ($firstMailed !== null) {
+            $changed = Subscriber::query()
+                ->whereKey($subscriber->id)
+                ->where(fn (Builder $query): Builder => $query->whereNull('first_mailed_at')->orWhere('first_mailed_at', '>', $firstMailed))
+                ->update(['first_mailed_at' => $firstMailed, 'updated_at' => now()]) > 0 || $changed;
         }
 
         if (! $withDetails || $subscriber->subscribable_type !== null) {
@@ -445,7 +484,8 @@ class ImportContactsAction
     }
 
     /**
-     * The engagement dates, checked and in the app's timezone, since stored
+     * The engagement dates and the other service's first email, checked and
+     * in the app's timezone, since stored
      * timestamps carry no zone and a date given with an offset would be
      * stored as the wrong moment. A date before 1970 (an export's
      * 0000-00-00 among them) can't be stored, and one in the future would
@@ -466,6 +506,7 @@ class ImportContactsAction
             'last_opened_at' => $contact->lastOpenedAt,
             'last_clicked_at' => $contact->lastClickedAt,
             'last_active_at' => $contact->lastActiveAt,
+            'first_mailed_at' => $contact->firstMailedAt,
         ];
 
         foreach ($dates as $field => $date) {
@@ -485,6 +526,27 @@ class ImportContactsAction
         }
 
         return $dates;
+    }
+
+    /**
+     * The address an import stores for a value an export gives: trimmed, out
+     * of one surrounding pair of angle brackets (<ana@example.com>, as some
+     * exports write it) and normalized, or null when it can't be mailed.
+     * Narrower than EmailAddress::normalize(), which every sign-up uses.
+     */
+    public static function address(?string $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        $value = trim($value);
+
+        if (strlen($value) > 2 && str_starts_with($value, '<') && str_ends_with($value, '>')) {
+            $value = substr($value, 1, -1);
+        }
+
+        return EmailAddress::normalize($value);
     }
 
     /**

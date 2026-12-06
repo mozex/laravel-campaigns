@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 use Laravel\Mcp\Server\Transport\FakeTransporter;
@@ -129,4 +130,17 @@ it('asks the person before exactly the risky calls', function (): void {
         UnblockContactTool::class,
     ])
         ->and(app(ArchiveListTool::class)->toArray()['_meta'] ?? null)->toBe([CampaignsTool::APPROVAL_META => true]);
+});
+
+it('refuses on every tool an argument it doesn\'t take, naming its own, and lets no schema use a name clients add to every call', function (): void {
+    foreach (toolClasses() as $class) {
+        $tool = app($class);
+        $takes = array_keys($tool->schema(new JsonSchemaTypeFactory));
+
+        expect(array_intersect($takes, CampaignsTool::CLIENT_ARGUMENTS))->toBe([], "{$class} takes an argument clients add to every call.");
+
+        agent()->tool($class, ['not_an_argument' => 1])->assertHasErrors([
+            $tool->name().' takes no argument named "not_an_argument"; '.($takes === [] ? 'it takes no arguments.' : 'it takes: '.implode(', ', $takes).'.'),
+        ]);
+    }
 });

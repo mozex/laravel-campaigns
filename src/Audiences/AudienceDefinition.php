@@ -62,7 +62,13 @@ readonly class AudienceDefinition
     {
         foreach (array_keys($given) as $key) {
             if (! in_array($key, static::KEYS, true)) {
-                throw CampaignsException::invalidAudience((string) $key, 'there is no such part; use '.implode(', ', static::KEYS));
+                // A named audience sits one level down, under its own key,
+                // which "name" or "parameters" here shows was missed.
+                $nested = in_array($key, ['name', 'parameters'], true)
+                    ? '; a named audience goes inside its own part: {"audience": {"name": "...", "parameters": {...}}}'
+                    : '';
+
+                throw CampaignsException::invalidAudience((string) $key, 'there is no such part; use '.implode(', ', static::KEYS).$nested);
             }
         }
 

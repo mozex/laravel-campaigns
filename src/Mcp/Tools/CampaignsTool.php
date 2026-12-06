@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mozex\Campaigns\Mcp\Tools;
 
 use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Request;
@@ -20,6 +21,7 @@ use Mozex\Campaigns\Mcp\Principal;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Support\ConsentContext;
 use Mozex\Campaigns\Support\DatabaseErrors;
+use Mozex\Campaigns\Support\ShownText;
 use PDOException;
 
 /**
@@ -64,6 +66,22 @@ abstract class CampaignsTool extends Tool
     public const PAGE_RULES = ['nullable', 'integer', 'min:1', 'max:'.self::MAX_PAGE];
 
     public const APPROVAL_META = 'anthropic/requiresUserInteraction';
+
+    /**
+     * Arguments some MCP clients add to every call whatever the tool's
+     * schema (n8n's AI agent its session and call ids, Cursor a dummy for a
+     * tool without arguments): dropped, as if not given, so those clients
+     * keep working while any other argument a tool doesn't take is refused.
+     * No tool's schema may use one (RegistryTest).
+     */
+    public const CLIENT_ARGUMENTS = ['sessionId', 'action', 'chatInput', 'toolCallId', 'random_string'];
+
+    /**
+     * How many unknown argument names a refusal shows, and how much of each.
+     */
+    protected const UNKNOWN_SHOWN = 10;
+
+    protected const UNKNOWN_LENGTH = 64;
 
     /**
      * The source of the consent records an agent's changes leave.
@@ -130,7 +148,14 @@ abstract class CampaignsTool extends Tool
         if (app()->bound('mcp.request')) {
             /** @var Request $request */
             $request = app('mcp.request');
-            $request->setArguments(array_filter($request->all(), fn (mixed $value): bool => $value !== ''));
+            $arguments = array_filter($request->all(), fn (mixed $value): bool => $value !== '');
+            $request->setArguments(array_diff_key($arguments, array_flip(static::CLIENT_ARGUMENTS)));
+
+            $unknown = $this->unknownArguments($request->all());
+
+            if ($unknown !== null) {
+                return static::refused($unknown);
+            }
         }
 
         try {
@@ -156,6 +181,36 @@ abstract class CampaignsTool extends Tool
         }
 
         return static::withinLimit($response);
+    }
+
+    /**
+     * Why the call carries an argument the tool doesn't take, or null when
+     * it carries none. laravel/mcp checks no argument against the schema,
+     * and a tool's validation reads only its own keys, so a misplaced
+     * argument (a top-level filters meant for the audience) would otherwise
+     * be dropped without a word and the call answer for more people than
+     * meant. Only the top level: nested keys meet their own checks.
+     *
+     * @param  array<array-key, mixed>  $arguments
+     */
+    protected function unknownArguments(array $arguments): ?string
+    {
+        $takes = array_map(strval(...), array_keys($this->schema(new JsonSchemaTypeFactory)));
+        // A JSON key of digits arrives as an int.
+        $unknown = array_values(array_diff(array_map(strval(...), array_keys($arguments)), $takes));
+
+        if ($unknown === []) {
+            return null;
+        }
+
+        $named = array_map(
+            fn (string $name): string => '"'.ShownText::of($name, static::UNKNOWN_LENGTH).'"',
+            array_slice($unknown, 0, static::UNKNOWN_SHOWN),
+        );
+        $more = count($unknown) > static::UNKNOWN_SHOWN ? ' and '.(count($unknown) - static::UNKNOWN_SHOWN).' more' : '';
+
+        return $this->name().' takes no argument named '.implode(', ', $named).$more.'; '
+            .($takes === [] ? 'it takes no arguments.' : 'it takes: '.implode(', ', $takes).'.');
     }
 
     public static function refused(string $message): ResponseFactory

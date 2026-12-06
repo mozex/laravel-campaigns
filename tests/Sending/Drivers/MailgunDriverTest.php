@@ -187,6 +187,13 @@ it('refuses for the domain, before anything goes out, a mailer that would put Ma
         Mail::mailer('campaigns')->setSymfonyTransport(new NullTransport);
     }, "'scheme' => 'api'"],
     'none defined' => [fn () => config()->set('mail.mailers.campaigns', []), "can't be used"],
+    // Laravel would swap a null secret's whole config for services.mailgun,
+    // the transactional domain and key, which here would deliver.
+    'an unset secret' => [function (): void {
+        config()->set('services.mailgun', ['secret' => 'key-transactional', 'domain' => 'example.com', 'scheme' => 'api', 'endpoint' => '127.0.0.1:9']);
+        config()->set('mail.mailers.campaigns', ['transport' => 'mailgun', 'scheme' => 'api', 'secret' => null, 'domain' => 'news.example.com']);
+    }, 'The campaigns mailer "campaigns" has an empty secret: set it, or remove the secret key to send with services.mailgun\'s settings.'],
+    'a blank secret' => [fn () => config()->set('mail.mailers.campaigns', ['transport' => 'Mailgun ', 'scheme' => 'api', 'secret' => '  ', 'domain' => 'news.example.com', 'endpoint' => '127.0.0.1:9']), 'has an empty secret'],
     'none named' => [fn () => config()->set('campaigns.mail.mailer', ''), 'No campaigns mailer is named'],
     'the log mailer in production' => [function (): void {
         config()->set('mail.mailers.campaigns', ['transport' => 'log']);
@@ -509,6 +516,9 @@ describe('reading Mailgun\'s logs and suppressions', function (): void {
         'the service' => [['mail.mailers.campaigns' => ['transport' => 'mailgun', 'scheme' => 'api'], 'services.mailgun.endpoint' => 'api.eu.mailgun.net'], 'api.eu.mailgun.net'],
         'Symfony\'s default' => [['mail.mailers.campaigns.endpoint' => 'default'], 'api.mailgun.net'],
         'none' => [['mail.mailers.campaigns' => ['transport' => 'mailgun', 'secret' => 'key']], 'api.mailgun.net'],
+        // A secret left empty means the mailer's own settings, never the
+        // service's, which sending refuses to borrow too.
+        'the mailer, its secret unset' => [['mail.mailers.campaigns.secret' => null, 'services.mailgun.endpoint' => 'api.mailgun.net'], 'api.eu.mailgun.net'],
     ]);
 
     it('refuses to read without a reading key, and fails without the address it asked for or Mailgun\'s answer', function (Closure $answer, string $says): void {

@@ -21,7 +21,7 @@ use Mozex\Campaigns\Mcp\Tools\Concerns\ImportsUploadedContacts;
 
 #[Name('preview_contacts_import')]
 #[Title('Preview a contacts import')]
-#[Description('What importing an uploaded CSV of contacts would do, with nothing saved: every change made and rolled back, so the counts are the real run\'s. The upload stays for run_contacts_import. The CSV\'s first line names its columns: email, name, first_name, locale, timezone, country, last_opened_at, last_clicked_at, last_active_at, opted_out (true or false), blocked (hard_bounce, complaint, soft_bounces, manual or imported), custom_fields.<name> and meta.<name> (kept in the consent records); comma, semicolon or tab separated, UTF-8, at most 2,000 contacts. Without a list it only records opt-outs, blocks and engagement for people already here.')]
+#[Description('What importing an uploaded CSV of contacts would do, with nothing saved: every change made and rolled back, so the counts are the real run\'s. The upload stays for run_contacts_import. The CSV\'s first line names its columns: email, name, first_name, locale, timezone, country, last_opened_at, last_clicked_at, last_active_at, first_mailed_at (when another service first mailed them, so the sunset counts that history), opted_out (true or false), blocked (hard_bounce, complaint, soft_bounces, manual or imported), custom_fields.<name> and meta.<name> (kept in the consent records); comma, semicolon or tab separated, UTF-8, at most 2,000 contacts. Without a list it only records opt-outs, blocks and engagement for people already here.')]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
 #[IsDestructive(false)]

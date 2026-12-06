@@ -6,6 +6,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use Mozex\Campaigns\Actions\ConfirmSubscriptionAction;
 use Mozex\Campaigns\Actions\ImportContactsAction;
 use Mozex\Campaigns\Actions\OptInAction;
 use Mozex\Campaigns\Actions\SubscribeAction;
@@ -21,6 +22,7 @@ use Mozex\Campaigns\Models\ConsentRecord;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\Subscription;
 use Mozex\Campaigns\Support\ConsentContext;
+use Mozex\Campaigns\Support\Engagement;
 use Mozex\Campaigns\Tests\Fixtures\Member;
 
 /**
@@ -80,7 +82,7 @@ it('brings contacts onto a static list with their details, engagement and the ot
         ->and($result->problems)->toBe([
             'Row 3: it has no email address that can be mailed.',
             'Row 4: the same address as row 1, which counts instead.',
-            'Row 5: A contact has no field "segment". Use email, name, first_name, locale, timezone, country, custom_fields, last_opened_at, last_clicked_at, last_active_at, opted_out, blocked, meta.',
+            'Row 5: A contact has no field "segment". Use email, name, first_name, locale, timezone, country, custom_fields, last_opened_at, last_clicked_at, last_active_at, first_mailed_at, opted_out, blocked, meta.',
             'Row 6: The contact\'s last_clicked_at can\'t be imported: it is in the future.',
             'Row 8: The contact\'s last_opened_at can\'t be imported: it is before 2 January 1970, too early to store.',
             'Row 9: the same address as row 1, which counts instead; this row\'s opt-out or block was added to it.',
@@ -386,4 +388,130 @@ it('names a row by its number, never by its address', function (): void {
     expect($result->problems)->toHaveCount(2)
         ->and(implode(' ', $result->problems))->not->toContain('@')
         ->and($result->problems[0])->toStartWith('Row 1: The contact\'s blocked can\'t be imported: it is not one of hard_bounce');
+});
+
+it('reads an address inside one pair of angle brackets, and counts every opt-out or block it couldn\'t record', function (): void {
+    $list = CampaignList::factory()->create();
+
+    $rows = [
+        ['email' => '<Bracket@Example.com>', 'opted_out' => 'yes'],
+        ['email' => ' < blocked@example.com > ', 'blocked' => 'hard_bounce'],
+        ['email' => '<<double@example.com>>', 'opted_out' => 'yes'],
+        ['email' => 'Named <named@example.com>', 'blocked' => 'complaint'],
+        ['email' => '', 'opted_out' => 'perhaps'],
+        ['email' => 'nothing-here'],
+        // An opt-out stays when the block beside it can't be read, and the
+        // other way round, and either loss is counted.
+        ['email' => 'mixed@example.com', 'opted_out' => 'yes', 'blocked' => 'Bounced'],
+        ['email' => 'flagged@example.com', 'opted_out' => 'perhaps', 'blocked' => 'complaint'],
+        ['email' => 'unread@example.com', 'opted_out' => 'perhaps'],
+        // A later row for the same address adds nothing it can read.
+        ['email' => 'bracket@example.com', 'blocked' => 'Bounced'],
+        // A database cursor's row is no array: a problem, never a crash.
+        (object) ['email' => 'object@example.com'],
+    ];
+
+    $dryRun = import($rows, $list, dryRun: true);
+    $result = import($rows, $list);
+
+    expect($dryRun->toArray())->toBe([...$result->toArray(), 'dry_run' => true])
+        ->and($result->suppressionsLost)->toBe(7)
+        ->and($result->toArray()['suppressions_lost'])->toBe(7)
+        ->and(importCounts($result))->toBe(['created' => 4, 'joined' => 2, 'blocked' => 2, 'opted_out' => 2])
+        ->and($result->problems)->toBe([
+            'Row 3: it has no email address that can be mailed, so its opt-out or block was not recorded.',
+            'Row 4: it has no email address that can be mailed, so its opt-out or block was not recorded.',
+            'Row 5: it has no email address that can be mailed, so its opt-out or block was not recorded.',
+            'Row 6: it has no email address that can be mailed.',
+            'Row 7: The contact\'s blocked can\'t be imported: it is not one of hard_bounce, complaint, soft_bounces, manual, imported. Only the part of its opt-out or block that could be read was kept.',
+            'Row 8: The contact\'s opted_out can\'t be imported: it is not true or false. Only the part of its opt-out or block that could be read was kept.',
+            'Row 9: The contact\'s opted_out can\'t be imported: it is not true or false. Its opt-out or block was not recorded.',
+            'Row 10: The contact\'s blocked can\'t be imported: it is not one of hard_bounce, complaint, soft_bounces, manual, imported. Its opt-out or block was not recorded.',
+            'Row 11: it has no email address that can be mailed.',
+        ])
+        ->and(implode(' ', $result->problems))->not->toContain('@')
+        ->and(Subscriber::findByEmail('bracket@example.com')?->opted_out_at)->not->toBeNull()
+        ->and(Subscriber::findByEmail('blocked@example.com')?->blocked_reason)->toBe(BlockReason::HardBounce)
+        ->and(Subscriber::findByEmail('mixed@example.com'))
+        ->opted_out_at->not->toBeNull()
+        ->blocked_at->toBeNull()
+        ->and(Subscriber::findByEmail('flagged@example.com'))
+        ->opted_out_at->toBeNull()
+        ->blocked_reason->toBe(BlockReason::Complaint)
+        ->and(Subscriber::findByEmail('unread@example.com'))->toBeNull()
+        ->and(Subscriber::query()->count())->toBe(4)
+        // The one-address run takes brackets too.
+        ->and(import($rows, $list, dryRun: true, only: '<bracket@example.com>')->rows)->toBe(2)
+        ->and(ImportContactsAction::address(' <A@Example.com> '))->toBe('a@example.com')
+        ->and(ImportContactsAction::address('<>'))->toBeNull()
+        ->and(ImportContactsAction::address('<a@example.com'))->toBeNull();
+});
+
+it('moves when another service first mailed someone only earlier, for every subscriber the import may change', function (string $driver): void {
+    useDatabase($driver);
+    $this->freezeSecond();
+    $list = CampaignList::factory()->create();
+    $early = now()->subYears(3);
+    $imported = now()->subYears(2);
+    $later = now()->subYear();
+
+    Subscriber::factory()->create(['email' => 'later@example.com', 'first_mailed_at' => $later]);
+    Subscriber::factory()->create(['email' => 'earlier@example.com', 'first_mailed_at' => $early]);
+    Subscriber::factory()->create(['email' => 'never@example.com', 'first_mailed_at' => null]);
+    Subscriber::factory()->blocked()->create(['email' => 'kept@example.com', 'first_mailed_at' => null]);
+    $member = Member::query()->create(['email' => 'member@example.com']);
+
+    $date = $imported->toIso8601String();
+    $result = import([
+        ['email' => 'later@example.com', 'first_mailed_at' => $date],
+        ['email' => 'earlier@example.com', 'first_mailed_at' => $date],
+        ['email' => 'never@example.com', 'first_mailed_at' => $date],
+        ['email' => 'kept@example.com', 'first_mailed_at' => $date],
+        ['email' => 'member@example.com', 'first_mailed_at' => $date],
+        ['email' => 'new@example.com', 'first_mailed_at' => $date],
+        ['email' => 'new@example.com', 'first_mailed_at' => $early->toIso8601String()],
+        ['email' => 'future@example.com', 'first_mailed_at' => now()->addDay()->toIso8601String()],
+    ], $list);
+
+    $first = fn (string $email): ?string => Subscriber::findByEmail($email)?->first_mailed_at?->toIso8601String();
+
+    expect($first('later@example.com'))->toBe($imported->toIso8601String())
+        ->and($first('earlier@example.com'))->toBe($early->toIso8601String())
+        ->and($first('never@example.com'))->toBe($imported->toIso8601String())
+        ->and($first('kept@example.com'))->toBeNull()
+        ->and(Subscriber::findFor($member)?->first_mailed_at?->toIso8601String())->toBe($imported->toIso8601String())
+        // A later row's dates are dropped, as they always are.
+        ->and($first('new@example.com'))->toBe($imported->toIso8601String())
+        ->and(Subscriber::findByEmail('future@example.com'))->toBeNull()
+        ->and($result->problems)->toContain('Row 8: The contact\'s first_mailed_at can\'t be imported: it is in the future.')
+        // Silent since, the sunset counts the other service's history.
+        ->and(Subscriber::findByEmail('later@example.com')?->isMailable())->toBeFalse()
+        ->and(Subscriber::findByEmail('never@example.com')?->isMailable())->toBeFalse();
+})->with('databases');
+
+it('never leaves a person sunset by an imported first email once they confirm or subscribe themselves', function (): void {
+    $this->freezeSecond();
+    $list = CampaignList::factory()->doubleOptIn()->create();
+
+    import([['email' => 'old@example.com', 'first_mailed_at' => now()->subYears(2)->toIso8601String()]], $list);
+    $subscriber = Subscriber::findByEmail('old@example.com');
+    $subscription = Subscription::query()->sole();
+
+    expect(Engagement::isSunset($subscriber))->toBeTrue();
+
+    app(ConfirmSubscriptionAction::class)->execute($subscription, new ConsentContext(ConfirmSubscriptionAction::PAGE));
+    $subscriber = $subscriber?->fresh();
+
+    expect($subscriber?->last_active_at?->equalTo(now()))->toBeTrue()
+        ->and(Engagement::isSunset($subscriber))->toBeFalse()
+        ->and($subscriber?->isMailable())->toBeTrue();
+
+    // A sign-up with the box ticked counts the same.
+    $static = CampaignList::factory()->create();
+    import([['email' => 'quiet@example.com', 'first_mailed_at' => now()->subYears(2)->toIso8601String()]], $static);
+    $quiet = Subscriber::findByEmail('quiet@example.com');
+
+    app(SubscribeAction::class)->execute($quiet, CampaignList::factory()->create(), new ConsentContext('newsletter-form', accepted: true));
+
+    expect(Engagement::isSunset($quiet->fresh()))->toBeFalse();
 });

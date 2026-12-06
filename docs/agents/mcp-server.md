@@ -9,7 +9,9 @@ The server has 50 tools. Each one calls a package action and holds no logic of i
 
 A tool is read-only (R below) or a write (W). A read-only token, or a person whose user model answers `Rights::Read`, sees just the read-only tools; a write they can't use isn't listed, and calling it answers "not found". A full token or a person answered `Rights::Full` sees all of them.
 
-Tools marked "asks" carry the `anthropic/requiresUserInteraction` flag, so Claude Code asks the person before every call, even when it otherwise runs without prompts. Other clients ignore the flag, and the server's guidance tells every agent to get the person's approval for them anyway.
+Tools marked "asks" carry the `anthropic/requiresUserInteraction` flag, so Claude Code asks the person before every call, even when it otherwise runs without prompts. Other clients ignore the flag, and so does a script calling the server with a token, so the server's guidance tells every agent to get the person's approval for them anyway and never to call the server from a script.
+
+A tool refuses an argument it doesn't take, naming the ones it does, so a misplaced filter (a top-level `filters` on `preview_audience`, whose filters go inside its `audience`) never quietly counts or changes more people than meant. An empty string counts as an argument left out.
 
 ## The tools
 

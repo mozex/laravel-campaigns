@@ -6,6 +6,7 @@ namespace Mozex\Campaigns\Imports;
 
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
+use Closure;
 use DateTimeInterface;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Enums\BlockReason;
@@ -23,7 +24,7 @@ readonly class ImportedContact
      */
     public const FIELDS = [
         'email', 'name', 'first_name', 'locale', 'timezone', 'country', 'custom_fields',
-        'last_opened_at', 'last_clicked_at', 'last_active_at', 'opted_out', 'blocked', 'meta',
+        'last_opened_at', 'last_clicked_at', 'last_active_at', 'first_mailed_at', 'opted_out', 'blocked', 'meta',
     ];
 
     /**
@@ -32,6 +33,7 @@ readonly class ImportedContact
      * @param  bool  $optOut  The other system had the person opted out of marketing.
      * @param  ?BlockReason  $block  The other system couldn't or mustn't mail the address, and why.
      * @param  array<string, mixed>  $meta  Kept in this contact's consent records, such as its original lists and the date it was added there.
+     * @param  ?CarbonInterface  $firstMailedAt  When the other system first mailed the address, so the sunset counts that history; it only ever moves earlier.
      */
     public function __construct(
         public string $email,
@@ -47,6 +49,7 @@ readonly class ImportedContact
         public bool $optOut = false,
         public ?BlockReason $block = null,
         public array $meta = [],
+        public ?CarbonInterface $firstMailedAt = null,
     ) {}
 
     /**
@@ -87,31 +90,82 @@ readonly class ImportedContact
             optOut: static::flag($row, 'opted_out'),
             block: static::reason($row, 'blocked'),
             meta: static::map($row, 'meta'),
+            firstMailedAt: static::date($row, 'first_mailed_at'),
         );
     }
 
     /**
      * Only the opt-out and block a row carries, for a row whose other values
      * can't be read or stored: a bad date or name must never cost the
-     * address its suppression. Null when it carries neither, or when they
-     * can't be read either.
+     * address its suppression. Each is read on its own, so an opt-out stays
+     * when the block beside it can't be read, and the other way round. Null
+     * when it carries neither that can be read, or has no address.
      *
      * @param  self|array<array-key, mixed>  $row
      */
     public static function suppressionOf(self|array $row): ?self
     {
+        if ($row instanceof self) {
+            return $row->suppresses() ? new self($row->email, optOut: $row->optOut, block: $row->block) : null;
+        }
+
         try {
-            $email = $row instanceof self ? $row->email : static::text($row, 'email');
-            $suppression = $email === null ? null : new self(
-                $email,
-                optOut: $row instanceof self ? $row->optOut : static::flag($row, 'opted_out'),
-                block: $row instanceof self ? $row->block : static::reason($row, 'blocked'),
-            );
+            $email = static::text($row, 'email');
         } catch (CampaignsException) {
             return null;
         }
 
+        $suppression = $email === null ? null : new self(
+            $email,
+            optOut: static::readable(fn (): bool => static::flag($row, 'opted_out')) ?? false,
+            block: static::readable(fn (): ?BlockReason => static::reason($row, 'blocked')),
+        );
+
         return $suppression?->suppresses() === true ? $suppression : null;
+    }
+
+    /**
+     * Whether the row says the address was opted out or blocked, its address
+     * aside: an opt-out or block that can be read, or a value in either
+     * column that can't, which may have been one. A row of another type (a
+     * database cursor's object, which an import can't read) holds none.
+     */
+    public static function carriesSuppression(mixed $row): bool
+    {
+        if ($row instanceof self) {
+            return $row->suppresses();
+        }
+
+        if (! is_array($row)) {
+            return false;
+        }
+
+        return static::unreadableSuppression($row)
+            || static::readable(fn (): bool => static::flag($row, 'opted_out')) === true
+            || static::readable(fn (): ?BlockReason => static::reason($row, 'blocked')) !== null;
+    }
+
+    /**
+     * Whether the row's opted_out or blocked value is there but can't be
+     * read, so whatever it meant can't be recorded.
+     *
+     * @param  self|array<array-key, mixed>  $row
+     */
+    public static function unreadableSuppression(self|array $row): bool
+    {
+        if ($row instanceof self) {
+            return false;
+        }
+
+        foreach ([fn (): bool => static::flag($row, 'opted_out'), fn (): ?BlockReason => static::reason($row, 'blocked')] as $read) {
+            try {
+                $read();
+            } catch (CampaignsException) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -120,6 +174,23 @@ readonly class ImportedContact
     public function suppresses(): bool
     {
         return $this->optOut || $this->block !== null;
+    }
+
+    /**
+     * The value read, or null when it can't be.
+     *
+     * @template TValue
+     *
+     * @param  Closure(): TValue  $read
+     * @return TValue|null
+     */
+    protected static function readable(Closure $read): mixed
+    {
+        try {
+            return $read();
+        } catch (CampaignsException) {
+            return null;
+        }
     }
 
     /**

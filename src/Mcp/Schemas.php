@@ -38,7 +38,7 @@ class Schemas
      * A campaign's audience within its lists, as update_campaign and
      * preview_audience take it.
      */
-    public const AUDIENCE = 'Who it goes to within its lists; every part given narrows (AND), and with none it goes to everyone subscribed on them: audience ({"name": a named audience from list_audiences, "parameters": {...}}), saved_audience (a key), filters (the built-in filters: '.self::FILTERS.'), subscribers (ids) and emails (addresses), one set of people, and records ({"<dynamic list key>": [app record ids]}). Each names at most 10,000. Opted-out, blocked and sunset people are never mailed whatever it says.';
+    public const AUDIENCE = 'Who it goes to within its lists; every part given narrows (AND), and with none it goes to everyone subscribed on them: audience ({"name": a named audience from list_audiences, "parameters": {...}}), saved_audience (a key), filters (the built-in filters: '.self::FILTERS.'), subscribers (ids) and emails (addresses), one set of people, and records ({"<dynamic list key>": [app record ids]}). Each names at most 10,000. Opted-out, blocked and sunset people are never mailed whatever it says. For example, with lists: {"lists": ["news"], "audience": {"audience": {"name": "customers"}}}.';
 
     /**
      * What a list's is_default says, wherever a list is answered.
@@ -119,6 +119,7 @@ class Schemas
             'rows' => $schema->integer()->description('The contacts read.'),
             'counts' => $schema->object($counts)->description('How many contacts made each change; one can make several.'),
             'never_mailed' => $schema->integer()->description('Contacts that end opted out or blocked, so never mailed.'),
+            'suppressions_lost' => $schema->integer()->description('Contacts whose opt-out or block couldn\'t be recorded, since their address or that value can\'t be read: tell the person, who must fix them and import them again.'),
             'problems' => $schema->array()->items($schema->string())->description('The contacts that couldn\'t be added, by row number (the first contact is row 1), and why.'),
             'problems_total' => $schema->integer(),
         ];

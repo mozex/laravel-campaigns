@@ -16,7 +16,6 @@ use Mozex\Campaigns\Imports\ImportedContact;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
 use Mozex\Campaigns\Sending\Suppression;
 use Mozex\Campaigns\Support\ConsentContext;
-use Mozex\Campaigns\Support\EmailAddress;
 use Mozex\Campaigns\Support\Sender;
 
 /**
@@ -82,7 +81,7 @@ class ImportProviderSuppressionsCommand extends Command
         /** @var ?string $only */
         $only = $this->option('email');
         $dryRun = ! $this->option('force');
-        $address = $only === null ? null : EmailAddress::normalize($only);
+        $address = $only === null ? null : ImportContactsAction::address($only);
 
         // Refused before the provider is asked, so it never travels in a
         // request.
@@ -124,6 +123,7 @@ class ImportProviderSuppressionsCommand extends Command
             ['Read', $result->rows],
             ...array_map(fn (ImportChange $change): array => [$change->label(), $result->count($change)], ImportChange::cases()),
             ['Opted out or blocked, so never mailed', $result->suppressed],
+            ['Opt-outs or blocks not recorded (see below)', $result->suppressionsLost],
             ['Not imported (see below)', count($result->problems)],
         ]);
 

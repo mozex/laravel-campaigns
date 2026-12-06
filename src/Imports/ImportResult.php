@@ -17,6 +17,7 @@ readonly class ImportResult
      * @param  array<value-of<ImportChange>, int>  $counts  How many rows made each change; a row can make several.
      * @param  int  $suppressed  The imported addresses that end opted out or blocked, so never mailed.
      * @param  list<string>  $problems  The rows that couldn't be imported, and why.
+     * @param  int  $suppressionsLost  The rows whose opt-out or block couldn't be recorded: their address, or that value itself, can't be read.
      */
     public function __construct(
         public bool $dryRun,
@@ -24,6 +25,7 @@ readonly class ImportResult
         public array $counts,
         public int $suppressed,
         public array $problems,
+        public int $suppressionsLost = 0,
     ) {}
 
     public function count(ImportChange $change): int
@@ -32,7 +34,7 @@ readonly class ImportResult
     }
 
     /**
-     * @return array{dry_run: bool, rows: int, counts: array<value-of<ImportChange>, int>, never_mailed: int, problems: list<string>}
+     * @return array{dry_run: bool, rows: int, counts: array<value-of<ImportChange>, int>, never_mailed: int, suppressions_lost: int, problems: list<string>}
      */
     public function toArray(): array
     {
@@ -41,6 +43,7 @@ readonly class ImportResult
             'rows' => $this->rows,
             'counts' => $this->counts,
             'never_mailed' => $this->suppressed,
+            'suppressions_lost' => $this->suppressionsLost,
             'problems' => $this->problems,
         ];
     }

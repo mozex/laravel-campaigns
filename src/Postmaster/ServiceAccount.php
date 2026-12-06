@@ -50,7 +50,7 @@ class ServiceAccount
         $json = str_starts_with($credentials, '{') ? $credentials : base64_decode($credentials, true);
 
         if ($json === false) {
-            throw new PostmasterException('campaigns.postmaster.credentials isn\'t base64: base64-encode the service account\'s JSON key file.');
+            throw new PostmasterException('campaigns.postmaster.credentials isn\'t base64 or JSON: base64-encode the service account\'s JSON key file, or give its JSON on one line in single quotes.');
         }
 
         try {
@@ -58,7 +58,7 @@ class ServiceAccount
             // needed either.
             $file = json_decode($json, true, 8, JSON_THROW_ON_ERROR);
         } catch (JsonException) {
-            throw new PostmasterException('campaigns.postmaster.credentials doesn\'t hold JSON: base64-encode the service account\'s whole JSON key file.');
+            throw new PostmasterException('campaigns.postmaster.credentials doesn\'t hold JSON: base64-encode the service account\'s whole JSON key file, or give its JSON on one line in single quotes (double quotes turn the key\'s \n into line breaks).');
         }
 
         $email = is_array($file) ? ($file['client_email'] ?? null) : null;

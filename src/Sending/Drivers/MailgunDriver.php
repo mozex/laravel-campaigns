@@ -693,13 +693,16 @@ class MailgunDriver implements CampaignDriver, ChecksSetup, ReadsEvents, ReadsMe
 
     /**
      * One of the campaigns mailer's Mailgun settings, or services.mailgun's,
-     * which Laravel uses for a mailer with no secret of its own.
+     * which Laravel uses for a mailer with no secret key of its own. A
+     * mailer whose secret is there but empty means its own settings, though
+     * Laravel would swap them for services.mailgun's, and mailer() refuses
+     * to send through it, so nothing is read for the other domain either.
      */
     protected function mailerSetting(string $key): mixed
     {
         $mailer = config('mail.mailers.'.trim(Sender::mailer()));
 
-        return is_array($mailer) && isset($mailer['secret']) ? ($mailer[$key] ?? null) : config('services.mailgun.'.$key);
+        return is_array($mailer) && array_key_exists('secret', $mailer) ? ($mailer[$key] ?? null) : config('services.mailgun.'.$key);
     }
 
     /**
@@ -758,6 +761,20 @@ class MailgunDriver implements CampaignDriver, ChecksSetup, ReadsEvents, ReadsMe
      */
     protected function mailer(): MailerContract
     {
+        $name = trim(Sender::mailer());
+        $config = config('mail.mailers.'.$name);
+
+        // Laravel swaps a mailgun mailer's whole config for services.mailgun
+        // when its secret is null, so an unset env value would send the
+        // campaigns through that domain and key, usually the transactional
+        // ones; a blank one would only meet Mailgun's 401. A mailer with no
+        // secret key at all shares services.mailgun on purpose.
+        if (is_array($config) && array_key_exists('secret', $config)
+            && strtolower(trim(is_string($config['transport'] ?? null) ? $config['transport'] : '')) === 'mailgun'
+            && (! is_string($config['secret']) || trim($config['secret']) === '')) {
+            throw new SendFailed(SendFailure::DomainRefused, "The campaigns mailer \"{$name}\" has an empty secret: set it, or remove the secret key to send with services.mailgun's settings.");
+        }
+
         return $this->campaignsMailer(MailgunApiTransport::class, 'Mailgun\'s API', "the mailgun transport with 'scheme' => 'api'");
     }
 

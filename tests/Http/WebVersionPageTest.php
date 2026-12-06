@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\DB;
 use Mozex\Campaigns\Enums\CampaignStatus;
+use Mozex\Campaigns\Http\Controllers\WebVersionController;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\Revision;
 use Mozex\Campaigns\Models\Subscriber;
@@ -48,6 +49,7 @@ it('shows the email a message carried, in the recipient\'s language, sandboxed, 
         ->assertHeader('Content-Type', 'text/html; charset=UTF-8')
         ->assertHeader('X-Robots-Tag', 'noindex, nofollow')
         ->assertHeader('Referrer-Policy', 'no-referrer')
+        ->assertHeader('Content-Security-Policy', (fn (): string => static::POLICY)->call(new WebVersionController))
         ->assertSee('Hello Zoë', false)
         ->assertSee('href="'.Links::webVersion($token).'"', false)
         ->assertSee(Links::unsubscribe($token), false)

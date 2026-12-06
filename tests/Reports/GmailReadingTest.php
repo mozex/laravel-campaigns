@@ -417,8 +417,8 @@ it('refuses a key that isn\'t a service account\'s without quoting it or asking 
 
     Http::assertNothingSent();
 })->with([
-    'not base64' => [fn (): string => '%%% not base64 %%%', 'campaigns.postmaster.credentials isn\'t base64: base64-encode the service account\'s JSON key file.'],
-    'not JSON' => [fn (): string => base64_encode('"type": "service_account"'), 'campaigns.postmaster.credentials doesn\'t hold JSON: base64-encode the service account\'s whole JSON key file.'],
+    'not base64' => [fn (): string => '%%% not base64 %%%', 'campaigns.postmaster.credentials isn\'t base64 or JSON: base64-encode the service account\'s JSON key file, or give its JSON on one line in single quotes.'],
+    'not JSON' => [fn (): string => base64_encode('"type": "service_account"'), 'campaigns.postmaster.credentials doesn\'t hold JSON: base64-encode the service account\'s whole JSON key file, or give its JSON on one line in single quotes (double quotes turn the key\'s \n into line breaks).'],
     'no private key' => [fn (): string => googleCredentials(['private_key' => null]), 'campaigns.postmaster.credentials isn\'t a service account key: its JSON needs client_email and private_key.'],
     'no account address' => [fn (): string => googleCredentials(['client_email' => 'reader']), 'campaigns.postmaster.credentials isn\'t a service account key: its JSON needs client_email and private_key.'],
     'a private key that isn\'t one' => [fn (): string => googleCredentials(['private_key' => "-----BEGIN PRIVATE KEY-----\nbroken\n-----END PRIVATE KEY-----\n"]), 'The private_key in campaigns.postmaster.credentials isn\'t a readable RSA private key.'],

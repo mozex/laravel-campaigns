@@ -10,10 +10,21 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * The package's pages carry a secret in their address: nothing may index,
- * cache or frame them, and no link on them may pass the address on.
+ * cache or frame them, no link on them may pass the address on, and no
+ * script runs on them, an analytics tag in a published view or a CDN's
+ * injected one included.
  */
 class PageHeaders
 {
+    /**
+     * Every answer's policy unless it sets its own (the preview's and the
+     * web version's are stricter), so the throttle's 429 and an error page,
+     * which the app renders, carry it too. A published view keeps its own
+     * stylesheet, images and fonts, from the app or any https address.
+     */
+    public const POLICY = "default-src 'self'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; "
+        ."frame-ancestors 'none'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline' https:; font-src 'self' https: data:";
+
     public function handle(Request $request, Closure $next): Response
     {
         /** @var Response $response */
@@ -32,6 +43,10 @@ class PageHeaders
         // leaves alone a response marked no-transform.
         $response->headers->addCacheControlDirective('no-transform');
         $response->headers->set('X-Frame-Options', 'DENY');
+
+        if (! $response->headers->has('Content-Security-Policy')) {
+            $response->headers->set('Content-Security-Policy', static::POLICY);
+        }
 
         return $response;
     }

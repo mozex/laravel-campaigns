@@ -27,6 +27,7 @@ Change subscribers only through the actions in `Mozex\Campaigns\Actions`. Each o
 | `OptOutAction`, `OptInAction` | opts the person out of everything, or back in |
 | `BlockAction`, `UnblockAction` | blocks or unblocks the address |
 | `ChangeEmailAction` | moves the person to a new address |
+| `SetCustomFieldsAction` | sets a subscriber's custom fields, `null` removing one (no ledger record: fields aren't consent) |
 | `ForgetSubscriberAction` | forgets the person ([Privacy and Security](../reference/privacy-and-security.md#forgetting-someone)) |
 | `SendConfirmationAction` | queues a pending double opt-in's confirmation email |
 
@@ -45,6 +46,8 @@ The source is a short label of where the change came from, at most 125 character
 `accepted` is what the person chose when they chose: `true` when they asked for email, `false` when they left the box unticked, `null` when the app or an agent acted for them. **Only `true` clears an opt-out**, or a confirmed double opt-in: a sync, an import or an agent never brings back someone who left.
 
 The legal bases are `consent` (they asked), `soft_opt_in` (an existing customer, where the law allows marketing to them), `imported` (from another system) and `legacy` (on a list before consent was recorded).
+
+Where the law has a soft opt-in (the UK's PECR, for one), it usually asks that you took the person's details during a sale or talks about one, that you email them about similar products, and that they could refuse when you took the details and can in every email. Other countries' laws differ or have no such rule, so check the one that applies to you.
 
 ## A newsletter form
 
@@ -101,7 +104,7 @@ The unsubscribe page shows the person's state: subscribed people can unsubscribe
 
 A link shows the address its email went to, never the person's current one, so whoever reads an old address can't learn the new one.
 
-The pages speak the subscriber's language when the package has strings for it, and otherwise your app's. Publish the views and strings to restyle them and add languages:
+The pages speak the subscriber's language when the package has strings for it, and otherwise your app's. Publish the views and strings to restyle them and add languages; the strings cover the pages, the double opt-in confirmation email and the footer `{{footer}}` puts in an email:
 
 ```bash
 php artisan vendor:publish --tag=campaigns-views
@@ -109,3 +112,5 @@ php artisan vendor:publish --tag=campaigns-translations
 ```
 
 `campaigns.name` (default `APP_NAME`) is what they call your app.
+
+Every page answers with a security policy that blocks scripts. A published view can still load its own stylesheet, images and fonts from your app or any https address, but no script runs there, an analytics tag included, so the token in the page's address never reaches one. While Vite's dev server runs, `@vite` points at `http://localhost`, which the policy doesn't allow, so the pages show unstyled locally; a production build loads.

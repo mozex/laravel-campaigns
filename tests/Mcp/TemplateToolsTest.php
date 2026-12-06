@@ -213,8 +213,9 @@ describe('making and changing templates', function (): void {
         $campaign = Campaign::factory()->create(['key' => 'spring']);
         $upload = emailUpload(templateZip());
 
-        $tool = isset($arguments['campaign']) ? AddRevisionTool::class : CreateTemplateTool::class;
-        agent()->tool($tool, ['key' => 'march', 'name' => 'March', 'upload_id' => $upload->uuid, ...$arguments])->assertHasErrors([$error]);
+        // add_revision takes neither a key nor a name, and refuses what it doesn't take.
+        [$tool, $named] = isset($arguments['campaign']) ? [AddRevisionTool::class, []] : [CreateTemplateTool::class, ['key' => 'march', 'name' => 'March']];
+        agent()->tool($tool, [...$named, 'upload_id' => $upload->uuid, ...$arguments])->assertHasErrors([$error]);
 
         expect($upload->refresh()->claimed_at)->toBeNull()
             ->and(Asset::query()->count())->toBe(0)

@@ -42,7 +42,7 @@ weight: 1
 | `uploads.disk`, `uploads.path` | `CAMPAIGNS_UPLOADS_DISK` | `local`, `campaigns/uploads` | a private disk where uploads wait for the tool that uses them |
 | `uploads.max_size` | | 25 MB | the largest upload, held to PHP's `post_max_size` too |
 | `checks.spam_score` | | `false` | sends the rendered email to Postmark's free SpamAssassin checker as one of the pre-send checks |
-| `postmaster.credentials` | `CAMPAIGNS_POSTMASTER_CREDENTIALS` | none | a Google service account's JSON key file, base64-encoded, that reads the sending domain's [Gmail spam rate](../campaigns/feedback.md#gmails-spam-rate) from Postmaster Tools |
+| `postmaster.credentials` | `CAMPAIGNS_POSTMASTER_CREDENTIALS` | none | a Google service account's JSON key file, base64-encoded or as JSON on one line, that reads the sending domain's [Gmail spam rate](../campaigns/feedback.md#gmails-spam-rate) from Postmaster Tools |
 
 ## Lists, audiences and agents
 

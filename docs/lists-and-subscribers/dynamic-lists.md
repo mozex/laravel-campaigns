@@ -153,7 +153,7 @@ A record created without a context joins on the list's default basis from source
 
 - **Created:** the record's subscriber is made (or linked, when the address is already known) and joins the list. A record that isn't eligible yet gets its subscriber once it is, unless its sign-up recorded a choice.
 - **Updated:** its details follow `fields()`. A changed address moves the person: their consent history and sent mail go with them, while a block stays with the old address, since a bounce is a fact about an address, not a person.
-- **No longer eligible:** off the list, back once eligible again.
+- **No longer eligible:** off the list, back once eligible again. Only the dynamic lists follow it: a static list the same person joined (a newsletter form, an import) keeps them, since it's yours. To take a banned account off those too, call `RemoveFromListAction` for each, or `OptOutAction` to stop all marketing.
 - **Deleted:** the person is forgotten ([Privacy and Security](../reference/privacy-and-security.md#forgetting-someone)). An address that was blocked or opted out keeps its row, stripped to the address, with the consent records that prove it, so an import can't bring it back.
 
 The trait hears only Eloquent's model events. A delete that fires none (`User::where(...)->delete()`, a database cascade, a mass prune) leaves the subscriber linked to a record that's gone, still mailable. `campaigns:sync-list` finds those after its walk and forgets them. Forgetting can't be undone, so after such a delete run it without `--force` first and read its "Forgotten" count before running it with `--force`. It forgets nobody while the model's table holds no rows at all, as it would mid-restore.

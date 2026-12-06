@@ -15,10 +15,10 @@ Tiers order a campaign's sends (engaged people first), filter audiences, and bre
 
 ## The sunset
 
-Mailing people who never read hurts a domain's reputation: mailbox providers watch how many recipients ignore it. An address stays mailable until it's been silent for `sunset_months` (12 by default) since the later of its last engagement and the first campaign email your app sent it. After that, campaigns skip it.
+Mailing people who never read hurts a domain's reputation: mailbox providers watch how many recipients ignore it. An address stays mailable until it's been silent for `sunset_months` (12 by default) since the later of its last engagement and the first campaign email it got: your app's, or another service's when an import said when that was. After that, campaigns skip it.
 
-- Any engagement ends a sunset at once, `recordActivity()` included.
-- An address your app has never mailed is never sunset, however old its imported dates.
+- Any engagement ends a sunset at once, `recordActivity()` included. So does the person's own choice: subscribing with the box ticked, confirming a double opt-in, or subscribing again from the unsubscribe page counts as activity.
+- An address with no first email on record is never sunset, however old its imported engagement dates. That's an address your app hasn't mailed yet, unless an import said when another service first mailed it.
 - `'sunset_months' => null` turns the sunset off.
 
 A sunset person stays on their lists; `preview_audience` counts them among those dropped, and a filter can find them.
@@ -26,3 +26,5 @@ A sunset person stays on their lists; `preview_audience` counts them among those
 ## Imported engagement
 
 An import can carry `last_opened_at`, `last_clicked_at` and `last_active_at` from another system, so moving from another email service doesn't make every reader look silent. Imported dates only ever move a person's engagement forward.
+
+It can also carry `first_mailed_at`, when the other service first mailed the address, so the sunset counts that service's history too: someone it mailed for a year without a sign of reading is sunset from your first campaign instead of a year later. That date only ever moves earlier ([Imports](./imports.md#when-the-old-service-first-mailed-someone)).

@@ -42,6 +42,10 @@ CAMPAIGNS_MAILGUN_SECRET=your-sending-key
 CAMPAIGNS_MAILGUN_ENDPOINT=api.mailgun.net
 ```
 
+`CAMPAIGNS_MAILGUN_DOMAIN` is the domain at Mailgun the mail goes through, and `CAMPAIGNS_DOMAIN` the one in the From address. They're usually the same, but a From address on `example.com` can go through `mg.example.com`, and the driver then reads Mailgun's logs and suppressions for `mg.example.com`.
+
+Set the secret, or leave the `secret` key out altogether to share `services.mailgun`'s settings (below). A mailer whose `secret` is there but empty, such as an env value that isn't set, can't send: Laravel would swap its whole config for `services.mailgun`'s, usually your transactional domain and key, so the driver refuses it and every campaign on the domain pauses, naming the setting.
+
 Your app's own mailgun mailer can serve instead, named in `CAMPAIGNS_MAILER`, when it sends from the sending domain through Mailgun's API. Laravel uses Mailgun's HTTP transport unless a scheme says otherwise, and the driver refuses that: every campaign on the domain pauses, naming the setting, until it's changed. Put `'scheme' => 'api'` where the mailer's `secret` is: on the mailer when it has its own, otherwise in `services.mailgun`, which Laravel then reads whole. Your app's other mail on that mailer moves to the API too, and gets the package's timeouts when the mailer sets no `client` options.
 
 `secret` is a sending key for that domain. The endpoint is `api.mailgun.net` for a domain in the US region and `api.eu.mailgun.net` for one in the EU ([Mailgun's regions](https://documentation.mailgun.com/docs/mailgun/api-reference/api-overview)). When the mailer leaves out `client` options, the driver gives it a 10-second idle timeout and 30 seconds in all, so a stuck request ends before the job sending it does.
@@ -99,7 +103,7 @@ php artisan campaigns:import-provider-suppressions news.example.com
 php artisan campaigns:import-provider-suppressions news.example.com --force
 ```
 
-The first run is a dry run that prints what would change. `--email=someone@example.com` looks up one address instead of reading the whole lists. A bounce becomes a `hard_bounce` block, a spam report a `complaint` block, and the unsubscribe list an opt-out, read only for the sending domain itself. Addresses nobody has subscribed are kept with nothing but the address, so a later import can't mail them.
+The first run is a dry run that prints what would change. `--email=someone@example.com` looks up one address instead of reading the whole lists. A bounce becomes a `hard_bounce` block, a spam report a `complaint` block with no opt-out (on purpose, as for an address the service held back while sending: the block already stops every campaign, and the list may come from another domain's mail), and the unsubscribe list an opt-out, read only for the sending domain itself. Addresses nobody has subscribed are kept with nothing but the address, so a later import can't mail them.
 
 Run it for every domain on the account that has mailed the same people, your transactional domain included: a bounce there is a fact about the address, whichever domain found it. Their unsubscribe lists are left alone, since unsubscribing from receipts isn't unsubscribing from your newsletter. When your campaigns go out from that same domain, its unsubscribe list is the sending domain's and becomes opt-outs, so anyone who unsubscribed from any of its mail stays off your campaigns.
 

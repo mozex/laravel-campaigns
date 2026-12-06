@@ -146,6 +146,7 @@ describe('creating a campaign', function (): void {
         'an unknown threshold' => [['thresholds' => ['bounces' => 1]], 'there is no threshold "bounces"'],
         'a negative threshold' => [['thresholds' => ['complaints' => -1]], 'complaints is a number of at least 0'],
         'an unknown audience part' => [['audience' => ['people' => []]], 'there is no such part'],
+        'a named audience one level too high' => [['audience' => ['name' => 'customers']], 'a named audience goes inside its own part: {"audience": {"name": "...", "parameters": {...}}}'],
         'an audience the app lacks' => [['audience' => ['audience' => ['name' => 'buyers', 'parameters' => []]]], 'Nothing is configured as "buyers"'],
         'an unknown saved audience' => [['audience' => ['saved_audience' => 'fans']], 'no saved audience has that key'],
         'a filter on an unknown list' => [['lists' => ['readers'], 'audience' => ['filters' => ['lists' => ['nope']]]], 'No list has the key "nope".'],

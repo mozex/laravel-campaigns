@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Mozex\Campaigns\Enums\ConsentAction;
 use Mozex\Campaigns\Enums\ConsentBasis;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
+use Mozex\Campaigns\Http\Middleware\PageHeaders;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\ConsentRecord;
 use Mozex\Campaigns\Models\Subscriber;
@@ -36,7 +37,8 @@ it('opens the confirmation page without confirming, so link scanners can\'t conf
     $response = $this->call($method, "/campaigns/c/{$token}")
         ->assertOk()
         ->assertHeader('X-Robots-Tag', 'noindex, nofollow')
-        ->assertHeader('Referrer-Policy', 'no-referrer');
+        ->assertHeader('Referrer-Policy', 'no-referrer')
+        ->assertHeader('Content-Security-Policy', PageHeaders::POLICY);
 
     if ($method === 'GET') {
         $response->assertSee('Confirm that you want Weekly news emails')

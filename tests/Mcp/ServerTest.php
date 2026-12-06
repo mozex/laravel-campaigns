@@ -271,6 +271,29 @@ it('answers a refusal, invalid input and an answer past the limit as tool errors
         ->assertJsonPath('result.content.0.text', 'An internal server error occurred.');
 });
 
+it('refuses an argument a tool doesn\'t take, naming the ones it does, and drops what clients add to every call', function (): void {
+    ApiToken::factory()->withToken('full-token')->create();
+    $call = fn (array $arguments): TestResponse => mcp('tools/call', ['name' => 'fixture_write', 'arguments' => $arguments], 'full-token')->assertOk();
+
+    $call(['outcome' => 'done', 'filters' => ['tiers' => ['engaged']]])
+        ->assertJsonPath('result.isError', true)
+        ->assertJsonPath('result.structuredContent', ['error' => 'fixture_write takes no argument named "filters"; it takes: outcome.']);
+
+    // A JSON key of digits arrives as an int; a control character shows as
+    // a space; past ten, the rest are counted.
+    $call(['outcome' => 'done', '7' => 1, "bad\nname" => 1])
+        ->assertJsonPath('result.structuredContent.error', 'fixture_write takes no argument named "7", "bad name"; it takes: outcome.');
+    $call(['outcome' => 'done', ...array_fill_keys(array_map(fn (int $n): string => "extra{$n}", range(1, 12)), 1)])
+        ->assertJsonPath('result.structuredContent.error', 'fixture_write takes no argument named "extra1", "extra2", "extra3", "extra4", "extra5", "extra6", "extra7", "extra8", "extra9", "extra10" and 2 more; it takes: outcome.');
+
+    // n8n's session and call ids, Cursor's dummy, and a blank are dropped.
+    $call(['outcome' => 'done', 'sessionId' => 's', 'action' => 'sendMessage', 'chatInput' => 'hi', 'toolCallId' => 'c', 'random_string' => 'x', 'other' => ''])
+        ->assertJsonPath('result.structuredContent', ['done' => true]);
+    mcp('tools/call', ['name' => 'get_overview', 'arguments' => ['random_string' => 'x']], 'full-token')->assertOk()->assertJsonPath('result.isError', false);
+    mcp('tools/call', ['name' => 'get_overview', 'arguments' => ['lists' => ['news']]], 'full-token')
+        ->assertJsonPath('result.structuredContent.error', 'get_overview takes no argument named "lists"; it takes no arguments.');
+});
+
 it('refuses a tool called directly by a principal it is hidden from', function (): void {
     $this->actingAs(ApiToken::factory()->readOnly()->create(), 'campaigns');
 
