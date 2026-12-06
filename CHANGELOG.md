@@ -2,6 +2,36 @@
 
 All notable changes to `laravel-campaigns` will be documented in this file.
 
+## 0.5.0 - 2026-12-06
+
+### What's Changed
+
+* Every MCP tool refuses an argument it doesn't take and names the ones it does. Before, a misplaced argument was dropped without a word: a top-level `lists` on `list_subscribers` counted every subscriber, and a top-level `filters` on `preview_audience` counted whole lists. The keys n8n and Cursor add to every call (`sessionId`, `action`, `chatInput`, `toolCallId`, `random_string`) are still dropped.
+* An import reads an address inside one pair of angle brackets (`<ana@example.com>`), as some exports write it. Before, such a row lost its opt-out or block.
+* An import never loses an opt-out or block silently. A row whose address can't be read, or whose `opted_out` or `blocked` value can't be, says so in its problem, naming the column it couldn't read, and counts in the new `suppressions_lost`. An opt-out is kept when the block beside it can't be read, and the other way round.
+* Imports take `first_mailed_at`, when the old service first mailed an address, so the sunset counts that history. It only ever moves earlier, and `add_contacts` doesn't take it.
+* A person's own choice counts as activity: subscribing with the box ticked, confirming a double opt-in, or subscribing again from the unsubscribe page. Nobody who just confirmed is left sunset by an old first email.
+* The Mailgun driver refuses a campaigns mailer whose `secret` is there but empty. Laravel used to swap such a mailer's whole config for `services.mailgun`, which could send campaigns through the transactional domain and key.
+* Every page under `/campaigns/` answers with a security policy that runs no script, the throttle's 429 included. A published view still loads its own stylesheet, images and fonts.
+* The unsubscribe page's heading reads "Unsubscribe from all news and offers from :app?", since an unsubscribe stops marketing only.
+* `campaigns.postmaster.credentials` takes the key file's JSON on one line in single quotes as well as base64, as it already did; the docs and errors now say so.
+* A named audience given one level too high (`{"audience": {"name": "..."}}` where `{"audience": {"audience": {"name": "..."}}}` was meant) is refused with the nesting it needs.
+* The docs gain a section on moving from another email service (the order of the runs, why not to wrap an import in your own transaction, and why to import at fixed points), and advise keeping `campaigns/*` out of maintenance mode so one-click unsubscribes and webhooks keep answering during a deploy.
+
+### Upgrading
+
+Change your constraint to `^0.5.0` in `composer.json` (`^0.4.0` stops below 0.5), then `composer update mozex/laravel-campaigns`. There's no new migration.
+
+Check three things:
+
+- A campaigns mailer with `'secret' => env('...')` and that env value unset now pauses its campaigns with a reason naming the setting. Set the secret, or remove the `secret` key to share `services.mailgun`'s settings on purpose.
+- The pages run no script. A published view that used one (a dark-mode switch, an analytics tag) loses it. While Vite's dev server runs, `@vite` points at `http://localhost`, which the policy doesn't allow, so the pages show unstyled locally; a production build loads.
+- A script or client that sends an argument a tool doesn't take now gets a refusal naming it.
+
+`ImportResult` has a new last constructor parameter, `suppressionsLost`, and `ImportedContact` a new last one, `firstMailedAt`; both default, so positional calls keep working.
+
+**Full Changelog**: https://github.com/mozex/laravel-campaigns/compare/0.4.0...0.5.0
+
 ## 0.4.0 - 2026-12-03
 
 ### What's Changed
