@@ -68,8 +68,9 @@ class Engagement
     /**
      * Whether the address has stayed silent for the sunset period since the
      * later of its last engagement and its first campaign email. An address
-     * this app never mailed is never sunset, so a list brought in from
-     * elsewhere still gets the whole period.
+     * with no first email on record (this app's own, or another service's an
+     * import gave) is never sunset, so a list brought in from elsewhere
+     * without that date still gets the whole period.
      */
     public static function isSunset(Subscriber $subscriber): bool
     {

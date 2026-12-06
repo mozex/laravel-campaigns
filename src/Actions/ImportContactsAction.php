@@ -139,7 +139,7 @@ class ImportContactsAction
             $joins = $first === null ? $list : null;
             $refusal = null;
             $kept = '';
-            $unreadable = false;
+            $unread = [];
 
             try {
                 $contact = $item instanceof ImportedContact ? $item : ImportedContact::fromArray($item);
@@ -154,11 +154,11 @@ class ImportContactsAction
                 // opted_out or blocked value that can't be read itself is
                 // counted as lost, whatever else of the pair is kept.
                 $suppression = ImportedContact::suppressionOf($item);
-                $unreadable = ImportedContact::unreadableSuppression($item);
-                $lost += $unreadable ? 1 : 0;
+                $unread = ImportedContact::unreadableSuppressions($item);
+                $lost += $unread === [] ? 0 : 1;
 
                 if ($suppression === null) {
-                    $problems[] = "Row {$row}: {$exception->getMessage()}".($unreadable ? ' Its opt-out or block was not recorded.' : '');
+                    $problems[] = "Row {$row}: {$exception->getMessage()}".($unread === [] ? '' : static::notRecorded($unread));
 
                     continue;
                 }
@@ -166,7 +166,9 @@ class ImportContactsAction
                 // Named once the write is done, so the note never claims what
                 // didn't happen.
                 $refusal = "Row {$row}: {$exception->getMessage()}";
-                $kept = $unreadable ? ' Only the part of its opt-out or block that could be read was kept.' : ' Its opt-out or block was kept.';
+                $kept = $unread === []
+                    ? ' Its opt-out or block was kept.'
+                    : ' Only the part of its opt-out or block that could be read was kept: its '.implode(' and ', $unread).' can\'t be read.';
                 $contact = $suppression;
                 $dates = [];
                 $joins = null;
@@ -186,7 +188,7 @@ class ImportContactsAction
                 if (! $contact->suppresses()) {
                     $problems[] = $refusal === null
                         ? 'Row '.$row.': the same address as row '.($first >> 3).', which counts instead.'
-                        : $refusal.($unreadable ? ' Its opt-out or block was not recorded.' : '');
+                        : $refusal.($unread === [] ? '' : static::notRecorded($unread));
 
                     continue;
                 }
@@ -200,9 +202,9 @@ class ImportContactsAction
             } catch (CampaignsException $exception) {
                 // A row that carried an opt-out or block lost it here too,
                 // counted once whatever else it lost.
-                $lost += $contact->suppresses() && ! $unreadable ? 1 : 0;
+                $lost += $contact->suppresses() && $unread === [] ? 1 : 0;
                 $problems[] = ($refusal ?? "Row {$row}: {$exception->getMessage()}")
-                    .($contact->suppresses() || $unreadable ? ' Its opt-out or block was not recorded.' : '');
+                    .($contact->suppresses() || $unread !== [] ? static::notRecorded($unread) : '');
 
                 continue;
             } catch (PDOException $exception) {
@@ -214,7 +216,9 @@ class ImportContactsAction
 
                 // Its message holds the SQL with the row's address, so only
                 // its code is kept; whatever broke would break the next row.
-                $problems[] = 'Row '.$row.': the database refused it (SQLSTATE '.DatabaseErrors::sqlState($exception).'), so the import stopped there.';
+                $lost += $contact->suppresses() && $unread === [] ? 1 : 0;
+                $problems[] = 'Row '.$row.': the database refused it (SQLSTATE '.DatabaseErrors::sqlState($exception).'), so the import stopped there.'
+                    .($contact->suppresses() || $unread !== [] ? static::notRecorded($unread) : '');
 
                 break;
             }
@@ -316,6 +320,17 @@ class ImportContactsAction
         }
 
         return [$changes, $subscriber->isSuppressed()];
+    }
+
+    /**
+     * The end of a problem whose row's opt-out or block wasn't recorded,
+     * naming the columns that couldn't be read, so one fix finds them all.
+     *
+     * @param  list<string>  $unread
+     */
+    protected static function notRecorded(array $unread): string
+    {
+        return ' Its opt-out or block was not recorded'.($unread === [] ? '.' : ': its '.implode(' and ', $unread).' can\'t be read.');
     }
 
     /**

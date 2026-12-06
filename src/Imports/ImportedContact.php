@@ -140,32 +140,36 @@ readonly class ImportedContact
             return false;
         }
 
-        return static::unreadableSuppression($row)
+        return static::unreadableSuppressions($row) !== []
             || static::readable(fn (): bool => static::flag($row, 'opted_out')) === true
             || static::readable(fn (): ?BlockReason => static::reason($row, 'blocked')) !== null;
     }
 
     /**
-     * Whether the row's opted_out or blocked value is there but can't be
-     * read, so whatever it meant can't be recorded.
+     * The row's opted_out and blocked columns whose value is there but can't
+     * be read, so whatever it meant can't be recorded.
      *
      * @param  self|array<array-key, mixed>  $row
+     * @return list<string>
      */
-    public static function unreadableSuppression(self|array $row): bool
+    public static function unreadableSuppressions(self|array $row): array
     {
         if ($row instanceof self) {
-            return false;
+            return [];
         }
 
-        foreach ([fn (): bool => static::flag($row, 'opted_out'), fn (): ?BlockReason => static::reason($row, 'blocked')] as $read) {
+        $reads = ['opted_out' => fn (): bool => static::flag($row, 'opted_out'), 'blocked' => fn (): ?BlockReason => static::reason($row, 'blocked')];
+        $unread = [];
+
+        foreach ($reads as $column => $read) {
             try {
                 $read();
             } catch (CampaignsException) {
-                return true;
+                $unread[] = $column;
             }
         }
 
-        return false;
+        return $unread;
     }
 
     /**

@@ -230,9 +230,10 @@ it('stops at a row the database refuses, naming the row and never its address', 
         }
     });
 
-    $result = import([['email' => 'secret@example.com'], ['email' => 'next@example.com']], CampaignList::factory()->create());
+    $result = import([['email' => 'secret@example.com', 'opted_out' => 'yes'], ['email' => 'next@example.com']], CampaignList::factory()->create());
 
-    expect($result->problems)->toBe(['Row 1: the database refused it (SQLSTATE 23000), so the import stopped there.'])
+    expect($result->problems)->toBe(['Row 1: the database refused it (SQLSTATE 23000), so the import stopped there. Its opt-out or block was not recorded.'])
+        ->and($result->suppressionsLost)->toBe(1)
         ->and($result->rows)->toBe(1)
         ->and(Subscriber::query()->count())->toBe(0);
 });
@@ -409,25 +410,28 @@ it('reads an address inside one pair of angle brackets, and counts every opt-out
         ['email' => 'bracket@example.com', 'blocked' => 'Bounced'],
         // A database cursor's row is no array: a problem, never a crash.
         (object) ['email' => 'object@example.com'],
+        // A bad date read first still names the column it hid.
+        ['email' => 'dated@example.com', 'last_opened_at' => 'garbage', 'opted_out' => 'perhaps', 'blocked' => 'complaint'],
     ];
 
     $dryRun = import($rows, $list, dryRun: true);
     $result = import($rows, $list);
 
     expect($dryRun->toArray())->toBe([...$result->toArray(), 'dry_run' => true])
-        ->and($result->suppressionsLost)->toBe(7)
-        ->and($result->toArray()['suppressions_lost'])->toBe(7)
-        ->and(importCounts($result))->toBe(['created' => 4, 'joined' => 2, 'blocked' => 2, 'opted_out' => 2])
+        ->and($result->suppressionsLost)->toBe(8)
+        ->and($result->toArray()['suppressions_lost'])->toBe(8)
+        ->and(importCounts($result))->toBe(['created' => 5, 'joined' => 2, 'blocked' => 3, 'opted_out' => 2])
         ->and($result->problems)->toBe([
             'Row 3: it has no email address that can be mailed, so its opt-out or block was not recorded.',
             'Row 4: it has no email address that can be mailed, so its opt-out or block was not recorded.',
             'Row 5: it has no email address that can be mailed, so its opt-out or block was not recorded.',
             'Row 6: it has no email address that can be mailed.',
-            'Row 7: The contact\'s blocked can\'t be imported: it is not one of hard_bounce, complaint, soft_bounces, manual, imported. Only the part of its opt-out or block that could be read was kept.',
-            'Row 8: The contact\'s opted_out can\'t be imported: it is not true or false. Only the part of its opt-out or block that could be read was kept.',
-            'Row 9: The contact\'s opted_out can\'t be imported: it is not true or false. Its opt-out or block was not recorded.',
-            'Row 10: The contact\'s blocked can\'t be imported: it is not one of hard_bounce, complaint, soft_bounces, manual, imported. Its opt-out or block was not recorded.',
+            'Row 7: The contact\'s blocked can\'t be imported: it is not one of hard_bounce, complaint, soft_bounces, manual, imported. Only the part of its opt-out or block that could be read was kept: its blocked can\'t be read.',
+            'Row 8: The contact\'s opted_out can\'t be imported: it is not true or false. Only the part of its opt-out or block that could be read was kept: its opted_out can\'t be read.',
+            'Row 9: The contact\'s opted_out can\'t be imported: it is not true or false. Its opt-out or block was not recorded: its opted_out can\'t be read.',
+            'Row 10: The contact\'s blocked can\'t be imported: it is not one of hard_bounce, complaint, soft_bounces, manual, imported. Its opt-out or block was not recorded: its blocked can\'t be read.',
             'Row 11: it has no email address that can be mailed.',
+            'Row 12: The contact\'s last_opened_at can\'t be imported: it is not a date. Only the part of its opt-out or block that could be read was kept: its opted_out can\'t be read.',
         ])
         ->and(implode(' ', $result->problems))->not->toContain('@')
         ->and(Subscriber::findByEmail('bracket@example.com')?->opted_out_at)->not->toBeNull()
@@ -439,7 +443,7 @@ it('reads an address inside one pair of angle brackets, and counts every opt-out
         ->opted_out_at->toBeNull()
         ->blocked_reason->toBe(BlockReason::Complaint)
         ->and(Subscriber::findByEmail('unread@example.com'))->toBeNull()
-        ->and(Subscriber::query()->count())->toBe(4)
+        ->and(Subscriber::query()->count())->toBe(5)
         // The one-address run takes brackets too.
         ->and(import($rows, $list, dryRun: true, only: '<bracket@example.com>')->rows)->toBe(2)
         ->and(ImportContactsAction::address(' <A@Example.com> '))->toBe('a@example.com')

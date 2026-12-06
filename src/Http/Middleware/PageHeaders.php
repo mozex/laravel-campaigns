@@ -17,9 +17,10 @@ use Symfony\Component\HttpFoundation\Response;
 class PageHeaders
 {
     /**
-     * Every answer's policy unless it sets its own (the preview's and the
-     * web version's are stricter), so the throttle's 429 and an error page,
-     * which the app renders, carry it too. A published view keeps its own
+     * The policy of every answer the package's routes give unless it sets
+     * its own (the preview's and the web version's are stricter), so the
+     * throttle's 429 and an error page, which the app renders, carry it too.
+     * An answer made before routing (maintenance mode's) carries none. A published view keeps its own
      * stylesheet, images and fonts, from the app or any https address.
      */
     public const POLICY = "default-src 'self'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; "

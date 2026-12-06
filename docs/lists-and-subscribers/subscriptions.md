@@ -113,4 +113,4 @@ php artisan vendor:publish --tag=campaigns-translations
 
 `campaigns.name` (default `APP_NAME`) is what they call your app.
 
-Every page answers with a security policy that blocks scripts. A published view can still load its own stylesheet, images and fonts from your app or any https address, but no script runs there, an analytics tag included, so the token in the page's address never reaches one. While Vite's dev server runs, `@vite` points at `http://localhost`, which the policy doesn't allow, so the pages show unstyled locally; a production build loads.
+Every answer from the package's routes carries a security policy that blocks scripts. A published view can still load its own stylesheet, images and fonts from your app or any https address, but no script runs there, an analytics tag included, so the token in the page's address never reaches one. While Vite's dev server runs, `@vite` points at `http://localhost`, which the policy doesn't allow, so the pages show unstyled locally; a production build loads.

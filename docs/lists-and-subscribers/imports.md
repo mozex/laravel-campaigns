@@ -46,9 +46,9 @@ $this->line(json_encode($result->toArray(), JSON_PRETTY_PRINT));
 - `dryRun` is the real import inside rolled-back transactions, so its counts are the real run's.
 - `only` imports one address, to try the run on one contact first.
 
-The result counts each change (`created`, `updated`, `joined`, `already_on_list`, `blocked`, `opted_out`, `kept_suppressed`, `not_found`) and lists problems by row number, never by address, since an agent's chat may show them. `never_mailed` counts the imported addresses that end opted out or blocked, those that already were included. `suppressions_lost` counts the rows whose opt-out or block couldn't be recorded because their address can't be read: fix those rows and import them again.
+The result counts each change (`created`, `updated`, `joined`, `already_on_list`, `blocked`, `opted_out`, `kept_suppressed`, `not_found`) and lists problems by row number, never by address, since an agent's chat may show them. `never_mailed` counts the imported addresses that end opted out or blocked, those that already were included. `suppressions_lost` counts the rows whose opt-out or block couldn't be recorded because their address, or their `opted_out` or `blocked` value, can't be read: fix those rows and import them again.
 
-Addresses are cleaned as your subscribers' are: trimmed, lower-cased, and taken out of one surrounding pair of angle brackets (`<ana@example.com>`). An export that lists an address more than once counts it once: its first row imports it, and a later row only adds an opt-out or block the first lacked. To compare addresses in your own code the way the package stores them, `Mozex\Campaigns\Support\EmailAddress::normalize()` returns the stored form, or `null` for an address that can't be mailed.
+Addresses are trimmed and lower-cased as your subscribers' are, and an import also takes them out of one surrounding pair of angle brackets (`<ana@example.com>`), as some exports write them. An export that lists an address more than once counts it once: its first row imports it, and a later row only adds an opt-out or block the first lacked. To match an export's values against your subscribers in your own code, `ImportContactsAction::address()` returns the address an import would store, or `null` for one that can't be mailed; for a sign-up's input, `Mozex\Campaigns\Support\EmailAddress::normalize()` does the same without taking brackets off.
 
 ## Moving from another service
 
@@ -66,7 +66,7 @@ Import at fixed points, never on a schedule. Each run applies again every opt-ou
 
 Give `firstMailedAt` (`first_mailed_at` in a row or a CSV) when the export says when the old service first mailed an address, or when it added the contact and started mailing it. The [sunset](./engagement.md#the-sunset) then counts that history: someone the old service mailed for longer than `sunset_months` with no open, click or activity since is sunset from your first campaign. Without it, the sunset's clock starts at your app's own first email. An imported date only ever moves it earlier.
 
-A contact on a static list who's sunset this way gets no more campaigns, so they can't open one to come back: only `Campaigns::recordActivity()` or a later import with a newer engagement date brings them back. Your own records come back the next time the app records their activity.
+A contact on a static list who's sunset this way gets no more campaigns, so they can't open one to come back: only `Campaigns::recordActivity()`, the person's own sign-up or double opt-in confirmation, or a later import with a newer engagement date brings them back. Your own records come back the next time the app records their activity.
 
 ## What an import never does
 

@@ -161,7 +161,7 @@ Each class's docblock gives the reasons for its own behaviour; read it before ch
 ### Pages
 
 - The pages run outside `web`: no session, no cookie, no CSRF (RFC 8058 one-click needs a plain 200). Opening a link changes nothing; only a POST does.
-- Every answer under `/campaigns/` carries `PageHeaders::POLICY` (no script; the app's or any https stylesheet, image and font) unless it set its own (the preview's and web version's stricter ones), set in the middleware so the throttle's 429 and an error page carry it too.
+- Every answer the `/campaigns/` routes give carries `PageHeaders::POLICY` (no script; the app's or any https stylesheet, image and font) unless it set its own (the preview's and web version's stricter ones), set in the middleware so the throttle's 429 and an error page carry it too.
 - One page for unsubscribe and preferences; fixed paths, since delivered mail points at them. A link resolves to the email it came in and shows that email's address, never the person's current one.
 - Throttles: GET pages per visitor through the `throttle` alias; POSTs per link (`campaigns.links`); the pixel and tracked links per email in the controller, never per visitor (image proxies share addresses). `PageHeaders` keeps a `Cache-Control` that already carries `no-store`.
 - The web version renders under a `sandbox` CSP. The pages and footer speak the subscriber's language only when the package's strings exist in it (`PageLocale::pick()`).
