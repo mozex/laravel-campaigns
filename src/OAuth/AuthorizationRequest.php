@@ -58,6 +58,11 @@ class AuthorizationRequest
             throw new OAuthException('invalid_request', 'The sign-in request\'s state is too long.');
         }
 
+        // RFC 6749's VSCHAR, so the state goes back as it came.
+        if (preg_match('/\A[\x20-\x7E]*\z/', $values['state'] ?? '') !== 1) {
+            throw new OAuthException('invalid_request', 'The sign-in request\'s state may hold only printable ASCII characters.');
+        }
+
         return new self($values);
     }
 

@@ -92,12 +92,12 @@ class AuthorizationController extends PageController
         $id = Token::generate();
         $pending = array_values(array_filter((array) $request->session()->get(static::PENDING, []), 'is_string'));
         $request->session()->put(static::PENDING, array_slice([...$pending, $id], -static::MAX_PENDING));
-        $sealed = Crypt::encryptString((string) json_encode([
+        $sealed = Crypt::encryptString(json_encode([
             'id' => $id,
             'expires' => now()->getTimestamp() + static::PENDING_SECONDS,
             'request' => $ask->toArray(),
             'person' => People::key($person),
-        ], JSON_UNESCAPED_SLASHES));
+        ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
 
         $request->attributes->set(OAuthEndpoint::POLICY, static::policy($ask->redirect()));
 

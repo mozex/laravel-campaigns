@@ -115,6 +115,7 @@ it('refuses on a page, never at the redirect, until the client and the redirect 
     'no redirect' => ['response_type=code&client_id={client}', 'must name its client and where to return to'],
     'a repeated parameter' => ['response_type=code&client_id[]={client}&redirect_uri='.urlencode(CLAUDE_CALLBACK), 'client_id isn&#039;t a single value'],
     'a long state' => ['response_type=code&client_id={client}&redirect_uri='.urlencode(CLAUDE_CALLBACK).'&state='.str_repeat('s', AuthorizationRequest::MAX_STATE + 1), 'state is too long'],
+    'a state that isn\'t printable ASCII' => ['response_type=code&client_id={client}&redirect_uri='.urlencode(CLAUDE_CALLBACK).'&state=ab%FFcd', 'state may hold only printable ASCII characters'],
 ]);
 
 it('refuses on a page a redirect the client\'s metadata document doesn\'t list, read once someone with rights signed in', function (): void {
