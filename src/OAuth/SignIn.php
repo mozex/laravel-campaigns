@@ -5,14 +5,20 @@ declare(strict_types=1);
 namespace Mozex\Campaigns\OAuth;
 
 use Illuminate\Cache\RateLimiter;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Route;
 use Mozex\Campaigns\Contracts\HasCampaignRights;
+use Mozex\Campaigns\Http\Controllers\OAuth\AuthorizationController;
 use Mozex\Campaigns\Http\Controllers\OAuth\DiscoveryController;
 use Mozex\Campaigns\Http\Controllers\OAuth\RegistrationController;
+use Mozex\Campaigns\Http\Controllers\OAuth\RevocationController;
+use Mozex\Campaigns\Http\Controllers\OAuth\TokenController;
 use Mozex\Campaigns\Http\Middleware\AuthenticateAgent;
 use Mozex\Campaigns\Http\Middleware\OAuthEndpoint;
+use Mozex\Campaigns\Http\Middleware\PageHeaders;
 use Mozex\Campaigns\Mcp\CampaignsServer;
 use Mozex\Campaigns\Support\Docs;
 use Mozex\Campaigns\Support\Links;
@@ -62,13 +68,9 @@ class SignIn
             return 'campaigns.mcp.guards doesn\'t list campaigns, the guard that reads the sign-in\'s tokens';
         }
 
-        $guard = (string) config('campaigns.oauth.guard');
+        $settings = static::guardSettings();
 
-        /** @var array<string, mixed> $guards */
-        $guards = (array) config('auth.guards', []);
-        $settings = $guards[$guard] ?? null;
-
-        if (! is_array($settings)) {
+        if ($settings === null) {
             return 'its guard (campaigns.oauth.guard) isn\'t one of the app\'s guards';
         }
 
@@ -76,17 +78,13 @@ class SignIn
             return 'its guard (campaigns.oauth.guard) isn\'t session-based, which signing in on a web page needs';
         }
 
-        /** @var array<string, mixed> $providers */
-        $providers = (array) config('auth.providers', []);
-        $provider = $providers[is_string($settings['provider'] ?? null) ? $settings['provider'] : ''] ?? null;
+        $model = static::model();
 
-        if (! is_array($provider) || ($provider['driver'] ?? null) !== 'eloquent') {
+        if ($model === null) {
             return 'its guard\'s user provider isn\'t Eloquent';
         }
 
-        $model = $provider['model'] ?? null;
-
-        if (! is_string($model) || ! is_a($model, HasCampaignRights::class, true)) {
+        if (! is_a($model, HasCampaignRights::class, true)) {
             return 'the user model doesn\'t implement HasCampaignRights, which says who may use the campaigns server';
         }
 
@@ -97,6 +95,59 @@ class SignIn
         }
 
         return null;
+    }
+
+    /**
+     * The guard people sign in with (campaigns.oauth.guard, filled from the
+     * app's default guard at registration).
+     */
+    public static function guard(): string
+    {
+        return (string) config('campaigns.oauth.guard');
+    }
+
+    /**
+     * The person signed in to the sign-in guard on this request, or null.
+     */
+    public static function user(): ?Authenticatable
+    {
+        return static::guardSettings() === null ? null : Auth::guard(static::guard())->user();
+    }
+
+    /**
+     * The user model of the sign-in guard's Eloquent provider, or null when
+     * its provider isn't Eloquent.
+     */
+    public static function model(): ?string
+    {
+        $provider = static::guardSettings()['provider'] ?? null;
+
+        /** @var array<string, mixed> $providers */
+        $providers = (array) config('auth.providers', []);
+        $settings = is_string($provider) ? ($providers[$provider] ?? null) : null;
+        $model = is_array($settings) && ($settings['driver'] ?? null) === 'eloquent' ? ($settings['model'] ?? null) : null;
+
+        return is_string($model) && $model !== '' ? $model : null;
+    }
+
+    /**
+     * Whether an address names R as a client may write it: the scheme and
+     * host in any case, the default port and one trailing slash allowed.
+     */
+    public static function isResource(string $value): bool
+    {
+        $parts = parse_url($value);
+
+        if ($parts === false || ! isset($parts['scheme'], $parts['host']) || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])) {
+            return false;
+        }
+
+        $scheme = strtolower($parts['scheme']);
+        $port = $parts['port'] ?? null;
+        $port = $port === null || ($scheme === 'https' && $port === 443) || ($scheme === 'http' && $port === 80) ? '' : ':'.$port;
+        $path = $parts['path'] ?? '';
+
+        return $scheme.'://'.strtolower($parts['host']).$port.(str_ends_with($path, '/') ? substr($path, 0, -1) : $path) === static::resource();
     }
 
     /**
@@ -281,6 +332,25 @@ class SignIn
 
             Route::match(['POST', 'OPTIONS'], "{$path}/oauth/register", RegistrationController::class)
                 ->name('campaigns.oauth.register');
+
+            Route::match(['POST', 'OPTIONS'], "{$path}/oauth/token", TokenController::class)
+                ->name('campaigns.oauth.token');
+        });
+
+        Route::post("{$path}/oauth/revoke", RevocationController::class)
+            ->middleware(OAuthEndpoint::class)
+            ->name('campaigns.oauth.revoke');
+
+        // The one page of the package's that needs the person's session: they
+        // sign in with their account of the app, and approving posts a CSRF
+        // token. Its policy is set outside the app's web middleware, so
+        // nothing there can leave a form-action that blocks the redirect.
+        Route::middleware([PageHeaders::class, OAuthEndpoint::class.':page', 'web'])->group(function () use ($path): void {
+            Route::get("{$path}/oauth/authorize", [AuthorizationController::class, 'show'])
+                ->name('campaigns.oauth.authorize');
+
+            Route::post("{$path}/oauth/authorize", [AuthorizationController::class, 'decide'])
+                ->name('campaigns.oauth.decide');
         });
     }
 
@@ -298,6 +368,20 @@ class SignIn
     public static function limiter(): RateLimiter
     {
         return new RateLimiter(static::cache());
+    }
+
+    /**
+     * The sign-in guard's entry in auth.guards, or null when it has none.
+     *
+     * @return ?array<array-key, mixed>
+     */
+    protected static function guardSettings(): ?array
+    {
+        /** @var array<string, mixed> $guards */
+        $guards = (array) config('auth.guards', []);
+        $settings = $guards[static::guard()] ?? null;
+
+        return is_array($settings) ? $settings : null;
     }
 
     protected static function resourceDocumentPath(): string

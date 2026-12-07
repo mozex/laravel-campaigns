@@ -9,30 +9,6 @@ use Mozex\Campaigns\OAuth\ClientDocuments;
 use Mozex\Campaigns\OAuth\Clients;
 use Mozex\Campaigns\OAuth\OAuthException;
 
-const CLAUDE_DOCUMENT = 'https://claude.ai/oauth/mcp-oauth-client-metadata';
-
-const CLAUDE_CODE_DOCUMENT = 'https://claude.ai/oauth/claude-code-client-metadata';
-
-/**
- * A client metadata document as Anthropic and OpenAI publish theirs.
- *
- * @param  array<string, mixed>  $overrides
- * @return array<string, mixed>
- */
-function clientDocument(string $url = CLAUDE_DOCUMENT, array $overrides = []): array
-{
-    return [
-        'client_id' => $url,
-        'client_name' => 'Claude',
-        'client_uri' => 'https://claude.ai',
-        'redirect_uris' => ['https://claude.ai/api/mcp/auth_callback'],
-        'grant_types' => ['authorization_code', 'refresh_token'],
-        'response_types' => ['code'],
-        'token_endpoint_auth_method' => 'none',
-        ...$overrides,
-    ];
-}
-
 /**
  * The client a signed-in person's sign-in names, resolved as the consent
  * page will.

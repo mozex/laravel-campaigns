@@ -9,6 +9,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Config\Repository;
 use Illuminate\Console\Scheduling\CacheEventMutex;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Foundation\CachesConfiguration;
 use Illuminate\Contracts\Foundation\CachesRoutes;
@@ -17,6 +18,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\RateLimiter;
+use Mozex\Campaigns\Commands\ConnectionsCommand;
 use Mozex\Campaigns\Commands\ImportProviderSuppressionsCommand;
 use Mozex\Campaigns\Commands\PruneCommand;
 use Mozex\Campaigns\Commands\PumpCommand;
@@ -27,6 +29,7 @@ use Mozex\Campaigns\Contracts\CampaignDriver;
 use Mozex\Campaigns\Events\CampaignFirstComplaintEvent;
 use Mozex\Campaigns\Events\CampaignPausedEvent;
 use Mozex\Campaigns\Events\CampaignQueueStalledEvent;
+use Mozex\Campaigns\Listeners\RevokeDeletedPersonConnections;
 use Mozex\Campaigns\Listeners\SendCampaignAlert;
 use Mozex\Campaigns\Models\ApiToken;
 use Mozex\Campaigns\Models\Asset;
@@ -51,6 +54,7 @@ use Mozex\Campaigns\Models\TestAddress;
 use Mozex\Campaigns\Models\TestSend;
 use Mozex\Campaigns\Models\Upload;
 use Mozex\Campaigns\Models\WebhookToken;
+use Mozex\Campaigns\OAuth\Connections;
 use Mozex\Campaigns\OAuth\SignIn;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
 use Mozex\Campaigns\Support\Token;
@@ -85,6 +89,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
                 PruneCommand::class,
                 ImportProviderSuppressionsCommand::class,
                 TokenCommand::class,
+                ConnectionsCommand::class,
             ])
             ->hasInstallCommand(function (InstallCommand $command): void {
                 $command
@@ -140,11 +145,27 @@ class CampaignsServiceProvider extends PackageServiceProvider
 
         $this->callAfterResolving(Schedule::class, fn (Schedule $schedule) => $this->schedule($schedule));
 
-        // The MCP server's own tokens, sent as a bearer token.
+        // The MCP server's bearer tokens: an access token from the sign-in
+        // (its prefix tells it apart) signs in the person who connected,
+        // anything else is looked up as one of the package's own tokens.
         $this->callAfterResolving('auth', fn (AuthManager $auth) => $auth->viaRequest(
             'campaigns',
-            fn (Request $request): ?ApiToken => ApiToken::findByToken($request->bearerToken()),
+            function (Request $request): ?Authenticatable {
+                $token = $request->bearerToken();
+
+                return is_string($token) && str_starts_with($token, Connections::ACCESS_PREFIX)
+                    ? $this->app->make(Connections::class)->user($token, $request)
+                    : ApiToken::findByToken($token);
+            },
         ));
+
+        // A person the app deletes loses their chat apps' connections. By
+        // the event's name, so the user model isn't booted for it.
+        $model = SignIn::missing() === null ? SignIn::model() : null;
+
+        if ($model !== null) {
+            Event::listen("eloquent.deleted: {$model}", [RevokeDeletedPersonConnections::class, 'handle']);
+        }
     }
 
     /**

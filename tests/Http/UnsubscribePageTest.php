@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Http\Kernel;
-use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Http\Request;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\DB;
@@ -23,17 +22,7 @@ use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\Subscription;
 use Mozex\Campaigns\Models\TestSend;
 use Mozex\Campaigns\Support\Token;
-
-/**
- * Laravel skips its CSRF check under unit tests; this one checks anyway.
- */
-class CsrfCheckedEvenInTests extends VerifyCsrfToken
-{
-    protected function runningUnitTests(): bool
-    {
-        return false;
-    }
-}
+use Mozex\Campaigns\Tests\Http\CsrfCheckedEvenInTests;
 
 /**
  * @return list<string>

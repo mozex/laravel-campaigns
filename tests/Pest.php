@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Carbon\CarbonInterface;
 use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -12,6 +13,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Laravel\Mcp\Server\Testing\PendingTestResponse;
 use Laravel\Mcp\Server\Testing\TestResponse as McpTestResponse;
 use Mozex\Campaigns\Actions\CreateCampaignAction;
@@ -36,6 +38,7 @@ use Mozex\Campaigns\Models\ConsentRecord;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\Subscription;
 use Mozex\Campaigns\Models\Upload;
+use Mozex\Campaigns\OAuth\Connections;
 use Mozex\Campaigns\Postmaster\Postmaster;
 use Mozex\Campaigns\Postmaster\ServiceAccount;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
@@ -49,6 +52,7 @@ use Mozex\Campaigns\Tests\Fixtures\OAuth\Staff;
 use Mozex\Campaigns\Tests\Fixtures\Person;
 use Mozex\Campaigns\Tests\Fixtures\Smtp\ScriptedStream;
 use Mozex\Campaigns\Tests\TestCase;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
 
 uses(TestCase::class)->in(__DIR__);
@@ -727,4 +731,149 @@ function cacheRoutes(): void
     }
 
     $router->setCompiledRoutes($router->getRoutes()->compile());
+}
+
+const CLAUDE_DOCUMENT = 'https://claude.ai/oauth/mcp-oauth-client-metadata';
+
+const CLAUDE_CODE_DOCUMENT = 'https://claude.ai/oauth/claude-code-client-metadata';
+
+/**
+ * A client metadata document as Anthropic and OpenAI publish theirs.
+ *
+ * @param  array<string, mixed>  $overrides
+ * @return array<string, mixed>
+ */
+function clientDocument(string $url = CLAUDE_DOCUMENT, array $overrides = []): array
+{
+    return [
+        'client_id' => $url,
+        'client_name' => 'Claude',
+        'client_uri' => 'https://claude.ai',
+        'redirect_uris' => ['https://claude.ai/api/mcp/auth_callback'],
+        'grant_types' => ['authorization_code', 'refresh_token'],
+        'response_types' => ['code'],
+        'token_endpoint_auth_method' => 'none',
+        ...$overrides,
+    ];
+}
+
+/**
+ * A PKCE verifier and its S256 challenge.
+ *
+ * @return array{0: string, 1: string}
+ */
+function pkce(): array
+{
+    $verifier = Str::random(64);
+
+    return [$verifier, Connections::challenge($verifier)];
+}
+
+/**
+ * The consent page's address as a chat app opens it, for the sign-in that
+ * bootSignIn() sets up.
+ *
+ * @param  array<string, string>  $overrides
+ */
+function authorizeUrl(string $clientId, string $redirect, string $challenge, array $overrides = []): string
+{
+    return '/mcp/campaigns/oauth/authorize?'.http_build_query([
+        'response_type' => 'code',
+        'client_id' => $clientId,
+        'redirect_uri' => $redirect,
+        'state' => 'state-123',
+        'code_challenge' => $challenge,
+        'code_challenge_method' => 'S256',
+        'scope' => 'campaigns',
+        'resource' => 'https://app.example.com/mcp/campaigns',
+        ...$overrides,
+    ], '', '&', PHP_QUERY_RFC3986);
+}
+
+/**
+ * The approve form's one-time value on a shown consent page.
+ *
+ * @param  TestResponse<Response>  $page
+ */
+function consentNonce(TestResponse $page): string
+{
+    return preg_match('/name="nonce" value="([^"]+)"/', (string) $page->getContent(), $match) === 1
+        ? $match[1]
+        : throw new RuntimeException('The page has no approve form.');
+}
+
+/**
+ * The query a redirect back to a chat app carries.
+ *
+ * @param  TestResponse<Response>  $response
+ * @return array<array-key, mixed>
+ */
+function redirectAnswer(TestResponse $response): array
+{
+    parse_str((string) parse_url((string) $response->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    return $query;
+}
+
+/**
+ * A person signed in to the app approving a chat app's sign-in: the
+ * redirect's query, with its code.
+ *
+ * @return array<array-key, mixed>
+ */
+function approveSignIn(Authenticatable $person, string $url): array
+{
+    test()->actingAs($person, 'web');
+
+    $page = test()->get($url)->assertOk();
+    $response = test()->post('/mcp/campaigns/oauth/authorize', ['nonce' => consentNonce($page), 'decision' => 'approve'])->assertRedirect();
+
+    return redirectAnswer($response);
+}
+
+/**
+ * A call to the token endpoint, as a chat app posts its form.
+ *
+ * @param  array<string, string>  $form
+ * @return TestResponse<Response>
+ */
+function tokenRequest(array $form): TestResponse
+{
+    return test()->post('/mcp/campaigns/oauth/token', $form);
+}
+
+/**
+ * The whole sign-in for a person and a client: the first token answer.
+ *
+ * @return array<string, mixed>
+ */
+function connectThroughSignIn(Authenticatable $person, string $clientId, string $redirect): array
+{
+    [$verifier, $challenge] = pkce();
+    $answer = approveSignIn($person, authorizeUrl($clientId, $redirect, $challenge));
+
+    app('auth')->forgetGuards();
+
+    return tokenRequest([
+        'grant_type' => 'authorization_code',
+        'code' => (string) $answer['code'],
+        'code_verifier' => $verifier,
+        'client_id' => $clientId,
+        'redirect_uri' => $redirect,
+    ])->assertOk()->json();
+}
+
+/**
+ * A tool call to the campaigns server with a bearer token, over HTTP.
+ *
+ * @return TestResponse<Response>
+ */
+function bearerCall(string $token, string $tool = 'get_overview'): TestResponse
+{
+    app('auth')->forgetGuards();
+
+    return test()->postJson('/mcp/campaigns', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => $tool, 'arguments' => (object) []]], [
+        'Accept' => 'application/json, text/event-stream',
+        'Authorization' => "Bearer {$token}",
+    ]);
 }

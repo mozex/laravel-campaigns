@@ -57,7 +57,7 @@ it('freezes a finished campaign\'s report, then deletes the events past the rete
     Upload::factory()->create(['expires_at' => now()->subMinute()]);
 
     $this->artisan('campaigns:prune')
-        ->expectsOutputToContain('Froze 2 campaign reports, deleted 3 provider events, 1 webhook tokens and 1 expired uploads.')
+        ->expectsOutputToContain('Froze 2 campaign reports, deleted 3 provider events, 1 webhook tokens, 1 expired uploads and 0 old sign-in records.')
         ->assertSuccessful();
 
     $remaining = fn (Campaign $campaign): int => ProviderEvent::query()->whereHas('message', fn (Builder $query): Builder => $query->where('campaign_id', $campaign->id))->count();

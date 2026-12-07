@@ -56,8 +56,7 @@
     },
     "suggest": {
         "aws/aws-sdk-php": "Sends through Amazon SES with the ses driver (^3.393.3)",
-        "ext-intl": "Fetches links and images on host names written in other scripts",
-        "laravel/passport": "Signs people in over OAuth, for chat apps such as claude.ai and ChatGPT"
+        "ext-intl": "Fetches links and images on host names written in other scripts"
     },
     "autoload": {
         "psr-4": {

@@ -3,7 +3,7 @@ title: Connecting Agents
 weight: 5
 ---
 
-Agents reach the package through an MCP server it adds to your app, at `/mcp/campaigns` (`CAMPAIGNS_MCP_PATH` moves it; `CAMPAIGNS_MCP_ENABLED=false` switches it off). Any MCP client can use it. It answers only to a token the package issued or to a person your app signs in and allows: tokens work with no setup, and OAuth sign-in for chat apps is an [optional extra](./optional-extras.md).
+Agents reach the package through an MCP server it adds to your app, at `/mcp/campaigns` (`CAMPAIGNS_MCP_PATH` moves it; `CAMPAIGNS_MCP_ENABLED=false` switches it off). Any MCP client can use it. It answers only to a token the package issued or to a person your app signs in and allows: tokens work with no setup, and the package's own sign-in for chat apps turns on once your user model says who may use it (an [optional extra](./optional-extras.md)).
 
 ## Tokens
 
@@ -35,9 +35,48 @@ bearer_token_env_var = "CAMPAIGNS_TOKEN"
 
 Any other client takes the same address and an `Authorization: Bearer <token>` header in its own MCP settings.
 
-## Signing people in with OAuth
+## Signing people in from chat apps
 
-Chat apps such as claude.ai, Claude's desktop app and ChatGPT can't send a fixed header; they sign a person in through OAuth. Laravel's MCP package gives your app what they need on top of Laravel Passport: install Passport, call `Mcp::oauthRoutes()` for the discovery documents and client registration, and set up the consent page, as [Laravel's MCP documentation](https://laravel.com/docs/mcp) describes. Then add Passport's guard after the package's in `config/campaigns.php`. Another OAuth server works the same way, as long as its guard signs a bearer token in:
+Chat apps such as claude.ai, Claude's desktop app and ChatGPT can't send a fixed header; they sign a person in through OAuth. The package has its own small OAuth server for this, serving only the campaigns server: no Passport, no keys, no tables of yours. A person signs in with their account of your app, approves the connection on a page the package shows, and from then on the chat app calls the server as that person, with the rights your user model gives them.
+
+It turns on by itself when all of these hold:
+
+- your user model implements `HasCampaignRights` (below);
+- people sign in to your app through a session guard with an Eloquent user provider: the app's default guard, or the one `CAMPAIGNS_OAUTH_GUARD` names;
+- `campaigns.mcp.guards` lists `campaigns`, as it does by default;
+- the links' base (`CAMPAIGNS_URL`, else `APP_URL`) is an `https` address with no path.
+
+`CAMPAIGNS_OAUTH=false` turns it off, and `CAMPAIGNS_OAUTH=true` asks for it, with `get_overview` naming whatever is missing. The setting is read when routes are registered, so run `php artisan route:cache` again after changing it on a server that caches routes.
+
+The person signs in on your own login page: the route named `login`, or the route name or address in `CAMPAIGNS_OAUTH_LOGIN`. An app that signs people in only through a Filament panel sets the panel's, such as `CAMPAIGNS_OAUTH_LOGIN=filament.admin.auth.login`. While no login page resolves, the sign-in's addresses answer 404 and `get_overview` says so.
+
+### Connecting a chat app
+
+In each app, enter the server's address exactly as `get_overview` gives it, such as `https://your-app.example.com/mcp/campaigns`. Claude compares what was entered with the address the server announces, so a different spelling of the same address fails.
+
+- **claude.ai and Claude's desktop app:** Settings, Connectors, Add custom connector, then Connect.
+- **ChatGPT:** add it as a custom connector in developer mode. ChatGPT offers write tools to custom connectors on its Business and Enterprise plans; Pro reads only.
+- **Claude Code:** `claude mcp add --transport http campaigns https://your-app.example.com/mcp/campaigns`, then `/mcp` to sign in. A project's committed `.mcp.json` can hold the same entry with no header, so everyone on the project signs in as themselves.
+
+The chat app opens the approval page in a browser. If the person isn't signed in to your app, they go to your login page first and come back to it. The page names the app asking, where approving sends them back to, the account and its rights, and warns when the app runs on the person's own computer. It's shown on every sign-in.
+
+It's the package's one page that runs under your app's `web` middleware, since it needs the person's session, and it sets its own Content-Security-Policy. A policy your app adds to every answer from outside the route's middleware must let the page's form go on to the chat app's address (its `form-action`), or the browser stops the person on their way back.
+
+### What a connection keeps
+
+A connection lasts while the chat app keeps refreshing it: an access token lasts an hour and a refresh token 30 days, renewed on each use. Both are stored only as hashes. The person's rights are read again on every call, so taking them away stops the connection at once, and deleting the person ends their connections. List and end connections on the server:
+
+```bash
+php artisan campaigns:connections
+php artisan campaigns:connections revoke 12
+php artisan campaigns:connections revoke --user=42
+```
+
+`campaigns:prune` clears old codes, tokens and connections, and chat apps registered but never connected.
+
+### Your own OAuth server
+
+An app that already runs an OAuth server and wants it to sign people in to the campaigns server too, such as Passport behind laravel/mcp's `Mcp::oauthRoutes()`, sets `CAMPAIGNS_OAUTH=false` and adds its guard after the package's in `config/campaigns.php`:
 
 ```php
 'mcp' => [
@@ -46,7 +85,9 @@ Chat apps such as claude.ai, Claude's desktop app and ChatGPT can't send a fixed
 ],
 ```
 
-The guards are tried in order. Passport's guard blanks the `Authorization` header when the bearer isn't one of its tokens, so the package puts the header back before each guard.
+The guards are tried in order. Passport's guard blanks the `Authorization` header when the bearer isn't one of its tokens, so the package puts the header back before each guard. Leave the package's sign-in on instead, and the server's 401 names the package's sign-in: a chat app connected through your own server signs in again at its next refresh.
+
+### Who may do what
 
 Signing in isn't enough: your user model decides what each person may do, by implementing `HasCampaignRights`:
 
@@ -68,13 +109,13 @@ class User extends Authenticatable implements HasCampaignRights
 }
 ```
 
-`Rights::Full` reaches every tool, `Rights::Read` only the ones that change nothing. Someone whose model answers `null`, or doesn't implement the contract, is refused with a 403 before any tool is listed. The method is read once a request. A request with no valid token or sign-in gets a 401 whose `WWW-Authenticate` header points at your OAuth metadata once your app serves it, which is how a client knows to start the sign-in.
+`Rights::Full` reaches every tool, `Rights::Read` only the ones that change nothing. Someone whose model answers `null`, or doesn't implement the contract, is refused with a 403 before any tool is listed. The method is read once a request. A request with no valid token or sign-in gets a 401 whose `WWW-Authenticate` header points at the sign-in's documents (the package's while its sign-in is on, else laravel/mcp's), which is how a client knows to start the sign-in.
 
 The package asks Laravel's gate nothing, so a `Gate::before()` that lets your admins do anything, or a permissions package's super-admin role, opens nothing here unless your method says so. Calling `$this->can()` inside the method runs your gate as usual, those hooks included: that's your choice to make.
 
-The server's route runs none of your app's `web` or `api` middleware, only what you list in `campaigns.mcp.middleware` (below), so the method is the place for your account checks, as the ban above: a chat app connected before the ban can keep refreshing its token.
+The server's route runs none of your app's `web` or `api` middleware, only what you list in `campaigns.mcp.middleware` (below), so the method is the place for your account checks, as the ban above. Under the package's sign-in, a ban stops the connection at the next call; under your own OAuth server, a chat app connected before the ban can keep refreshing its token.
 
-Once someone signs in through OAuth, the guard that knew them (`api`) becomes the request's default guard, since the tools read the default. A permissions package that picks its guard from that default then looks for an `api` permission. With spatie/laravel-permission, whose permissions usually belong to the `web` guard, name the guard in the check:
+Once someone signs in from a chat app, the guard that knew them (`campaigns` for the package's sign-in, `api` for Passport's) becomes the request's default guard, since the tools read the default. A permissions package that picks its guard from that default then looks for a permission of that guard. With spatie/laravel-permission, whose permissions usually belong to the `web` guard, name the guard in the check:
 
 ```php
 public function campaignRights(): ?Rights

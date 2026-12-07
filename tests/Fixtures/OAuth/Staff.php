@@ -10,7 +10,8 @@ use Mozex\Campaigns\Enums\Rights;
 
 /**
  * An app's user model that grants campaign rights, signed in through its
- * session guard: what turns the package's sign-in on.
+ * session guard: what turns the package's sign-in on. A banned member has
+ * none.
  */
 class Staff extends User implements HasCampaignRights
 {
@@ -20,6 +21,6 @@ class Staff extends User implements HasCampaignRights
 
     public function campaignRights(): ?Rights
     {
-        return Rights::Full;
+        return ($this->attributes['banned_at'] ?? null) === null ? Rights::Full : null;
     }
 }

@@ -168,7 +168,7 @@ Mailgun, Amazon SES's EventBridge, mail apps, image proxies and agents all call 
 
 - `/campaigns/` (the unsubscribe, confirmation, web version and preview pages, the open pixel `/campaigns/o/`, the tracked links `/campaigns/l/`, and the drivers' webhooks);
 - the MCP path and everything under it (`/mcp/campaigns`, its upload and download links);
-- for OAuth sign-in, if you add it, `/oauth/` and `/.well-known/oauth-`.
+- `/.well-known/oauth-`, where chat apps find the sign-in (its other addresses are under the MCP path), and `/oauth/` too for an OAuth server of your own.
 
 On those paths:
 

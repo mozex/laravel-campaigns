@@ -13,7 +13,7 @@ Everything here is off until you set it up, and skipping any of it breaks nothin
 | [Gmail's spam rate](#gmails-spam-rate) | the sending domain's Gmail spam rate and Google's sender checks, before and after every start | Gmail's spam reports stay unseen, since Gmail sends them to nobody |
 | [The alert address](#the-alert-address) | an email when a campaign pauses itself, gets its first spam report, or its queue stalls | nobody is told; agents still see each in the campaign's status |
 | [The spam score check](#the-spam-score-check) | a SpamAssassin score among the pre-send checks | the other checks still run |
-| [OAuth sign-in](#oauth-sign-in-for-chat-apps) | claude.ai, ChatGPT and Claude's desktop app connect as a signed-in person | only clients that send a token's header connect |
+| [Sign-in for chat apps](#sign-in-for-chat-apps) | claude.ai, ChatGPT, Claude's desktop app and Claude Code connect as a signed-in person | only clients that send a token's header connect |
 
 ## Mailgun's reading key
 
@@ -50,9 +50,9 @@ The package mails it when the stop-loss pauses a campaign or a whole sending dom
 
 The pre-send checks then send each rendered email to Postmark's free SpamAssassin checker and report its score ([Emails and Templates](../campaigns/emails.md#pre-send-checks)). It's off by default because the email leaves your server for a third party, sample details in place of a real person's.
 
-## OAuth sign-in for chat apps
+## Sign-in for chat apps
 
-A token suits a client that sends a fixed header, such as Claude Code, Cursor or Codex. Chat apps such as claude.ai and ChatGPT sign a person in with OAuth instead. Add an OAuth server (Laravel's MCP package builds its OAuth routes on Laravel Passport) and list its guard in `campaigns.mcp.guards`; your user model then decides each person's rights. [Connecting Agents](./connecting-agents.md#signing-people-in-with-oauth) walks through it.
+A token suits a client that sends a fixed header, such as Claude Code, Cursor or Codex. Chat apps such as claude.ai and ChatGPT sign a person in with OAuth instead, and the package has its own sign-in for them. It turns on by itself once your user model implements `HasCampaignRights`, people sign in to your app through a session guard, and your app is on `https`; the person signs in on your login page (the `login` route, or `CAMPAIGNS_OAUTH_LOGIN`). `CAMPAIGNS_OAUTH=false` turns it off for an app that keeps its own OAuth server. [Connecting Agents](./connecting-agents.md#signing-people-in-from-chat-apps) walks through it.
 
 ## Your own data and rules
 

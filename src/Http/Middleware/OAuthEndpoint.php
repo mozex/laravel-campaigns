@@ -14,12 +14,17 @@ use Symfony\Component\HttpFoundation\Response;
  * to send a person to, each answers 404, as if it weren't there, so a chat
  * app finds nothing to sign in to. No answer is cached. With `cors`, any
  * origin may read the answer, without credentials (none of these routes
- * reads a cookie), and a browser's preflight is answered here.
+ * reads a cookie), and a browser's preflight is answered here. With `page`,
+ * the policy the consent page asked for (POLICY, a request attribute) is
+ * the answer's.
  */
 class OAuthEndpoint
 {
     /** The headers a browser-based MCP client sends: JSON or a form, and its protocol version. */
     public const ALLOWED_HEADERS = 'Content-Type, MCP-Protocol-Version';
+
+    /** The request attribute holding the consent page's Content-Security-Policy. */
+    public const POLICY = 'campaigns.oauth.policy';
 
     /**
      * @param  Closure(Request): Response  $next
@@ -49,6 +54,14 @@ class OAuthEndpoint
 
         if ($cors) {
             $response->headers->set('Access-Control-Allow-Origin', '*');
+        }
+
+        // The consent page's own policy, set after the app's web middleware
+        // ran, so none of it can narrow the form-action its redirect needs.
+        $policy = $request->attributes->get(static::POLICY);
+
+        if (in_array('page', $options, true) && is_string($policy)) {
+            $response->headers->set('Content-Security-Policy', $policy);
         }
 
         return $response;

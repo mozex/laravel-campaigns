@@ -20,6 +20,9 @@
         form { margin: 1.5rem 0 0; }
         button { appearance: none; border: 0; border-radius: 8px; padding: .75rem 1.25rem; background: #18181b; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
         button:hover, button:focus-visible { background: #3f3f46; }
+        button + button { margin-inline-start: .5rem; }
+        button.secondary { background: #e4e4e7; color: #18181b; }
+        button.secondary:hover, button.secondary:focus-visible { background: #d4d4d8; }
     </style>
 </head>
 <body>

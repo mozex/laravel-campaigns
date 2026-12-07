@@ -56,6 +56,9 @@ weight: 1
 | `mcp.guards` | `['campaigns']` | the guards it signs callers in with, in order (a list or a comma-separated string) |
 | `mcp.middleware` | `[]` | middleware after sign-in, such as a throttle |
 | `mcp.instructions` | `null` | your own instructions for agents, added after the package's |
+| `oauth.enabled` (`CAMPAIGNS_OAUTH`) | `null` | the [sign-in for chat apps](../getting-started/connecting-agents.md#signing-people-in-from-chat-apps): `null` turns it on by itself where it can run, `true` asks for it, `false` turns it off |
+| `oauth.guard` (`CAMPAIGNS_OAUTH_GUARD`) | the app's default guard | the session guard people sign in to the approval page with |
+| `oauth.login` (`CAMPAIGNS_OAUTH_LOGIN`) | the route named `login` | your login page, as a route name or an address |
 | `engagement.engaged_days`, `active_days` | `90`, `365` | how recently someone must have opened, clicked or been active to count as engaged or active |
 | `engagement.sunset_months` | `12` | how long an address may stay silent before it's no longer mailed; `null` never stops one |
 
