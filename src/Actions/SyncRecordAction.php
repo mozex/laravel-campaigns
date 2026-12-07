@@ -18,6 +18,7 @@ use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\Subscription;
 use Mozex\Campaigns\Support\ConsentContext;
 use Mozex\Campaigns\Support\EmailAddress;
+use Mozex\Campaigns\Support\RecordTimestamps;
 use Mozex\Campaigns\Support\Rows;
 use Mozex\Campaigns\Support\SubscriberDetails;
 
@@ -63,6 +64,7 @@ class SyncRecordAction
     public function execute(string $listKey, Model $record, ?ConsentContext $context = null, bool $keep = false): SyncResult
     {
         $source = $this->campaigns->listSource($listKey);
+        $record = RecordTimestamps::cast($record);
         $fields = $this->fields($source, $record);
         $eligible = ! $this->isTrashed($record) && $source->isEligible($record);
         $address = EmailAddress::normalize($fields['email'] ?? null);
@@ -291,7 +293,7 @@ class SyncRecordAction
      */
     protected function predatesList(Model $record, CampaignList $list): bool
     {
-        $createdAt = $record->usesTimestamps() ? $record->getAttribute($record->getCreatedAtColumn()) : null;
+        $createdAt = RecordTimestamps::declared($record) ? $record->getAttribute($record->getCreatedAtColumn()) : null;
 
         return $createdAt === null || $list->created_at === null || $createdAt < $list->created_at;
     }

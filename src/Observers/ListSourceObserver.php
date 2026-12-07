@@ -23,6 +23,7 @@ use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\Subscription;
 use Mozex\Campaigns\Support\ConsentContext;
 use Mozex\Campaigns\Support\DatabaseErrors;
+use Mozex\Campaigns\Support\RecordTimestamps;
 use Throwable;
 
 /**
@@ -67,6 +68,10 @@ class ListSourceObserver
      * nobody's opt-out is cleared or declined by a save made for someone else.
      * A list source whose eligibility reads other tables sees no change here
      * and joins the record as a sync.
+     *
+     * The sources read the record with its timestamps as dates, even in a
+     * save that turned them off (a remember-me sign-in's token update), each
+     * inside its savepoint (RecordTimestamps).
      */
     public function updated(Model $record): void
     {
@@ -118,6 +123,7 @@ class ListSourceObserver
      */
     protected function leaveStaticLists(ListSource&LeavesStaticLists $source, Model $record): void
     {
+        $record = RecordTimestamps::cast($record);
         $before = (clone $record)->setRawAttributes($record->getRawOriginal());
 
         if (! $this->isEligible($source, $before) || $this->isEligible($source, $record) || ! $source->leavesStaticLists($record)) {
@@ -147,6 +153,7 @@ class ListSourceObserver
     protected function joinsNow(string $key, Model $record): bool
     {
         $source = $this->campaigns->listSource($key);
+        $record = RecordTimestamps::cast($record);
         $before = (clone $record)->setRawAttributes($record->getRawOriginal());
 
         return ! $this->isEligible($source, $before) && $this->isEligible($source, $record);
