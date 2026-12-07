@@ -18,7 +18,7 @@ php artisan campaigns:token revoke laptop
 
 The token is printed once and stored only as a hash. A `--read-only` token sees only the tools that change nothing; any other has full rights. Revoking deletes it, and its name is free again.
 
-When the [sign-in](#signing-people-in-from-chat-apps) is on, Claude Code needs no token: each person signs in as themselves. Without it, `create` also prints the command that adds the server to Claude Code with the token in its header, in your own entry for the project (`--scope local`), never in the project's committed `.mcp.json`. It's named after your app (`acme-campaigns`):
+When the [sign-in](#signing-people-in-from-chat-apps) is on, Claude Code needs no token: each person with an account signs in as themselves, the better choice for them. For a machine with a token, `create` also prints the command that adds the server to Claude Code with the token in its header, in your own entry for the project (`--scope local`), never in the project's committed `.mcp.json`. It's named after your app (`acme-campaigns`):
 
 ```bash
 claude mcp add-json acme-campaigns '{"type":"http","url":"https://your-app.example.com/mcp/campaigns","headers":{"Authorization":"Bearer <token>"}}' --scope local

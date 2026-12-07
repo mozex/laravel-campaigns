@@ -13,6 +13,12 @@ Every subscriber has an engagement tier, worked out from the latest of their las
 
 Tiers order a campaign's sends (engaged people first), filter audiences, and break down the overview's counts and every report. They're worked out when read, never stored, so a new open moves someone at once.
 
+## Activity in your app
+
+A person signing in to your app counts as activity on its own, when their model feeds a dynamic list: the package listens for Laravel's `Login` event, which a session guard's `login()` fires (Fortify, Breeze, Jetstream, Filament and Socialite all sign people in through it, a remember-me cookie included). Token guards and `Auth::once()` fire none, and an impersonation package that calls `Auth::login()` counts as the person's own sign-in. Set `campaigns.activity.sign_ins` to `false` to record sign-ins yourself, or none.
+
+Anything else (an order, a lesson finished) you record with `Campaigns::recordActivity($user)` ([Dynamic Lists](./dynamic-lists.md#your-own-activity-as-engagement)). Activity from before the package was installed comes in once through the list's sync: a list source that implements `Mozex\Campaigns\Contracts\Lists\KnowsLastActivity` gives each record's last activity, and `campaigns:sync-list` records it.
+
 ## The sunset
 
 Mailing people who never read hurts a domain's reputation: mailbox providers watch how many recipients ignore it. An address stays mailable until it's been silent for `sunset_months` (12 by default) since the later of its last engagement and the first campaign email it got: your app's, or another service's when an import said when that was. After that, campaigns skip it.

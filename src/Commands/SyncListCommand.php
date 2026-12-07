@@ -13,9 +13,12 @@ use Mozex\Campaigns\Actions\ForgetSubscriberAction;
 use Mozex\Campaigns\Actions\SyncRecordAction;
 use Mozex\Campaigns\Campaigns;
 use Mozex\Campaigns\CampaignsException;
+use Mozex\Campaigns\Contracts\Lists\KnowsLastActivity;
+use Mozex\Campaigns\Contracts\ListSource;
 use Mozex\Campaigns\DatabaseFailedException;
 use Mozex\Campaigns\Enums\SyncChange;
 use Mozex\Campaigns\Lists\SyncResult;
+use Mozex\Campaigns\Models\KeptConsent;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Support\DatabaseErrors;
 use PDOException;
@@ -26,6 +29,7 @@ class SyncListCommand extends Command
     protected $signature = 'campaigns:sync-list
         {list : The key of the dynamic list, as in campaigns.list_sources}
         {--id= : Sync only the record with this key}
+        {--keep-orphans : Forget nobody whose record is gone, so a forced run is safe to schedule}
         {--force : Write the changes; without it nothing is written}';
 
     protected $description = 'Bring a dynamic list in step with the app records behind it';
@@ -35,7 +39,8 @@ class SyncListCommand extends Command
         $key = (string) $this->argument('list');
 
         try {
-            $query = $campaigns->listSource($key)->query();
+            $source = $campaigns->listSource($key);
+            $query = $source->query();
         } catch (CampaignsException $exception) {
             $this->error($exception->getMessage());
 
@@ -74,11 +79,11 @@ class SyncListCommand extends Command
         $problems = [];
 
         try {
-            $query->chunkById(500, function (Collection $chunk) use ($sync, $key, $dryRun, &$counts, &$records, &$unchanged, &$suppressed, &$problems): void {
+            $query->chunkById(500, function (Collection $chunk) use ($sync, $campaigns, $source, $key, $dryRun, &$counts, &$records, &$unchanged, &$suppressed, &$problems): void {
                 foreach ($chunk as $record) {
                     $result = DatabaseErrors::scrubbed(
                         'record '.Str::limit((string) $record->getKey(), 40).'\'s sync',
-                        fn (): SyncResult => $this->syncRecord($sync, $key, $record, $dryRun),
+                        fn (): SyncResult => $this->syncRecord($sync, $campaigns, $source, $key, $record, $dryRun),
                     );
                     $records++;
 
@@ -107,7 +112,10 @@ class SyncListCommand extends Command
             return self::FAILURE;
         }
 
-        $forgotten = $id === null ? DatabaseErrors::scrubbed('forgetting a subscriber', fn (): int => $this->forgetOrphans($query->getModel(), $forget, $dryRun)) : 0;
+        // One record, or a run told to keep orphans, forgets nobody.
+        $orphans = $id === null && ! $this->option('keep-orphans');
+        $forgotten = $orphans ? DatabaseErrors::scrubbed('forgetting a subscriber', fn (): int => $this->forgetOrphans($query->getModel(), $forget, $dryRun)) : 0;
+        $dropped = $orphans ? $this->inTransaction(fn (): int => KeptConsent::forgetOrphans($query->getModel(), $key), $dryRun) : 0;
 
         if ($dryRun) {
             $this->warn('Dry run: nothing was written. Run it again with --force to make these changes.');
@@ -118,6 +126,7 @@ class SyncListCommand extends Command
             ...array_map(fn (SyncChange $change): array => [$change->label(), $counts[$change->value]], SyncChange::cases()),
             ['Unchanged', $unchanged],
             ['Forgotten: their record is gone', $forgotten],
+            ['Kept sign-ups dropped: their record is gone', $dropped],
             ['Not synced (see below)', count($problems)],
             ['Opted out or blocked, so never mailed', $suppressed],
         ]);
@@ -189,9 +198,19 @@ class SyncListCommand extends Command
      * an address both count as new, and a record moving to an address
      * another record is leaving counts as not synced.
      */
-    protected function syncRecord(SyncRecordAction $sync, string $key, Model $record, bool $dryRun): SyncResult
+    protected function syncRecord(SyncRecordAction $sync, Campaigns $campaigns, ListSource $source, string $key, Model $record, bool $dryRun): SyncResult
     {
-        return $this->inTransaction(fn (): SyncResult => $sync->execute($key, $record), $dryRun);
+        return $this->inTransaction(function () use ($sync, $campaigns, $source, $key, $record): SyncResult {
+            $result = $sync->execute($key, $record);
+
+            // When the source knows its people's last activity: here alone,
+            // since a model's own saves never carry it.
+            if ($source instanceof KnowsLastActivity && ($at = $source->lastActiveAt($record)) !== null) {
+                $campaigns->recordActivity($record, $at);
+            }
+
+            return $result;
+        }, $dryRun);
     }
 
     /**

@@ -13,6 +13,7 @@ use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Enums\SyncChange;
 use Mozex\Campaigns\Lists\SyncResult;
 use Mozex\Campaigns\Models\CampaignList;
+use Mozex\Campaigns\Models\KeptConsent;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\Subscription;
 use Mozex\Campaigns\Support\ConsentContext;
@@ -35,8 +36,11 @@ use Mozex\Campaigns\Support\SubscriberDetails;
  * A record that can't join yet makes no subscriber unless its context holds
  * a choice, which a later sync couldn't record: until it is eligible its
  * address may not be its own (an account not confirmed yet), so it takes
- * over no row and collects nothing. It joins under the context the app gives
- * around the save that makes it eligible (ListSourceObserver::updated()).
+ * over no row and collects nothing. A record created under a context of the
+ * app's own with no choice has that context kept instead (KeptConsent, no
+ * address), and joins under it when it becomes eligible without a context
+ * of its own; a context the app gives around that save
+ * (ListSourceObserver::updated()) wins, and either way the kept one goes.
  */
 class SyncRecordAction
 {
@@ -54,8 +58,9 @@ class SyncRecordAction
 
     /**
      * @param  ?ConsentContext  $context  The consent the record was created, or first made eligible, under; null for a sync of a record that already existed.
+     * @param  bool  $keep  Whether the context is the app's own (withCampaignConsent()), kept for the join while the record can't join yet.
      */
-    public function execute(string $listKey, Model $record, ?ConsentContext $context = null): SyncResult
+    public function execute(string $listKey, Model $record, ?ConsentContext $context = null, bool $keep = false): SyncResult
     {
         $source = $this->campaigns->listSource($listKey);
         $fields = $this->fields($source, $record);
@@ -67,13 +72,17 @@ class SyncRecordAction
         // someone who left the box unticked.
         $choice = $context?->accepted !== null;
 
-        return (new Subscriber)->getConnection()->transaction(function () use ($listKey, $record, $context, $fields, $eligible, $address, $choice): SyncResult {
+        return (new Subscriber)->getConnection()->transaction(function () use ($listKey, $record, $context, $keep, $fields, $eligible, $address, $choice): SyncResult {
             $list = $this->campaigns->list($listKey);
             $subscriber = Subscriber::findFor($record);
             $changes = [];
             $problem = $address === null ? 'It has no email address that can be mailed.' : null;
 
             if ($subscriber === null && ! $eligible && ! $choice) {
+                if ($keep && $context !== null) {
+                    KeptConsent::keep($record, $listKey, $context);
+                }
+
                 return new SyncResult;
             }
 
@@ -127,6 +136,14 @@ class SyncRecordAction
 
             if ($eligible && $this->putBack($subscriber, $list)) {
                 $changes[] = SyncChange::Restored;
+            }
+
+            // The context the record was signed up under, kept while it
+            // couldn't join: the join's consent unless the app gave one now,
+            // and gone once the record joins either way.
+            if ($eligible && ($kept = KeptConsent::for($record, $listKey)) !== null) {
+                $context ??= $kept->context();
+                $kept->delete();
             }
 
             $context ??= new ConsentContext('sync', basis: $this->predatesList($record, $list) ? ConsentBasis::Legacy : null);

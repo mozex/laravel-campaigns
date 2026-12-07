@@ -106,46 +106,14 @@ CAMPAIGNS_TEST_ADDRESSES=you@example.com
 
 Amazon SES and SMTP servers take other settings and bring feedback back their own way: see [Amazon SES](https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/ses.md) and [SMTP](https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/smtp.md).
 
-Turn one of your models into a list. The source says who belongs on it and what to keep in step:
-
-```php
-namespace App\Campaigns;
-
-use App\Models\User;
-use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Model;
-use Mozex\Campaigns\Contracts\ListSource;
-
-class AccountList implements ListSource
-{
-    public function name(): string
-    {
-        return 'Accounts';
-    }
-
-    public function query(): Builder
-    {
-        return User::query();
-    }
-
-    public function isEligible(Model $record): bool
-    {
-        return $record->banned_at === null;
-    }
-
-    public function fields(Model $record): array
-    {
-        return ['email' => $record->email, 'name' => $record->name];
-    }
-}
-```
+Turn your user accounts into a list with the package's own list source, which joins each account once its address is confirmed (when the model implements `MustVerifyEmail`) and keeps its address and name in step:
 
 ```php
 // config/campaigns.php
-'list_sources' => ['accounts' => App\Campaigns\AccountList::class],
+'list_sources' => ['accounts' => Mozex\Campaigns\Lists\AccountList::class],
 ```
 
-`banned_at` stands for your own rule; with none, `isEligible()` returns `true`. Add `use Mozex\Campaigns\Concerns\HasCampaignSubscriber;` to the `User` model, then bring in the accounts you already have (a dry run first, then with `--force`) and make a token for your agent:
+A rule of your own, such as a ban, goes in a class extending it, and any other model takes a list source of its own ([Dynamic Lists](https://github.com/mozex/laravel-campaigns/blob/main/docs/lists-and-subscribers/dynamic-lists.md)). Add `use Mozex\Campaigns\Concerns\HasCampaignSubscriber;` to the `User` model, then bring in the accounts you already have (a dry run first, then with `--force`) and make a token for your agent:
 
 ```bash
 php artisan campaigns:sync-list accounts

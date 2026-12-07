@@ -122,6 +122,36 @@ class KeptConsent extends Model
     }
 
     /**
+     * Deletes what is kept for records of the model that are gone without a
+     * model event (a query-builder delete, a cascade, a mass prune of
+     * unconfirmed accounts), on one list or all, so a sign-up's IP and
+     * browser leave with the account. The model's table is read without its
+     * global scopes, and a soft-deleted record counts as gone, as the sync
+     * command's orphan pass reads them. Nothing goes for a model on another
+     * connection, whose records the subquery can't see, or while its table
+     * holds no rows at all (a truncate, a restore under way).
+     */
+    public static function forgetOrphans(Model $model, ?string $listKey = null): int
+    {
+        if ($model->getConnection()->getName() !== (new self)->getConnection()->getName() || ! $model->newQueryWithoutScopes()->exists()) {
+            return 0;
+        }
+
+        $records = $model->newQueryWithoutScopes()->select($model->getQualifiedKeyName());
+
+        // A model using SoftDeletes.
+        if (method_exists($model, 'getQualifiedDeletedAtColumn')) {
+            $records->whereNull($model->getQualifiedDeletedAtColumn());
+        }
+
+        return static::query()
+            ->where('subscribable_type', $model->getMorphClass())
+            ->whereNotIn('subscribable_id', $records)
+            ->when($listKey !== null, fn (Builder $query): Builder => $query->where('list_key', $listKey))
+            ->delete();
+    }
+
+    /**
      * The kept context, as the join's consent: when the record was signed
      * up goes into its meta.
      */

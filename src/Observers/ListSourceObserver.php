@@ -9,11 +9,18 @@ use Illuminate\Database\DeadlockException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
 use Mozex\Campaigns\Actions\ForgetSubscriberAction;
+use Mozex\Campaigns\Actions\RemoveFromListAction;
 use Mozex\Campaigns\Actions\SyncRecordAction;
 use Mozex\Campaigns\Campaigns;
 use Mozex\Campaigns\CampaignsException;
+use Mozex\Campaigns\Contracts\Lists\LeavesStaticLists;
 use Mozex\Campaigns\Contracts\ListSource;
+use Mozex\Campaigns\Enums\ListKind;
+use Mozex\Campaigns\Enums\SubscriptionStatus;
+use Mozex\Campaigns\Models\CampaignList;
+use Mozex\Campaigns\Models\KeptConsent;
 use Mozex\Campaigns\Models\Subscriber;
+use Mozex\Campaigns\Models\Subscription;
 use Mozex\Campaigns\Support\ConsentContext;
 use Mozex\Campaigns\Support\DatabaseErrors;
 use Throwable;
@@ -32,16 +39,22 @@ class ListSourceObserver
         protected Campaigns $campaigns,
         protected SyncRecordAction $sync,
         protected ForgetSubscriberAction $forget,
+        protected RemoveFromListAction $remove,
     ) {}
 
     /**
      * A record made with no consent context, such as an account staff
      * created, joins its lists with their default consent, from source
-     * "staff".
+     * "staff". One made under the app's own context that can't join yet has
+     * that context kept for when it can (KeptConsent).
      */
     public function created(Model $record): void
     {
-        $this->sync($record, $this->campaigns->consentFor($record) ?? new ConsentContext('staff'));
+        $context = $this->campaigns->consentFor($record);
+
+        foreach (array_keys($this->campaigns->listSourcesFor($record)) as $key) {
+            $this->safely(fn () => $this->sync->execute($key, $record, $context ?? new ConsentContext('staff'), keep: $context !== null));
+        }
     }
 
     /**
@@ -59,18 +72,23 @@ class ListSourceObserver
     {
         $context = $this->campaigns->consentFor($record);
 
-        foreach (array_keys($this->campaigns->listSourcesFor($record)) as $key) {
+        foreach ($this->campaigns->listSourcesFor($record) as $key => $source) {
             $this->safely(fn () => $this->sync->execute(
                 $key,
                 $record,
                 $context !== null && $this->joinsNow($key, $record) ? $this->withoutChoice($context) : null,
             ));
+
+            if ($source instanceof LeavesStaticLists) {
+                $this->safely(fn () => $this->leaveStaticLists($source, $record));
+            }
         }
     }
 
     /**
-     * A soft delete takes the record off its lists and keeps its subscriber,
-     * since the record can come back; any other delete forgets the person.
+     * A soft delete takes the record off its lists and keeps its subscriber
+     * and any kept sign-up context, since the record can come back; any other
+     * delete forgets the person and drops the kept context.
      */
     public function deleted(Model $record): void
     {
@@ -87,6 +105,39 @@ class ListSourceObserver
                 $this->forget->execute($subscriber);
             }
         });
+
+        // A savepoint of its own, so the person is forgotten even when this
+        // fails (an app that updated before running 0.6's migration).
+        $this->safely(fn (): int => KeptConsent::forget($record));
+    }
+
+    /**
+     * Takes the person off every static list they joined when this save made
+     * the record ineligible and its source says so: a consent record per
+     * list, from source "ineligible", with no way back but a new sign-up.
+     */
+    protected function leaveStaticLists(ListSource&LeavesStaticLists $source, Model $record): void
+    {
+        $before = (clone $record)->setRawAttributes($record->getRawOriginal());
+
+        if (! $this->isEligible($source, $before) || $this->isEligible($source, $record) || ! $source->leavesStaticLists($record)) {
+            return;
+        }
+
+        $subscriber = Subscriber::findFor($record);
+
+        if ($subscriber === null) {
+            return;
+        }
+
+        $lists = CampaignList::query()
+            ->where('kind', ListKind::Static)
+            ->whereIn('id', Subscription::query()->select('list_id')->where('subscriber_id', $subscriber->id)->where('status', '!=', SubscriptionStatus::Unsubscribed))
+            ->get();
+
+        foreach ($lists as $list) {
+            $this->remove->execute($subscriber, $list, new ConsentContext('ineligible'));
+        }
     }
 
     /**

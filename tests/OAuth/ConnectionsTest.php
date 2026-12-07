@@ -251,5 +251,5 @@ it('prunes what the sign-in no longer needs, and keeps what reuse detection read
 
     expect([$expiredToken, $expiredCode, $revokedLongAgo, $unused, $neverUsed, $abandoned])->each->not->toBeNull();
 
-    $this->artisan('campaigns:prune')->expectsOutputToContain('and 0 old sign-in records.')->assertSuccessful();
+    $this->artisan('campaigns:prune')->expectsOutputToContain('0 old sign-in records and')->assertSuccessful();
 })->with('databases');

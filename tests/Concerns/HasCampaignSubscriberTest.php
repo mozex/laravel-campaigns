@@ -299,7 +299,8 @@ it('leaves an address\'s existing subscriber alone until a record that cannot jo
         ->isMailable()->toBeFalse()
         ->and($contact->fresh()?->subscribable?->is($member))->toBeTrue()
         ->and($newsletter->fresh()?->status)->toBe(SubscriptionStatus::Subscribed)
-        ->and(ConsentRecord::query()->sole()->source)->toBe('sync');
+        // The sign-up's context, kept until the record could join.
+        ->and(ConsentRecord::query()->sole()->source)->toBe('registration');
 })->with(['opted_out_at', 'blocked_at']);
 
 it('never hands an address\'s existing subscriber to a record that cannot join yet and then changes or goes', function (string $then): void {
