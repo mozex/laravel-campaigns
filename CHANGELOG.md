@@ -2,6 +2,17 @@
 
 All notable changes to `laravel-campaigns` will be documented in this file.
 
+## 0.6.1 - 2026-12-07
+
+### What's Changed
+
+* A list source's `isEligible()` and `fields()` get the record's `created_at` and `updated_at` as dates during a save that turns timestamps off. Laravel saves a remember token that way when a remember-me sign-in sets one and when a logout replaces it, and `Model::withoutTimestamps()` does it for a whole class. The columns read as strings there, so a source calling a date method on them (`$record->created_at->lessThan(...)`) failed, and that save's list sync was reported and skipped. Your own model instance is left as it was.
+* A record that joins a dynamic list in such a save gets the list's own consent basis when it's newer than the list. It was recorded as `legacy`, the basis for records older than their list.
+
+Update with `composer update mozex/laravel-campaigns`; there's nothing to publish or migrate.
+
+**Full Changelog**: https://github.com/mozex/laravel-campaigns/compare/0.6.0...0.6.1
+
 ## 0.6.0 - 2026-12-07
 
 ### What's Changed
