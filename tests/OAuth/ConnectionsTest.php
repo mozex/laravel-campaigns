@@ -212,6 +212,12 @@ describe('campaigns:connections', function (): void {
 
         $this->travel(2)->days();
         $this->artisan('campaigns:connections')->expectsOutput('No chat app is connected.')->assertSuccessful();
+
+        // Nor is it counted or revoked as one.
+        $this->artisan('campaigns:connections', ['action' => 'revoke', '--user' => (string) $this->staff->id])
+            ->expectsOutput("Revoked 0 connections of the person with the id {$this->staff->id}.")
+            ->assertSuccessful();
+        $this->artisan('campaigns:connections', ['action' => 'revoke', 'id' => OAuthConnection::query()->sole()->id])->assertFailed();
     });
 });
 

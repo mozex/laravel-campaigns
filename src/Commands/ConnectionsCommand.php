@@ -35,17 +35,7 @@ class ConnectionsCommand extends Command
 
     protected function list(): int
     {
-        // Live connections only: one whose refresh token ran out is over,
-        // though its row waits for campaigns:prune.
-        $rows = OAuthConnection::query()
-            ->with('client')
-            ->whereNull('revoked_at')
-            ->whereHas('tokens', fn (Builder $tokens): Builder => $tokens
-                ->where('kind', OAuthTokenKind::Refresh)
-                ->whereNull('consumed_at')
-                ->where('expires_at', '>', now()))
-            ->orderBy('id')
-            ->get();
+        $rows = $this->live()->with('client')->orderBy('id')->get();
 
         if ($rows->isEmpty()) {
             $this->info('No chat app is connected.');
@@ -70,7 +60,7 @@ class ConnectionsCommand extends Command
         $id = trim((string) $this->argument('id'));
 
         if ($user !== '') {
-            $ids = OAuthConnection::query()->where('user_id', $user)->whereNull('revoked_at')->pluck('id');
+            $ids = $this->live()->where('user_id', $user)->pluck('id');
             $revoked = $ids->filter(fn (int $connection): bool => $connections->revoke($connection))->count();
 
             $this->info("Revoked {$revoked} ".($revoked === 1 ? 'connection' : 'connections')." of the person with the id {$user}.");
@@ -82,13 +72,30 @@ class ConnectionsCommand extends Command
             return $this->refuse('Give the id of the connection to revoke, or --user with a person\'s id.');
         }
 
-        if (! $connections->revoke((int) $id)) {
+        if (! $this->live()->whereKey((int) $id)->exists() || ! $connections->revoke((int) $id)) {
             return $this->refuse("No connection with the id {$id} is active.");
         }
 
         $this->info("Revoked the connection {$id}.");
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The live connections: neither revoked nor run out (a connection whose
+     * refresh token expired is over, though its row waits for
+     * campaigns:prune).
+     *
+     * @return Builder<OAuthConnection>
+     */
+    protected function live(): Builder
+    {
+        return OAuthConnection::query()
+            ->whereNull('revoked_at')
+            ->whereHas('tokens', fn (Builder $tokens): Builder => $tokens
+                ->where('kind', OAuthTokenKind::Refresh)
+                ->whereNull('consumed_at')
+                ->where('expires_at', '>', now()));
     }
 
     protected function refuse(string $message): int

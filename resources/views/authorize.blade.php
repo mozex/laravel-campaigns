@@ -26,7 +26,7 @@
 
     <form method="POST" action="{{ $action }}">
         <input type="hidden" name="_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="nonce" value="{{ $nonce }}">
+        <input type="hidden" name="approval" value="{{ $approval }}">
         <button type="submit" name="decision" value="approve">
             {{ __('campaigns::pages.authorize.approve') }}
         </button>

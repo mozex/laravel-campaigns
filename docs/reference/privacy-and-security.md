@@ -46,7 +46,7 @@ Error trackers record request paths, bodies and outgoing requests. Some of the p
 | outgoing requests to `api.*.mailgun.net/v3/<domain>/bounces`, `/complaints` and `/unsubscribes`, path and query | one address's lookup puts the address in the path, and the lists' next pages carry one in the query |
 | outgoing requests to `email.<region>.amazonaws.com/v2/email/suppression/addresses/...`, path and query | Amazon SES's lookup of one address puts the address in the path |
 | the body of `POST /mcp/campaigns/oauth/token` and of its answer, and of `POST /mcp/campaigns/oauth/revoke` | a sign-in's code and verifier, and the connection's access and refresh tokens |
-| the `nonce` field of `POST /mcp/campaigns/oauth/authorize` | the one-time value of a person's approval page |
+| the `approval` field of `POST /mcp/campaigns/oauth/authorize` | a person's approval of a chat app, good once |
 | the `Authorization` header | an MCP token or an OAuth bearer, and on outgoing requests to `gmailpostmastertools.googleapis.com`, the access token that reads Gmail's spam rate |
 | the body of outgoing requests to `oauth2.googleapis.com/token` (its `assertion` field), and its response's `access_token` field | a sign-in signed with the Google service account's key, and the token it buys, each good for an hour |
 
@@ -72,5 +72,5 @@ The Gmail reading calls only Google's own two hosts, `oauth2.googleapis.com` and
 
 - Opening a link changes nothing; only a button press (a POST) does, since link scanners open every link in an email. That holds for the double opt-in confirmation too.
 - The one-click unsubscribe (RFC 8058) answers a plain 200 to a POST with no cookies and no CSRF token, as mail apps send it. The pages set no cookie and use no session.
-- The approval page for chat apps is the one exception: it runs under your app's `web` middleware, with its session and CSRF check, since the person approves as themselves. Approving uses what the page checked and showed, kept for half an hour under a one-time value whose hash is all the session holds, never what the form posts.
+- The approval page for chat apps is the one exception: it runs under your app's `web` middleware, with its session and CSRF check, since the person approves as themselves. Approving uses what the page checked and showed, sealed into the page with your app's key for half an hour, never fields the form could change; the session holds only the approval's one-time id.
 - The pages are throttled per visitor through your app's `throttle` middleware, and their buttons per link, since mail apps post many people's one-clicks from a few servers.

@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Mozex\Campaigns\Http\Controllers\OAuth;
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Crypt;
 use Mozex\Campaigns\Campaigns;
 use Mozex\Campaigns\Enums\Rights;
 use Mozex\Campaigns\Http\Controllers\PageController;
@@ -32,16 +34,16 @@ use Mozex\Campaigns\Support\Token;
  * Nothing goes back to the client's redirect until the client and the
  * redirect are known to be each other's: before that, a refusal is a page.
  * A client metadata document is read only for a person signed in with
- * rights. The page is shown on every sign-in. Approving and denying post a
- * one-time value, whose hash the session holds and under which the
- * package's cache holds, for PENDING_SECONDS, what the page checked and who
- * it was shown to; the post uses that, never its own fields, so a used or
- * old value, an ended session or another person signed in since gets a
- * page saying to start again, and no code.
+ * rights. The page is shown on every sign-in. Approving and denying post
+ * the approval: what the page checked and who it was shown to, sealed with
+ * the app's key, carrying a one-time id the session holds. The post uses
+ * that, never fields of its own, so a used or old approval, an ended
+ * session or another person signed in since gets a page saying to start
+ * again, and no code.
  */
 class AuthorizationController extends PageController
 {
-    /** Where the session keeps the hashes of the pages' one-time values, and the cache their requests. */
+    /** Where the session keeps the ids of the approvals its pages showed. */
     public const PENDING = 'campaigns_oauth_pending';
 
     /** The most a session holds at once; the oldest goes first. */
@@ -83,14 +85,19 @@ class AuthorizationController extends PageController
             return redirect()->away($ask->answer(['error' => $problem[0], 'error_description' => $problem[1]]));
         }
 
-        // The session holds only the value's hash, since a cookie session
-        // can't hold more than a few hundred bytes; the request and the
-        // person wait in the package's cache.
-        $nonce = Token::generate();
-        $hash = Token::hash($nonce);
+        // The session holds only the approval's id, since a cookie session
+        // holds 4 KB; the request and the person travel sealed in the form,
+        // so nothing has to be shared between the app's servers but the
+        // session they share already.
+        $id = Token::generate();
         $pending = array_values(array_filter((array) $request->session()->get(static::PENDING, []), 'is_string'));
-        $request->session()->put(static::PENDING, array_slice([...$pending, $hash], -static::MAX_PENDING));
-        SignIn::cache()->put(static::PENDING.':'.$hash, ['request' => $ask->toArray(), 'person' => People::key($person)], static::PENDING_SECONDS);
+        $request->session()->put(static::PENDING, array_slice([...$pending, $id], -static::MAX_PENDING));
+        $sealed = Crypt::encryptString((string) json_encode([
+            'id' => $id,
+            'expires' => now()->getTimestamp() + static::PENDING_SECONDS,
+            'request' => $ask->toArray(),
+            'person' => People::key($person),
+        ], JSON_UNESCAPED_SLASHES));
 
         $request->attributes->set(OAuthEndpoint::POLICY, static::policy($ask->redirect()));
 
@@ -102,21 +109,26 @@ class AuthorizationController extends PageController
             'document' => $client->document_url === null ? null : static::host($client->document_url),
             'loopback' => Redirects::isLoopback($ask->redirect()),
             'action' => SignIn::endpoint('authorize'),
-            'nonce' => $nonce,
+            'approval' => $sealed,
         ]);
     }
 
     public function decide(Request $request, Clients $clients, Connections $connections): Response|RedirectResponse
     {
-        $nonce = $request->input('nonce');
-        $hash = is_string($nonce) ? Token::hash($nonce) : null;
+        $entry = static::unseal($request->input('approval'));
+        $id = is_array($entry) && is_string($entry['id'] ?? null) ? $entry['id'] : null;
         $pending = array_values(array_filter((array) $request->session()->get(static::PENDING, []), 'is_string'));
-        $entry = null;
 
-        // Only a value this session was shown, and only once.
-        if ($hash !== null && in_array($hash, $pending, true)) {
-            $request->session()->put(static::PENDING, array_values(array_diff($pending, [$hash])));
-            $entry = SignIn::cache()->pull(static::PENDING.':'.$hash);
+        // Only an approval this session was shown, only once, and only
+        // within PENDING_SECONDS of the page.
+        if ($id === null || ! in_array($id, $pending, true)) {
+            $entry = null;
+        } else {
+            $request->session()->put(static::PENDING, array_values(array_diff($pending, [$id])));
+        }
+
+        if (! is_int($entry['expires'] ?? null) || $entry['expires'] < now()->getTimestamp()) {
+            $entry = null;
         }
 
         $person = SignIn::user();
@@ -151,6 +163,27 @@ class AuthorizationController extends PageController
         }
 
         return redirect()->away($ask->answer(['code' => $connections->issueCode($client, $person, $ask)]));
+    }
+
+    /**
+     * An approval the page sealed, or null for anything else: a value
+     * missing, altered or sealed with another key.
+     *
+     * @return ?array<array-key, mixed>
+     */
+    protected static function unseal(mixed $sealed): ?array
+    {
+        if (! is_string($sealed) || $sealed === '') {
+            return null;
+        }
+
+        try {
+            $entry = json_decode(Crypt::decryptString($sealed), true, 8);
+        } catch (DecryptException) {
+            return null;
+        }
+
+        return is_array($entry) ? $entry : null;
     }
 
     /**

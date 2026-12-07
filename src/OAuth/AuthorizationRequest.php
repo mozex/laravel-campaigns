@@ -14,8 +14,8 @@ namespace Mozex\Campaigns\OAuth;
  */
 class AuthorizationRequest
 {
-    /** The longest state carried back, far above any client's. */
-    public const MAX_STATE = 1024;
+    /** The longest state carried back, far above any client's, and short enough for a cookie session to hold the page's address. */
+    public const MAX_STATE = 512;
 
     /** The parameters read; any other is ignored, prompt among them. */
     public const PARAMETERS = ['response_type', 'client_id', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method', 'scope', 'resource'];

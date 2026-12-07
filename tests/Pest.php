@@ -791,13 +791,13 @@ function authorizeUrl(string $clientId, string $redirect, string $challenge, arr
 }
 
 /**
- * The approve form's one-time value on a shown consent page.
+ * The sealed approval the form on a shown consent page posts.
  *
  * @param  TestResponse<Response>  $page
  */
-function consentNonce(TestResponse $page): string
+function consentApproval(TestResponse $page): string
 {
-    return preg_match('/name="nonce" value="([^"]+)"/', (string) $page->getContent(), $match) === 1
+    return preg_match('/name="approval" value="([^"]+)"/', (string) $page->getContent(), $match) === 1
         ? $match[1]
         : throw new RuntimeException('The page has no approve form.');
 }
@@ -826,7 +826,7 @@ function approveSignIn(Authenticatable $person, string $url): array
     test()->actingAs($person, 'web');
 
     $page = test()->get($url)->assertOk();
-    $response = test()->post('/mcp/campaigns/oauth/authorize', ['nonce' => consentNonce($page), 'decision' => 'approve'])->assertRedirect();
+    $response = test()->post('/mcp/campaigns/oauth/authorize', ['approval' => consentApproval($page), 'decision' => 'approve'])->assertRedirect();
 
     return redirectAnswer($response);
 }

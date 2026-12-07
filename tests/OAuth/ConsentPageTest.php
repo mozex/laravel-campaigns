@@ -37,7 +37,7 @@ beforeEach(function (): void {
  */
 function decide(string $nonce, string $decision = 'approve'): TestResponse
 {
-    return test()->post('/mcp/campaigns/oauth/authorize', ['nonce' => $nonce, 'decision' => $decision]);
+    return test()->post('/mcp/campaigns/oauth/authorize', ['approval' => $nonce, 'decision' => $decision]);
 }
 
 it('shows the app, the client, where the code goes, the account and its rights, under its own policy', function (): void {
@@ -114,7 +114,7 @@ it('refuses on a page, never at the redirect, until the client and the redirect 
     'a token response_type' => ['response_type=token&client_id={client}&redirect_uri='.urlencode(CLAUDE_CALLBACK), 'must ask for a code'],
     'no redirect' => ['response_type=code&client_id={client}', 'must name its client and where to return to'],
     'a repeated parameter' => ['response_type=code&client_id[]={client}&redirect_uri='.urlencode(CLAUDE_CALLBACK), 'client_id isn&#039;t a single value'],
-    'a long state' => ['response_type=code&client_id={client}&redirect_uri='.urlencode(CLAUDE_CALLBACK).'&state='.str_repeat('s', 1025), 'state is too long'],
+    'a long state' => ['response_type=code&client_id={client}&redirect_uri='.urlencode(CLAUDE_CALLBACK).'&state='.str_repeat('s', AuthorizationRequest::MAX_STATE + 1), 'state is too long'],
 ]);
 
 it('refuses on a page a redirect the client\'s metadata document doesn\'t list, read once someone with rights signed in', function (): void {
@@ -139,7 +139,7 @@ it('shows a person without rights a page saying so, with no approve button and n
         ->assertForbidden()
         ->assertSee('This account can&#039;t use the email campaigns', false)
         ->assertSee('ben@example.com isn&#039;t allowed to use Acme News&#039;s email campaigns.', false)
-        ->assertDontSee('name="nonce"', false);
+        ->assertDontSee('name="approval"', false);
 
     Http::assertNothingSent();
 });
@@ -182,7 +182,7 @@ it('sends a denial back as access_denied, and gives no code', function (): void 
     $client = OAuthClient::factory()->create(['redirect_uris' => [CLAUDE_CALLBACK.'?from=connector']]);
     $page = $this->actingAs($staff, 'web')->get(authorizeUrl($client->client_key, CLAUDE_CALLBACK.'?from=connector', pkce()[1]))->assertOk();
 
-    $response = decide(consentNonce($page), 'deny');
+    $response = decide(consentApproval($page), 'deny');
 
     expect((string) $response->headers->get('Location'))->toStartWith(CLAUDE_CALLBACK.'?from=connector&')
         ->and(redirectAnswer($response))->toMatchArray(['from' => 'connector', 'error' => 'access_denied', 'state' => 'state-123'])
@@ -195,17 +195,17 @@ it('gives a code only once per page, only to the person it was shown to, and onl
     $url = authorizeUrl(CLAUDE_DOCUMENT, CLAUDE_CALLBACK, pkce()[1]);
 
     // A used value.
-    $nonce = consentNonce($this->actingAs($staff, 'web')->get($url));
+    $nonce = consentApproval($this->actingAs($staff, 'web')->get($url));
     decide($nonce)->assertRedirect();
     decide($nonce)->assertStatus(400)->assertSee('This page has expired');
 
     // Another person signed in since the page was shown.
-    $nonce = consentNonce($this->get($url));
+    $nonce = consentApproval($this->get($url));
     $this->actingAs($other, 'web');
     decide($nonce)->assertStatus(400)->assertSee('This page has expired');
 
     // Nobody signed in any more.
-    $nonce = consentNonce($this->get($url));
+    $nonce = consentApproval($this->get($url));
     auth('web')->logout();
     decide($nonce)->assertStatus(400);
 
@@ -215,7 +215,7 @@ it('gives a code only once per page, only to the person it was shown to, and onl
     $this->post('/mcp/campaigns/oauth/authorize', ['decision' => 'approve'])->assertStatus(400);
 
     // Rights taken away while the page was open.
-    $nonce = consentNonce($this->get($url));
+    $nonce = consentApproval($this->get($url));
     Staff::query()->whereKey($staff->id)->update(['banned_at' => now()]);
     $this->actingAs($staff->fresh() ?? $staff, 'web');
     decide($nonce)->assertForbidden()->assertDontSee('code=');
@@ -230,7 +230,10 @@ it('fits a cookie session, holding only the pages\' one-time values there', func
     $staff = Staff::query()->create(['email' => 'ana@example.com']);
     $url = authorizeUrl(CLAUDE_DOCUMENT, CLAUDE_CALLBACK, pkce()[1], ['state' => str_repeat('s', AuthorizationRequest::MAX_STATE)]);
 
-    $this->actingAs($staff, 'web');
+    // Signed in through the session itself, as a real login leaves it.
+    Route::middleware('web')->get('/sign-in-for-test', fn () => auth('web')->login($staff));
+    $this->get('/sign-in-for-test')->assertOk();
+    app('auth')->forgetGuards();
 
     foreach (range(1, AuthorizationController::MAX_PENDING) as $ignored) {
         $page = $this->get($url)->assertOk();
@@ -242,14 +245,36 @@ it('fits a cookie session, holding only the pages\' one-time values there', func
             ->and(collect($cookies)->map(fn (Cookie $cookie): int => strlen($cookie->getName()) + strlen((string) $cookie->getValue()))->max())->toBeLessThan(4096);
     }
 
-    expect(redirectAnswer(decide(consentNonce($page))->assertRedirect()))->toHaveKey('code');
+    expect(redirectAnswer(decide(consentApproval($page))->assertRedirect()))->toHaveKey('code');
+});
+
+it('approves on any of the app\'s servers, which share nothing but the session', function (): void {
+    $staff = Staff::query()->create(['email' => 'ana@example.com']);
+    $approval = consentApproval($this->actingAs($staff, 'web')->get(authorizeUrl(CLAUDE_DOCUMENT, CLAUDE_CALLBACK, pkce()[1])));
+
+    // Another server: its own cache, the shared session.
+    cache()->flush();
+
+    expect(redirectAnswer(decide($approval)->assertRedirect()))->toHaveKey('code');
+});
+
+it('takes no approval the session wasn\'t shown, or one altered', function (): void {
+    $staff = Staff::query()->create(['email' => 'ana@example.com']);
+    $approval = consentApproval($this->actingAs($staff, 'web')->get(authorizeUrl(CLAUDE_DOCUMENT, CLAUDE_CALLBACK, pkce()[1])));
+
+    decide(substr($approval, 0, -4).'AAAA')->assertStatus(400);
+
+    session()->forget(AuthorizationController::PENDING);
+    decide($approval)->assertStatus(400)->assertSee('This page has expired');
+
+    expect(OAuthCode::query()->count())->toBe(0);
 });
 
 it('takes an approval within half an hour of the page', function (): void {
     $staff = Staff::query()->create(['email' => 'ana@example.com']);
     $url = authorizeUrl(CLAUDE_DOCUMENT, CLAUDE_CALLBACK, pkce()[1]);
 
-    $nonce = consentNonce($this->actingAs($staff, 'web')->get($url));
+    $nonce = consentApproval($this->actingAs($staff, 'web')->get($url));
     $this->travel(AuthorizationController::PENDING_SECONDS + 1)->seconds();
 
     decide($nonce)->assertStatus(400)->assertSee('This page has expired');
@@ -276,7 +301,7 @@ it('keeps the last few pages a session opened', function (): void {
     $url = authorizeUrl(CLAUDE_DOCUMENT, CLAUDE_CALLBACK, pkce()[1]);
 
     $this->actingAs($staff, 'web');
-    $nonces = array_map(fn (): string => consentNonce($this->get($url)), range(1, AuthorizationController::MAX_PENDING + 1));
+    $nonces = array_map(fn (): string => consentApproval($this->get($url)), range(1, AuthorizationController::MAX_PENDING + 1));
 
     decide($nonces[0])->assertStatus(400);
     decide($nonces[1])->assertRedirect();
@@ -291,13 +316,13 @@ it('refuses an approval without the session\'s CSRF token', function (): void {
 
     $this->app->bind($csrf[0], CsrfCheckedEvenInTests::class);
     $staff = Staff::query()->create(['email' => 'ana@example.com']);
-    $nonce = consentNonce($this->actingAs($staff, 'web')->get(authorizeUrl(CLAUDE_DOCUMENT, CLAUDE_CALLBACK, pkce()[1])));
+    $nonce = consentApproval($this->actingAs($staff, 'web')->get(authorizeUrl(CLAUDE_DOCUMENT, CLAUDE_CALLBACK, pkce()[1])));
 
     decide($nonce)->assertStatus(419);
 
     expect(OAuthCode::query()->count())->toBe(0);
 
-    $this->post('/mcp/campaigns/oauth/authorize', ['nonce' => $nonce, 'decision' => 'approve', '_token' => session()->token()])->assertRedirect();
+    $this->post('/mcp/campaigns/oauth/authorize', ['approval' => $nonce, 'decision' => 'approve', '_token' => session()->token()])->assertRedirect();
 });
 
 it('sends the person to the app\'s login on the links\' base, whatever host the request came in on, and ignores prompt', function (): void {

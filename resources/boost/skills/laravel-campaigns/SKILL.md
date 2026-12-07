@@ -157,7 +157,7 @@ A driver implements `Mozex\Campaigns\Contracts\CampaignDriver` (`send(OutgoingMe
 
 ## Error trackers
 
-Redact: paths under `/campaigns/u/`, `/campaigns/c/`, `/campaigns/v/`, `/campaigns/o/` and `/campaigns/l/` (link and tracking tokens); the `signature` query of `/campaigns/preview/` and of the upload and download links under the MCP path; the body of the upload `PUT`; the body of `POST /campaigns/webhooks/<driver>` (Mailgun's `event-data` field, Amazon SES's `detail`) and its `X-Campaigns-Webhook-Key` header; MCP tool call arguments; outgoing requests to `api.*.mailgun.net/v3/<domain>/bounces`, `/complaints` and `/unsubscribes` and to `email.<region>.amazonaws.com/v2/email/suppression/addresses/` (path and query); the body of `POST <MCP path>/oauth/token` and `/oauth/revoke` and the token endpoint's answers, and the `nonce` field of `POST <MCP path>/oauth/authorize`; the `Authorization` header.
+Redact: paths under `/campaigns/u/`, `/campaigns/c/`, `/campaigns/v/`, `/campaigns/o/` and `/campaigns/l/` (link and tracking tokens); the `signature` query of `/campaigns/preview/` and of the upload and download links under the MCP path; the body of the upload `PUT`; the body of `POST /campaigns/webhooks/<driver>` (Mailgun's `event-data` field, Amazon SES's `detail`) and its `X-Campaigns-Webhook-Key` header; MCP tool call arguments; outgoing requests to `api.*.mailgun.net/v3/<domain>/bounces`, `/complaints` and `/unsubscribes` and to `email.<region>.amazonaws.com/v2/email/suppression/addresses/` (path and query); the body of `POST <MCP path>/oauth/token` and `/oauth/revoke` and the token endpoint's answers, and the `approval` field of `POST <MCP path>/oauth/authorize`; the `Authorization` header.
 
 ## Events
 
