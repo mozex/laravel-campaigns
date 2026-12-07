@@ -141,6 +141,10 @@ class NetworkProbes
                 default => null,
             };
 
+            if ($problem === static::OTHER_POLICY) {
+                return SetupCheck::warn('open pixel', "fetch {$fetch} of {$url} {$problem}: leave the header alone under /campaigns/*.");
+            }
+
             if ($problem !== null) {
                 return SetupCheck::warn('open pixel', "fetch {$fetch} of {$url} {$problem}".$this->because($response).': let /campaigns/* through your CDN or firewall uncached and unchallenged.');
             }

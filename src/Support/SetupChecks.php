@@ -112,13 +112,18 @@ class SetupChecks
 
         // A failover connection's jobs go to its first connection while it
         // works, so that one's driver, retry_after and workers are judged.
-        $through = $connection;
+        $through = CampaignsQueue::through();
 
         if ($driver === 'failover') {
-            $first = ((array) ($settings['connections'] ?? []))[0] ?? null;
-            $through = is_string($first) ? $first : '';
             $firstSettings = ((array) config('queue.connections', []))[$through] ?? null;
-            $driver = is_array($firstSettings) && is_string($firstSettings['driver'] ?? null) ? $firstSettings['driver'] : '';
+
+            if (! is_array($firstSettings)) {
+                return [SetupCheck::fail('queue', $through === ''
+                    ? "the campaigns queue's connection \"{$connection}\" is a failover connection that lists no connections: list them in its connections in config/queue.php."
+                    : "the campaigns queue's connection \"{$connection}\" is a failover connection whose first connection, \"{$through}\", isn't one of config/queue.php's connections: define it, or list one that is first.")];
+            }
+
+            $driver = is_string($firstSettings['driver'] ?? null) ? $firstSettings['driver'] : '';
         }
 
         if (in_array($driver, CampaignsQueue::UNQUEUED_DRIVERS, true)) {

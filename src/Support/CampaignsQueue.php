@@ -85,6 +85,25 @@ class CampaignsQueue
     }
 
     /**
+     * The connection the queue's jobs go to: the campaigns connection, or a
+     * failover connection's first, which takes its jobs while it works;
+     * '' for a failover that lists none.
+     */
+    public static function through(?Repository $config = null): string
+    {
+        $config ??= config();
+        $settings = static::settings($config);
+
+        if (($settings['driver'] ?? null) !== 'failover') {
+            return static::connection($config);
+        }
+
+        $first = ((array) ($settings['connections'] ?? []))[0] ?? null;
+
+        return is_string($first) ? $first : '';
+    }
+
+    /**
      * After how many seconds the connection hands a running job to another
      * worker, for the drivers that have the setting (Redis and the
      * database); null for one without it (sync, SQS, whose visibility
@@ -93,16 +112,11 @@ class CampaignsQueue
     public static function retryAfter(?Repository $config = null): ?int
     {
         $config ??= config();
-        $settings = static::settings($config);
 
         // A failover connection's jobs go to its first connection while it
         // works, whose setting is the one that counts.
-        if (($settings['driver'] ?? null) === 'failover') {
-            $first = ((array) ($settings['connections'] ?? []))[0] ?? null;
-            $settings = is_string($first) ? (((array) $config->get('queue.connections', []))[$first] ?? null) : null;
-            $settings = is_array($settings) ? $settings : null;
-        }
-
+        $settings = ((array) $config->get('queue.connections', []))[static::through($config)] ?? null;
+        $settings = is_array($settings) ? $settings : null;
         $driver = $settings['driver'] ?? null;
 
         if (! in_array($driver, ['redis', 'database'], true)) {
@@ -127,8 +141,10 @@ class CampaignsQueue
         }
 
         $connection = static::connection($config);
+        $through = static::through($config);
+        $named = $through === $connection ? $connection : "{$connection}, through {$through}";
 
-        return "The campaigns queue's connection ({$connection}) hands a job to another worker after {$retryAfter} seconds (retry_after in config/queue.php), under the ".static::RETRY_AFTER.' a large start or the pre-send checks may need: another worker can run the same job while the first still does. Set it to '.static::RETRY_AFTER.' or more.'.Docs::see(Docs::INSTALLATION);
+        return "The campaigns queue's connection ({$named}) hands a job to another worker after {$retryAfter} seconds (retry_after in config/queue.php), under the ".static::RETRY_AFTER.' a large start or the pre-send checks may need: another worker can run the same job while the first still does. Set it to '.static::RETRY_AFTER.' or more.'.Docs::see(Docs::INSTALLATION);
     }
 
     /**

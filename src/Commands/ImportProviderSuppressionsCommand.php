@@ -124,11 +124,21 @@ class ImportProviderSuppressionsCommand extends Command
             ...array_map(fn (ImportChange $change): array => [$change->label(), $result->count($change)], ImportChange::cases()),
             ['Opted out or blocked, so never mailed', $result->suppressed],
             ['Opt-outs or blocks not recorded (see below)', $result->suppressionsLost],
-            ['Not imported (see below)', count($result->problems)],
+            ['Problems (see below)', count($result->problems)],
         ]);
 
         foreach ($result->problems as $problem) {
             $this->line($problem);
+        }
+
+        // The action stops at an address the database refused, naming its
+        // row among the problems, so the run isn't done.
+        if ($result->stoppedAt !== null) {
+            if (! $dryRun) {
+                $this->warn('The addresses imported before it stopped stay imported; running it again picks up the rest.');
+            }
+
+            return self::FAILURE;
         }
 
         return self::SUCCESS;

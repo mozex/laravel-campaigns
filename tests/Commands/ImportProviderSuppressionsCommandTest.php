@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Enums\BlockReason;
 use Mozex\Campaigns\Enums\ConsentAction;
@@ -65,7 +66,7 @@ it('blocks another domain\'s bounces and spam reports after a dry run, leaving i
         ->toContain('Dry run: nothing was written.')
         ->toMatch('/Read\s*\|\s*4\s/')
         ->toMatch('/Blocked\s*\|\s*3\s/')
-        ->toMatch('/Not imported \(see below\)\s*\|\s*1\s/')
+        ->toMatch('/Problems \(see below\)\s*\|\s*1\s/')
         ->and($forced)->not->toContain('Dry run')
         ->and($bounced)
         ->blocked_reason->toBe(BlockReason::HardBounce)
@@ -126,4 +127,14 @@ it('refuses, naming the driver, when the active driver reads no suppression list
         ->assertFailed();
 
     expect(Subscriber::query()->whereNotNull('blocked_at')->count())->toBe(0);
+});
+
+it('fails when the database refuses an address, so a script never reads the run as done', function (): void {
+    DB::statement("CREATE TRIGGER refuse_suppressed_subscribers BEFORE INSERT ON campaign_subscribers BEGIN SELECT RAISE(ABORT, 'refused'); END");
+
+    $status = Artisan::call('campaigns:import-provider-suppressions', ['domain' => 'example.com', '--force' => true]);
+
+    expect($status)->toBe(1)
+        ->and(Artisan::output())->toContain('the database refused it (SQLSTATE 23000), so the import stopped there.')
+        ->not->toContain('@example.org');
 });

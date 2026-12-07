@@ -336,6 +336,23 @@ describe('the queue', function (): void {
             ->and($output)->toContain("fail  queue: \"database\" uses the {$driver} driver");
     })->with(['sync', 'deferred', 'background', 'null']);
 
+    it('fails a failover connection whose first connection isn\'t defined', function (array $connections, string $words): void {
+        healthySetup();
+        config([
+            'campaigns.queue.connection' => 'failover',
+            'queue.connections.failover' => ['driver' => 'failover', 'connections' => $connections],
+        ]);
+
+        [$status, $output] = checkSetup();
+
+        expect($status)->toBe(1)
+            ->and($output)->toContain("fail  queue: the campaigns queue's connection \"failover\" is a failover connection {$words}")
+            ->not->toContain('retry_after:');
+    })->with([
+        'its first undefined' => [['campaigns-redis', 'database'], 'whose first connection, "campaigns-redis", isn\'t one of config/queue.php\'s connections'],
+        'none listed' => [[], 'that lists no connections'],
+    ]);
+
     it('fails a retry_after under what the longest jobs need', function (): void {
         healthySetup();
         config(['queue.connections.database.retry_after' => 90]);
@@ -720,7 +737,7 @@ describe('--network', function (): void {
         ],
         'a pixel under another policy' => [
             fn (): array => ['app.example.com/campaigns/o/*' => Http::response('GIF', 200, ['Content-Security-Policy' => "default-src 'self'", 'Content-Type' => 'image/gif', 'Cache-Control' => 'no-store'])],
-            'carries another Content-Security-Policy than the package\'s pages send, which may be the app\'s own middleware replacing it: let /campaigns/*',
+            'carries another Content-Security-Policy than the package\'s pages send, which may be the app\'s own middleware replacing it: leave the header alone under /campaigns/*.',
         ],
         'a challenged server' => [
             fn (): array => ['app.example.com/mcp/campaigns' => Http::response('<html>', 403, ['cf-mitigated' => 'challenge'])],
