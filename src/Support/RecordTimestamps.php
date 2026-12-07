@@ -11,10 +11,11 @@ use Illuminate\Database\Eloquent\Model;
  *
  * Eloquent casts created_at and updated_at only while the model uses
  * timestamps, and a save can turn them off: Laravel's remember-token update
- * sets the record's own switch off around its save (every remember-me
- * sign-in and logout), and Model::withoutTimestamps() turns them off for the
- * whole class. The model events of such a save see getDates() empty, so the
- * columns read as strings, and a list source comparing them throws.
+ * sets the record's own switch off around its save (a remember-me sign-in
+ * to an account with no token yet, and every logout of one holding a
+ * token), and Model::withoutTimestamps() turns them off for the whole class.
+ * The model events of such a save see getDates() empty, so the columns read
+ * as strings, and a list source comparing them throws.
  */
 class RecordTimestamps
 {

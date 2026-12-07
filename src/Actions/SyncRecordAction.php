@@ -289,12 +289,15 @@ class SyncRecordAction
 
     /**
      * A record older than its list existed before the app recorded consent,
-     * so it was never offered a way to opt out.
+     * so it was never offered a way to opt out. The list's date is read as a
+     * date too: Model::withoutTimestamps() on the base class turns every
+     * model's off, the package's own included.
      */
     protected function predatesList(Model $record, CampaignList $list): bool
     {
         $createdAt = RecordTimestamps::declared($record) ? $record->getAttribute($record->getCreatedAtColumn()) : null;
+        $listCreatedAt = RecordTimestamps::cast($list)->created_at;
 
-        return $createdAt === null || $list->created_at === null || $createdAt < $list->created_at;
+        return $createdAt === null || $listCreatedAt === null || $createdAt < $listCreatedAt;
     }
 }
