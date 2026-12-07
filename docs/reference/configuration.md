@@ -53,6 +53,7 @@ weight: 1
 | Key | Default | What it does |
 |---|---|---|
 | `list_sources` | `[]` | your dynamic lists, `key => ListSource class` |
+| `accounts.guard` (`CAMPAIGNS_ACCOUNTS_GUARD`) | the app's default guard | the guard whose user model the package's `AccountList` reads |
 | `audiences` | `[]` | your named audiences, `name => Audience class` |
 | `resources` | `[]` | data agents may read, `name => AgentResource class` |
 | `mcp.enabled` (`CAMPAIGNS_MCP_ENABLED`) | `true` | the MCP server |

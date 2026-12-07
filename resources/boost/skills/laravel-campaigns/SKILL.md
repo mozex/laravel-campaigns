@@ -25,7 +25,7 @@ This app has `mozex/laravel-campaigns` installed. AI agents run its email market
 
 ## A dynamic list from a model
 
-For the app's user accounts, register the package's own source as is, `'accounts' => Mozex\Campaigns\Lists\AccountList::class`: the user model of the sign-in guard (`CAMPAIGNS_OAUTH_GUARD`, else the default guard, with an Eloquent provider), joining once the address is confirmed when the model implements `MustVerifyEmail`, with the email, name, first name and `preferredLocale()` kept in step. Extend it for the app's own rule (`isEligible()` calling `parent::isEligible()`). Any other model:
+For the app's user accounts, register the package's own source as is, `'accounts' => Mozex\Campaigns\Lists\AccountList::class`: the user model of the default guard or `CAMPAIGNS_ACCOUNTS_GUARD` (an Eloquent provider), joining once the address is confirmed when the model implements `MustVerifyEmail`, keeping the confirmed address while a change waits for confirmation, with the email, name, first name and `preferredLocale()` kept in step. Extend it for the app's own rule (`isEligible()` calling `parent::isEligible()`). Any other model:
 
 ```php
 use Mozex\Campaigns\Contracts\ListSource;

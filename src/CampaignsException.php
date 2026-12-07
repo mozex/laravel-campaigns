@@ -61,7 +61,7 @@ class CampaignsException extends RuntimeException
 
     public static function accountsUnknown(string $guard): self
     {
-        return new self("The accounts list reads the user model of the guard \"{$guard}\" (campaigns.oauth.guard, else the app's default guard), whose provider must be Eloquent with a model: set campaigns.oauth.guard to a guard whose provider is, or write a list source of your own.");
+        return new self("The accounts list reads the user model of the guard \"{$guard}\" (campaigns.accounts.guard, else the app's default guard), whose provider must be Eloquent with a model: set campaigns.accounts.guard (CAMPAIGNS_ACCOUNTS_GUARD) to a guard whose provider is, or write a list source of your own.");
     }
 
     public static function dynamicList(string $key): self

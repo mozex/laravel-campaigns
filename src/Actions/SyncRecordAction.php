@@ -86,6 +86,15 @@ class SyncRecordAction
                 return new SyncResult;
             }
 
+            // A record that can't join may hold an address it hasn't proved
+            // (a change waiting for confirmation): it never moves onto a row
+            // another subscriber holds, which would take that person's lists
+            // and consent records over. It moves once it can join.
+            if ($problem === null && $subscriber !== null && $subscriber->email !== $address && ! $eligible
+                && Subscriber::query()->where('email', $address)->exists()) {
+                $problem = 'Its new address is another subscriber\'s, so the change waits until the record can join its list.';
+            }
+
             if ($problem === null && $subscriber !== null && $subscriber->email !== $address) {
                 try {
                     $subscriber = $this->changeEmail->execute($subscriber, $address, $context ?? new ConsentContext('sync'));

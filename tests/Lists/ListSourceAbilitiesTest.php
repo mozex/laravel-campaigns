@@ -83,6 +83,20 @@ it('drops a kept sign-up with a record deleted for good', function (): void {
         ->and(KeptConsent::query()->count())->toBe(0);
 });
 
+it('never moves a record that can\'t join onto an address another subscriber holds, until it can', function (): void {
+    $contact = Subscriber::factory()->create(['email' => 'contact@example.com', 'name' => 'Someone Else']);
+    $member = Member::query()->create(['email' => 'jane@example.com']);
+    $ours = Subscriber::findFor($member);
+
+    $member->update(['email' => 'contact@example.com', 'banned_at' => now()]);
+    $whileBanned = [$ours?->fresh()?->email, $contact->fresh()?->subscribable_type];
+
+    $member->update(['banned_at' => null]);
+
+    expect($whileBanned)->toBe(['jane@example.com', null])
+        ->and(Subscriber::findFor($member)?->email)->toBe('contact@example.com');
+});
+
 it('forgets nobody whose record is gone with --keep-orphans, so a forced run is safe to schedule', function (): void {
     $kept = Member::query()->create(['email' => 'kept@example.com']);
     $gone = Member::query()->create(['email' => 'gone@example.com']);

@@ -57,14 +57,50 @@ it('gives no first name when the name is the address\'s local part, as a sign-up
     expect((new AccountList)->fields($account)['first_name'] ?? null)->toBe($first);
 })->with([
     'the local part' => ['ana.silva', null],
-    'in another case' => ['Ana.Silva', null],
+    'the local part as a person types it' => ['Ana.Silva', 'Ana.Silva'],
     'a name starting like the address' => ['Ana Silva', 'Ana'],
     'a single word' => ['Ana', 'Ana'],
+    'an address' => ['ana.silva@example.com', null],
     'blank' => ['   ', null],
 ]);
 
 it('refuses a sign-in guard whose provider isn\'t Eloquent', function (): void {
     config()->set('auth.providers.users', ['driver' => 'database', 'table' => 'members']);
 
-    expect(fn () => (new AccountList)->query())->toThrow(CampaignsException::class, 'campaigns.oauth.guard');
+    expect(fn () => (new AccountList)->query())->toThrow(CampaignsException::class, 'campaigns.accounts.guard');
+});
+
+it('reads its own guard, never the sign-in\'s', function (): void {
+    bootWithConfig([
+        'auth.guards.admin' => ['driver' => 'session', 'provider' => 'admins'],
+        'auth.providers.admins' => ['driver' => 'eloquent', 'model' => PlainAccount::class],
+        'auth.providers.users.model' => Account::class,
+        'campaigns.oauth.guard' => 'admin',
+    ]);
+
+    expect((new AccountList)->query()->getModel())->toBeInstanceOf(Account::class);
+
+    config()->set('campaigns.accounts.guard', 'admin');
+
+    expect((new AccountList)->query()->getModel())->toBeInstanceOf(PlainAccount::class);
+});
+
+it('keeps the confirmed address while a change waits, never taking another person\'s row', function (): void {
+    $stranger = Subscriber::factory()->create(['email' => 'xavier@example.com', 'name' => 'Xavier']);
+    $account = Account::query()->create(['email' => 'ana@example.com', 'name' => 'Ana Silva', 'email_verified_at' => now()]);
+    $ours = Subscriber::findFor($account);
+
+    // As Fortify's profile update writes it: the address at once, unconfirmed.
+    $account->update(['email' => 'xavier@example.com', 'email_verified_at' => null]);
+    $whileWaiting = [$ours?->fresh()?->email, $stranger->fresh()?->subscribable_type, $stranger->fresh()?->name];
+
+    $account->update(['email' => 'ana.new@example.com']);
+    $afterCorrection = $ours?->fresh()?->email;
+
+    $account->markEmailAsVerified();
+
+    expect($whileWaiting)->toBe(['ana@example.com', null, 'Xavier'])
+        ->and($afterCorrection)->toBe('ana@example.com')
+        ->and($ours?->fresh()?->email)->toBe('ana.new@example.com')
+        ->and($stranger->fresh())->email->toBe('xavier@example.com')->subscribable_type->toBeNull();
 });

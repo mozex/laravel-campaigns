@@ -261,6 +261,15 @@ return [
     'list_sources' => [],
 
     /*
+     * The guard whose user model the package's own accounts list source
+     * (Mozex\Campaigns\Lists\AccountList) reads. Default: the app's default
+     * guard, read when the app starts.
+     */
+    'accounts' => [
+        'guard' => env('CAMPAIGNS_ACCOUNTS_GUARD'),
+    ],
+
+    /*
      * Named audiences an agent can pick for a campaign, keyed by name:
      * ['buyers' => App\Campaigns\BuyersAudience::class]. Each class
      * implements Mozex\Campaigns\Contracts\Audience: its parameters, their

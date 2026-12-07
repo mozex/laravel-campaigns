@@ -307,6 +307,12 @@ class CampaignsServiceProvider extends PackageServiceProvider
             $config->set('campaigns.oauth.guard', $config->get('auth.defaults.guard'));
         }
 
+        // The accounts list's own guard, read the same way, so pointing the
+        // sign-in at another guard (an admin panel's) leaves the list alone.
+        if (! $config->get('campaigns.accounts.guard')) {
+            $config->set('campaigns.accounts.guard', $config->get('auth.defaults.guard'));
+        }
+
         // The sign-in's routes, ahead of every provider's own: an app's
         // routes/ai.php that calls Mcp::oauthRoutes() loads in laravel/mcp's
         // boot, and its catch-all discovery routes would otherwise answer
