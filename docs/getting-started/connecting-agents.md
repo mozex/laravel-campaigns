@@ -64,7 +64,7 @@ It's the package's one page that runs under your app's `web` middleware, since i
 
 ### What a connection keeps
 
-A connection lasts while the chat app keeps refreshing it: an access token lasts an hour and a refresh token 30 days, renewed on each use. Both are stored only as hashes. The person's rights are read again on every call, so taking them away stops the connection at once, and deleting the person ends their connections. Removing a connector in the chat app may not tell your server (claude.ai doesn't), so the connection stays usable until its refresh token goes 30 days unused. List and end connections on the server:
+A connection lasts while the chat app keeps refreshing it: an access token lasts an hour and a refresh token 30 days, renewed on each use. Both are stored only as hashes. The person's rights are read again on every call, so taking them away stops the connection at once, and deleting the person ends their connections. Removing a connector in the chat app may not tell your server, so the connection stays usable until its refresh token goes 30 days unused. List and end connections on the server:
 
 ```bash
 php artisan campaigns:connections
