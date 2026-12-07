@@ -74,3 +74,28 @@ it('says so when the MCP server is switched off', function (): void {
 
     expect(tokenCommand(['action' => 'create', 'name' => 'laptop'])[1])->toContain('The MCP server is switched off (campaigns.mcp.enabled).');
 });
+
+it('prints Claude Code\'s command for the person\'s own entry, holding the token or a variable', function (): void {
+    config(['campaigns.url' => 'https://news.example.com', 'app.name' => 'Acme News']);
+
+    [, $output] = tokenCommand(['action' => 'create', 'name' => 'laptop']);
+    preg_match('/^([A-Za-z0-9]{48})$/m', $output, $match);
+    [, $withVariable] = tokenCommand(['action' => 'create', 'name' => 'desktop', '--variable' => 'ACME_CAMPAIGNS_TOKEN']);
+    preg_match('/^([A-Za-z0-9]{48})$/m', $withVariable, $second);
+
+    expect($output)->toContain("claude mcp add-json acme-news-campaigns '{\"type\":\"http\",\"url\":\"https://news.example.com/mcp/campaigns\",\"headers\":{\"Authorization\":\"Bearer {$match[1]}\"}}' --scope local\n")
+        ->and($withVariable)->toContain("claude mcp add-json acme-news-campaigns '{\"type\":\"http\",\"url\":\"https://news.example.com/mcp/campaigns\",\"headers\":{\"Authorization\":\"Bearer \${ACME_CAMPAIGNS_TOKEN}\"}}' --scope local\n")
+        ->toContain("ACME_CAMPAIGNS_TOKEN={$second[1]}\n");
+});
+
+it('refuses a variable name a shell can\'t hold, before making the token', function (string $name): void {
+    expect(tokenCommand(['action' => 'create', 'name' => 'laptop', '--variable' => $name]))
+        ->toBe([1, "The variable's name takes letters, digits and underscores, starting with a letter or underscore.\n"])
+        ->and(ApiToken::query()->count())->toBe(0);
+})->with(['1TOKEN', 'MY-TOKEN', 'TOKEN}', 'A B']);
+
+it('names the entry campaigns when the app\'s name gives no slug', function (): void {
+    config(['app.name' => '!!!']);
+
+    expect(tokenCommand(['action' => 'create', 'name' => 'laptop'])[1])->toContain('claude mcp add-json campaigns \'');
+});

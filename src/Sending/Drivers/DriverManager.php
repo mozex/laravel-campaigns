@@ -50,6 +50,11 @@ class DriverManager extends Manager
     public const NAME_PATTERN = '[a-z][a-z0-9_-]{0,49}';
 
     /**
+     * The driver campaigns.driver names unless the app sets another.
+     */
+    public const DEFAULT = 'mailgun';
+
+    /**
      * The built-in drivers, by name, with the keys of their block that hold
      * a credential they read back with: any of them set makes the driver
      * configured while another sends.
@@ -59,6 +64,17 @@ class DriverManager extends Manager
         'smtp' => [],
         'ses' => ['webhook_secret'],
         'fake' => [],
+    ];
+
+    /**
+     * Each built-in driver's class, for what is read before any driver is
+     * built: the mailer it sends through and the settings it names.
+     */
+    protected const CLASSES = [
+        'mailgun' => MailgunDriver::class,
+        'smtp' => SmtpDriver::class,
+        'ses' => SesDriver::class,
+        'fake' => FakeDriver::class,
     ];
 
     /**
@@ -296,6 +312,63 @@ class DriverManager extends Manager
         $missing = static::missingSetup($driver, $ability);
 
         return $missing === null ? '' : " until {$missing}";
+    }
+
+    /**
+     * Writes the campaigns mailer (campaigns.mail.mailer) when the app
+     * defines none under its name, as the active built-in driver sends
+     * through it: Mailgun's and SES's from their settings, none for SMTP
+     * (the app's own server) or the fake. A mailer the app defines is never
+     * touched. Called while the package registers, before boundMailer()
+     * gives it time limits, before the test runner's defaults switch the
+     * driver to the fake, and before any mailer is built.
+     */
+    public static function writeMailer(Repository $config): void
+    {
+        $name = $config->get('campaigns.mail.mailer');
+        $driver = $config->get('campaigns.driver');
+        $class = is_string($driver) ? (static::CLASSES[trim($driver)] ?? null) : null;
+
+        // By the whole map, since a mailer's name may hold a dot.
+        /** @var array<string, mixed> $mailers */
+        $mailers = (array) $config->get('mail.mailers', []);
+
+        if (! is_string($name) || trim($name) === '' || $class === null || ! method_exists($class, 'defaultMailer') || array_key_exists(trim($name), $mailers)) {
+            return;
+        }
+
+        $mailers[trim($name)] = $class::defaultMailer($config);
+        $config->set('mail.mailers', $mailers);
+    }
+
+    /**
+     * The test runner's defaults (campaigns.testing_defaults): the fake
+     * driver, and no credential any built-in driver reads its service back
+     * with, so a test can neither send nor read a real account. A test's
+     * own config() still wins, being set later.
+     */
+    public static function testingDefaults(Repository $config): void
+    {
+        $config->set('campaigns.driver', 'fake');
+
+        foreach (static::BUILT_IN as $driver => $credentials) {
+            foreach ($credentials as $credential) {
+                $config->set("campaigns.drivers.{$driver}.{$credential}", null);
+            }
+        }
+    }
+
+    /**
+     * The settings a built-in driver names in an app's .env.example.
+     *
+     * @return list<string>
+     */
+    public static function environment(string $driver): array
+    {
+        $class = static::CLASSES[$driver] ?? null;
+        $names = $class !== null && defined("{$class}::ENVIRONMENT") ? constant("{$class}::ENVIRONMENT") : [];
+
+        return is_array($names) ? array_values(array_filter($names, 'is_string')) : [];
     }
 
     /**

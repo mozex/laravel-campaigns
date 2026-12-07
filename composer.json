@@ -44,6 +44,7 @@
     "require-dev": {
         "aws/aws-sdk-php": "^3.402.5",
         "larastan/larastan": "^3.0",
+        "laravel/horizon": "^5.52",
         "laravel/pint": "^1.14",
         "opis/json-schema": "^2.6.2",
         "orchestra/testbench": "^10.0|^11.0",

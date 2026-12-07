@@ -7,8 +7,8 @@ Every command that changes data you'd have to repair by hand is a dry run unless
 
 | Command | What it does |
 |---|---|
-| `campaigns:install` | publishes the config file and the migrations |
-| `campaigns:token create <name> [--read-only]` | makes a token for the MCP server and prints it once |
+| `campaigns:install [--path=]` | publishes a short config file and the migrations your app hasn't run or doesn't hold, beside the first one wherever you keep it (`--path` names the folder, from the app's root, for a first install), adds the package's settings to `.env.example` when it names none, and adds the package to an existing `boost.json` and runs `boost:update`. Run it again after each update |
+| `campaigns:token create <name> [--read-only] [--variable=]` | makes a token for the MCP server and prints it once, with Claude Code's command adding the server to your own entry for the project; `--variable` prints that command reading the token from an environment variable of that name instead |
 | `campaigns:token list` | the tokens, their rights and when each was last used |
 | `campaigns:token revoke <name>` | deletes a token |
 | `campaigns:connections [list]` | the chat apps people connected through the sign-in: the app, the person's id, when it connected and was last used |

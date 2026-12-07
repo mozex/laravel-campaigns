@@ -17,6 +17,7 @@ use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\OAuth\SignIn;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
+use Mozex\Campaigns\Support\CampaignsQueue;
 use Mozex\Campaigns\Support\Docs;
 use Mozex\Campaigns\Support\Sender;
 use Mozex\Campaigns\Support\ShownText;
@@ -218,6 +219,10 @@ class Overview
 
         if (! config('campaigns.checks.spam_score')) {
             $notes[] = 'The spam score check is off (campaigns.checks.spam_score): turned on, the pre-send checks score each email with SpamAssassin through Postmark\'s free checker, which receives the rendered email.'.Docs::see(Docs::CHECKS);
+        }
+
+        if (($queue = CampaignsQueue::note()) !== null) {
+            $notes[] = $queue;
         }
 
         if (($signIn = SignIn::note()) !== null) {

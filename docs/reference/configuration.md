@@ -3,7 +3,7 @@ title: Configuration
 weight: 1
 ---
 
-`php artisan campaigns:install` publishes `config/campaigns.php`, where each key carries a comment. A published file that predates a key added in a later version still gets that key's default: the package merges nested groups (`pace`, `stop_loss`, `mcp` and the rest) key by key, while a list you set stands as written.
+`php artisan campaigns:install` publishes a short `config/campaigns.php` holding the settings apps usually change. Every key below works without being in it: the package reads your file key by key over its own defaults, merging nested groups (`pace`, `stop_loss`, `mcp` and the rest) while a list you set stands as written, so a key a later version adds takes its default. To change one that isn't in your file, copy it in; the package's own `config/campaigns.php` (in `vendor/mozex/laravel-campaigns`) has every key with a comment saying what it does.
 
 ## Sending
 
@@ -12,15 +12,17 @@ weight: 1
 | `enabled` | `CAMPAIGNS_ENABLED` | `false` | the master switch: nothing is sent while it's off |
 | `url` | `CAMPAIGNS_URL` | `APP_URL` | the base of every link in an email |
 | `name` | `CAMPAIGNS_NAME` | `APP_NAME` | what the pages and emails call your app |
-| `mail.mailer` | `CAMPAIGNS_MAILER` | `campaigns` | the mailer a driver sends through |
+| `mail.mailer` | `CAMPAIGNS_MAILER` | `campaigns` | the mailer a driver sends through; for Mailgun and SES the package writes it from the driver's settings while `config/mail.php` defines no mailer of that name |
 | `mail.from.address`, `mail.from.name` | `CAMPAIGNS_FROM_ADDRESS`, `CAMPAIGNS_FROM_NAME` | the mailer's own sender | who campaigns come from |
 | `mail.reply_to` | `CAMPAIGNS_REPLY_TO` | none | where replies go |
 | `mail.domain` | `CAMPAIGNS_DOMAIN` | the sender's domain | the sending domain a From address must be on |
 | `driver` | `CAMPAIGNS_DRIVER` | `mailgun` | the driver that sends: `mailgun`, `ses`, `smtp`, `fake` or one you register ([Drivers](./drivers.md)) |
 | `drivers.<name>` | | | each driver's own settings, handed to a registered driver's creator |
+| `drivers.mailgun.domain` | `CAMPAIGNS_MAILGUN_DOMAIN` | `mail.domain` | the domain at Mailgun the mailer the package writes sends through |
+| `drivers.mailgun.secret` | `CAMPAIGNS_MAILGUN_SECRET` | none | that domain's sending key, for the mailer the package writes |
 | `drivers.mailgun.webhook_signing_key` | `MAILGUN_WEBHOOK_SIGNING_KEY` | none | verifies Mailgun's webhooks, whichever driver sends |
 | `drivers.mailgun.api_key` | `CAMPAIGNS_MAILGUN_API_KEY` | none | reads Mailgun's logs, metrics, usage and suppression lists |
-| `drivers.mailgun.endpoint` | `CAMPAIGNS_MAILGUN_ENDPOINT` | the mailer's endpoint, else `api.mailgun.net` | the region's API host |
+| `drivers.mailgun.endpoint` | `CAMPAIGNS_MAILGUN_ENDPOINT` | a mailer of your own's endpoint, else `api.mailgun.net` | the region's API host, for sending through the mailer the package writes and for every read |
 | `drivers.mailgun.log_days` | `CAMPAIGNS_MAILGUN_LOG_DAYS` | `5` | how many days back Mailgun keeps logs on your plan |
 | `drivers.mailgun.monthly_included` | `CAMPAIGNS_MAILGUN_MONTHLY_INCLUDED` | none | the emails your Mailgun plan includes each month; set, the start, resume and speed-up answers warn when a campaign would pass it |
 | `drivers.ses.webhook_secret` | `CAMPAIGNS_SES_WEBHOOK_SECRET` | none | the value Amazon SES's EventBridge connection sends in the `X-Campaigns-Webhook-Key` header, whichever driver sends |
@@ -54,11 +56,12 @@ weight: 1
 | `mcp.enabled` (`CAMPAIGNS_MCP_ENABLED`) | `true` | the MCP server |
 | `mcp.path` (`CAMPAIGNS_MCP_PATH`) | `mcp/campaigns` | where it answers |
 | `mcp.guards` | `['campaigns']` | the guards it signs callers in with, in order (a list or a comma-separated string) |
-| `mcp.middleware` | `[]` | middleware after sign-in, such as a throttle |
+| `mcp.middleware` | `['throttle:campaigns.mcp']` | middleware after sign-in; the default allows each token and person 120 calls a minute ([Throttling](../getting-started/connecting-agents.md#throttling)) |
 | `mcp.instructions` | `null` | your own instructions for agents, added after the package's |
 | `oauth.enabled` (`CAMPAIGNS_OAUTH`) | `null` | the [sign-in for chat apps](../getting-started/connecting-agents.md#signing-people-in-from-chat-apps): `null` turns it on by itself where it can run, `true` asks for it, `false` turns it off |
 | `oauth.guard` (`CAMPAIGNS_OAUTH_GUARD`) | the app's default guard | the session guard people sign in to the approval page with |
 | `oauth.login` (`CAMPAIGNS_OAUTH_LOGIN`) | the route named `login` | your login page, as a route name or an address |
+| `activity.sign_ins` | `true` | a person signing in to your app counts as activity, when their model feeds a dynamic list ([Engagement](../lists-and-subscribers/engagement.md)) |
 | `engagement.engaged_days`, `active_days` | `90`, `365` | how recently someone must have opened, clicked or been active to count as engaged or active |
 | `engagement.sunset_months` | `12` | how long an address may stay silent before it's no longer mailed; `null` never stops one |
 
@@ -67,9 +70,11 @@ weight: 1
 | Key | Env | Default | What it does |
 |---|---|---|---|
 | `queue.connection`, `queue.name` | `CAMPAIGNS_QUEUE_CONNECTION`, `CAMPAIGNS_QUEUE` | the default connection, `campaigns` | where the jobs run |
+| `queue.horizon` | | `true` | with Horizon, adds a supervisor for the queue while none of yours works it ([Run a queue worker](../getting-started/installation.md#run-a-queue-worker)) |
 | `cache_store` | `CAMPAIGNS_CACHE_STORE` | the default store | the scheduled commands' locks, a few marks and the latest Gmail and provider usage readings; use a store your deploys don't flush |
 | `schedule` | | `true` | whether the package schedules its commands |
 | `event_retention_days` | | `180` | how long provider events are kept |
+| `testing_defaults` | `CAMPAIGNS_TESTING_DEFAULTS` | `true` | under your test runner, the fake driver and no credential that reads a real account ([Testing Your App](./testing.md)) |
 
 ## Pace and limits
 

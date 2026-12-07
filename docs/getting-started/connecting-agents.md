@@ -18,12 +18,13 @@ php artisan campaigns:token revoke laptop
 
 The token is printed once and stored only as a hash. A `--read-only` token sees only the tools that change nothing; any other has full rights. Revoking deletes it, and its name is free again.
 
-Claude Code takes it as a header:
+When the [sign-in](#signing-people-in-from-chat-apps) is on, Claude Code needs no token: each person signs in as themselves. Without it, `create` also prints the command that adds the server to Claude Code with the token in its header, in your own entry for the project (`--scope local`), never in the project's committed `.mcp.json`. It's named after your app (`acme-campaigns`):
 
 ```bash
-claude mcp add --transport http campaigns https://your-app.example.com/mcp/campaigns \
-  --header "Authorization: Bearer <token>"
+claude mcp add-json acme-campaigns '{"type":"http","url":"https://your-app.example.com/mcp/campaigns","headers":{"Authorization":"Bearer <token>"}}' --scope local
 ```
+
+With `--variable=ACME_CAMPAIGNS_TOKEN`, the command it prints reads the token from that environment variable (`"Bearer ${ACME_CAMPAIGNS_TOKEN}"`, which Claude Code fills in when it starts) and the variable's line is printed beside it, so the token stays out of Claude Code's settings.
 
 Codex reads it from an environment variable, in `~/.codex/config.toml`:
 
@@ -150,16 +151,14 @@ Both together must stay under 4,096 characters, which is what Claude Code keeps,
 
 ## Throttling
 
-`campaigns.mcp.middleware` runs after sign-in, the place for a throttle. Key it by a limiter of your own: Laravel's `throttle` keys a signed-in user by id, and token 1 would share a bucket with your user 1.
+`campaigns.mcp.middleware` runs after sign-in. Its default, `['throttle:campaigns.mcp']`, allows each token and each person 120 calls a minute, keyed by their class and id: Laravel's own `throttle` keys a signed-in user by id alone, and token 1 would share a bucket with your user 1. Past the limit, a call gets a 429. To change the limit, define the limiter again in a service provider, which boots after the package's:
 
 ```php
-RateLimiter::for('campaigns-mcp', fn (Request $request): Limit => Limit::perMinute(120)
-    ->by($request->user()::class.':'.$request->user()->getAuthIdentifier()));
+RateLimiter::for('campaigns.mcp', fn (Request $request): Limit => Limit::perMinute(300)
+    ->by('campaigns.mcp:'.$request->user()::class.':'.$request->user()->getAuthIdentifier()));
 ```
 
-```php
-'middleware' => ['throttle:campaigns-mcp'],
-```
+A `middleware` list in your published config stands as written, so set it to `[]` for no throttle, or list the default beside your own.
 
 ## Proxies, firewalls and request size
 

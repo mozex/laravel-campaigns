@@ -5,13 +5,9 @@ weight: 4
 
 ## The fake driver
 
-Set the driver to `fake` in your test environment, in `phpunit.xml`:
+Under your test runner (`APP_ENV=testing`), the package uses the `fake` driver and clears every driver credential that reads a service back (Mailgun's webhook signing key and reading key, SES's webhook secret) and Gmail's Postmaster credentials, whatever your environment holds, so no test can send or read a real account. The campaigns mailer is still the one production gets. A test that sets one of them with `config()` keeps it, and `CAMPAIGNS_TESTING_DEFAULTS=false` leaves your settings as they are.
 
-```xml
-<env name="CAMPAIGNS_DRIVER" value="fake"/>
-```
-
-It keeps every message it's given and sends nothing, the double opt-in confirmation included. In production it refuses every send, so a campaign left on it pauses instead of being marked sent. Get it from the driver manager, which keeps the one it built, to read and script it:
+The fake driver keeps every message it's given and sends nothing, the double opt-in confirmation included. In production it refuses every send, so a campaign left on it pauses instead of being marked sent. Get it from the driver manager, which keeps the one it built, to read and script it:
 
 ```php
 use Mozex\Campaigns\Enums\SendFailure;

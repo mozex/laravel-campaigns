@@ -6,6 +6,7 @@ namespace Mozex\Campaigns\Sending\Drivers;
 
 use Carbon\CarbonInterface;
 use Generator;
+use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Mail\Mailer as MailerContract;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -91,6 +92,47 @@ class MailgunDriver implements CampaignDriver, ChecksSetup, ReadsEvents, ReadsMe
      * sending to it without a total limit below the job's timeout.
      */
     public const CLIENT_LIMITS = ['timeout' => 10, 'max_duration' => 30];
+
+    /**
+     * The settings an app's .env.example gets for it (Support\Install).
+     */
+    public const ENVIRONMENT = ['CAMPAIGNS_MAILGUN_DOMAIN', 'CAMPAIGNS_MAILGUN_SECRET', 'CAMPAIGNS_MAILGUN_ENDPOINT', 'MAILGUN_WEBHOOK_SIGNING_KEY', 'CAMPAIGNS_MAILGUN_API_KEY'];
+
+    /**
+     * The campaigns mailer the package writes when the app defines none
+     * (DriverManager::writeMailer()): Mailgun's API transport on
+     * campaigns.drivers.mailgun's domain (else the sending domain), sending
+     * key and region host (else the US one). An unset key is written empty,
+     * which mailer() refuses, never left out, which would send through
+     * services.mailgun's domain and key, usually the transactional ones.
+     *
+     * @return array{transport: 'mailgun', scheme: 'api', domain: ?string, secret: string, endpoint: string}
+     */
+    public static function defaultMailer(Repository $config): array
+    {
+        $domain = $config->get('campaigns.drivers.mailgun.domain');
+        $domain = is_string($domain) && trim($domain) !== '' ? $domain : $config->get('campaigns.mail.domain');
+        $secret = $config->get('campaigns.drivers.mailgun.secret');
+
+        return [
+            'transport' => 'mailgun',
+            'scheme' => 'api',
+            'domain' => is_string($domain) && trim($domain) !== '' ? trim($domain) : null,
+            'secret' => is_string($secret) ? trim($secret) : '',
+            'endpoint' => static::host($config->get('campaigns.drivers.mailgun.endpoint')) ?? 'api.mailgun.net',
+        ];
+    }
+
+    /**
+     * A region's host as the endpoint settings give it: with or without a
+     * scheme and a trailing slash; null for none (or Laravel's "default").
+     */
+    public static function host(mixed $endpoint): ?string
+    {
+        $host = is_string($endpoint) ? trim((string) preg_replace('#^https?://#i', '', trim($endpoint)), '/') : '';
+
+        return $host === '' || $host === 'default' ? null : $host;
+    }
 
     /**
      * Mailgun's event names the package acts on. Both failure webhooks
@@ -686,9 +728,7 @@ class MailgunDriver implements CampaignDriver, ChecksSetup, ReadsEvents, ReadsMe
             $endpoint = $this->mailerSetting('endpoint');
         }
 
-        $host = is_string($endpoint) ? trim((string) preg_replace('#^https?://#i', '', trim($endpoint)), '/') : '';
-
-        return 'https://'.($host === '' || $host === 'default' ? 'api.mailgun.net' : $host);
+        return 'https://'.(static::host($endpoint) ?? 'api.mailgun.net');
     }
 
     /**

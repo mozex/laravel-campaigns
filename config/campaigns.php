@@ -33,13 +33,14 @@ return [
      * takes the mailer's own sender. A campaign's From address must be on
      * the marketing domain: "domain", else the sender's domain. Replies go
      * to "reply_to", an inbox someone reads (it may be on another domain).
-     * Default mailer: "campaigns", which you define in config/mail.php with
-     * the transport your driver sends through (for Mailgun, the mailgun
-     * transport with 'scheme' => 'api'; for SMTP, the smtp transport; for
-     * Amazon SES, the ses-v2 transport with 'retries' => 0; the log mailer
-     * locally). A driver gives a mailer with no time limits of its own
-     * limits shorter than the job that sends, so a stuck request ends before
-     * the job does.
+     * Default mailer: "campaigns". While config/mail.php defines no mailer
+     * of that name, the package writes one for the Mailgun and SES drivers
+     * from their settings below (Mailgun's API on its domain, sending key
+     * and region; SES's ses-v2 transport with 'retries' => 0 and the keys
+     * in services.ses). For SMTP, define it yourself with the smtp
+     * transport, and a mailer you define always wins. A driver gives a
+     * mailer with no time limits of its own limits shorter than the job
+     * that sends, so a stuck request ends before the job does.
      */
     'mail' => [
         'mailer' => env('CAMPAIGNS_MAILER', 'campaigns'),
@@ -71,6 +72,11 @@ return [
      * register gets its block here (campaigns.drivers.<name>) as its
      * creator's first argument.
      *
+     * Mailgun's campaigns mailer sends through domain (default: the sending
+     * domain, mail.domain) with secret, a sending key for that domain, in
+     * the region endpoint names. They're read only for the mailer the
+     * package writes: a campaigns mailer of your own keeps its settings.
+     *
      * Mailgun's webhooks post to /campaigns/webhooks/mailgun and are verified
      * with the account's HTTP webhook signing key (Settings, API Security in
      * Mailgun), which is neither the API key nor a domain sending key; until
@@ -81,8 +87,8 @@ return [
      * key can only send. Where your plan offers roles, the Support role is
      * the narrowest that reads them. Without it, those reads are off and fail
      * nothing; the overview says what they would add. endpoint is the
-     * region's API host, such as api.eu.mailgun.net (default: the campaigns
-     * mailer's endpoint, else api.mailgun.net). log_days is how many days
+     * region's API host, such as api.eu.mailgun.net (default: a campaigns
+     * mailer of your own's endpoint, else api.mailgun.net). log_days is how many days
      * back your plan keeps logs (default 5): nothing older is looked for.
      * monthly_included is how many emails your plan includes each month
      * (as your plan states): the start, resume and speed-up answers warn
@@ -93,15 +99,21 @@ return [
      * The smtp driver has no settings of its own: the server, its port and
      * the login are the campaigns mailer's (the smtp transport).
      *
+     * Amazon SES's campaigns mailer uses key, secret and region (each left
+     * unset takes services.ses's) and the configuration set whose event
+     * destination sends SES's events back; like Mailgun's, they're read only
+     * for the mailer the package writes.
+     *
      * Amazon SES's events reach /campaigns/webhooks/ses through an
      * EventBridge API destination whose connection sends webhook_secret in
      * the X-Campaigns-Webhook-Key header: a long random value you make. vdm
      * says whether Virtual Deliverability Manager is on for the account,
-     * which SES's daily counts need. The keys, region, configuration set and
-     * 'retries' => 0 are the campaigns mailer's (the ses-v2 transport).
+     * which SES's daily counts need.
      */
     'drivers' => [
         'mailgun' => [
+            'domain' => env('CAMPAIGNS_MAILGUN_DOMAIN'),
+            'secret' => env('CAMPAIGNS_MAILGUN_SECRET'),
             'webhook_signing_key' => env('MAILGUN_WEBHOOK_SIGNING_KEY'),
             'api_key' => env('CAMPAIGNS_MAILGUN_API_KEY'),
             'endpoint' => env('CAMPAIGNS_MAILGUN_ENDPOINT'),
@@ -110,6 +122,10 @@ return [
         ],
         'smtp' => [],
         'ses' => [
+            'key' => env('CAMPAIGNS_SES_KEY'),
+            'secret' => env('CAMPAIGNS_SES_SECRET'),
+            'region' => env('CAMPAIGNS_SES_REGION'),
+            'configuration_set' => env('CAMPAIGNS_SES_CONFIGURATION_SET'),
             'webhook_secret' => env('CAMPAIGNS_SES_WEBHOOK_SECRET'),
             'vdm' => env('CAMPAIGNS_SES_VDM', false),
         ],
@@ -269,7 +285,9 @@ return [
      * (such as Passport's "api"). Implement
      * Mozex\Campaigns\Contracts\HasCampaignRights on your user model to say
      * who may; anyone it gives no rights is refused (403). The package asks
-     * Laravel's gate nothing. "middleware" runs after sign-in.
+     * Laravel's gate nothing. "middleware" runs after sign-in; the default
+     * throttles each token and person to 120 calls a minute (the
+     * campaigns.mcp limiter, which you may redefine in a service provider).
      * "instructions" is your own text for agents, added after the package's
      * (both together stay under 4,096 characters, which is what Claude Code
      * keeps). Default path: mcp/campaigns.
@@ -278,7 +296,7 @@ return [
         'enabled' => (bool) env('CAMPAIGNS_MCP_ENABLED', true),
         'path' => env('CAMPAIGNS_MCP_PATH', 'mcp/campaigns'),
         'guards' => ['campaigns'],
-        'middleware' => [],
+        'middleware' => ['throttle:campaigns.mcp'],
         'instructions' => null,
     ],
 
@@ -305,6 +323,16 @@ return [
     ],
 
     /*
+     * What counts as activity in your app besides what you record with
+     * Campaigns::recordActivity(): "sign_ins", a person signing in through
+     * a session guard (Laravel's Login event) when their model feeds a
+     * dynamic list. Default: true.
+     */
+    'activity' => [
+        'sign_ins' => true,
+    ],
+
+    /*
      * How recently someone must have opened or clicked an email, or done
      * something in your app (Campaigns::recordActivity()), to count as
      * engaged or active; anyone else is silent. An address that stays
@@ -321,11 +349,17 @@ return [
      * Where the send jobs and webhook processing run. A null connection uses
      * the app's default queue connection. Give this queue its own worker
      * (one or two processes), with a job timeout below the worker's and the
-     * worker's below the connection's retry_after.
+     * worker's below the connection's retry_after (360 seconds or more).
+     * With Laravel Horizon on a Redis connection whose retry_after is 360 or
+     * more, the package adds that worker itself while none of your
+     * supervisors works the queue: a "campaigns" supervisor (2 processes,
+     * a 330-second timeout, one try) and a 360-second long-wait threshold.
+     * "horizon" false turns that off. Default: true.
      */
     'queue' => [
         'connection' => env('CAMPAIGNS_QUEUE_CONNECTION'),
         'name' => env('CAMPAIGNS_QUEUE', 'campaigns'),
+        'horizon' => true,
     ],
 
     /*
@@ -339,6 +373,15 @@ return [
      * default store.
      */
     'cache_store' => env('CAMPAIGNS_CACHE_STORE'),
+
+    /*
+     * Under your test runner (APP_ENV=testing), the driver is the fake and
+     * no driver credential that reads a service back, nor Gmail's, is set,
+     * whatever the environment holds, so no test sends or reads a real
+     * account; a test that sets one with config() still gets it. False
+     * leaves the settings as they are. Default: true.
+     */
+    'testing_defaults' => (bool) env('CAMPAIGNS_TESTING_DEFAULTS', true),
 
     /*
      * Whether the package registers its scheduled commands (the pump every

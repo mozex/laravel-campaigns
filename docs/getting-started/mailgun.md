@@ -20,7 +20,15 @@ Two things Mailgun's guide doesn't make plain:
 
 ## The mailer
 
-Add the `campaigns` mailer to `config/mail.php`. It must use Mailgun's API (`'scheme' => 'api'`): the SMTP transport would put Mailgun's options into the email as headers.
+The driver sends through the `campaigns` mailer on Mailgun's API. While `config/mail.php` defines no mailer of that name, the package writes it from three settings:
+
+```dotenv
+CAMPAIGNS_MAILGUN_DOMAIN=news.example.com
+CAMPAIGNS_MAILGUN_SECRET=your-sending-key
+CAMPAIGNS_MAILGUN_ENDPOINT=api.mailgun.net
+```
+
+To write it yourself, add it to `config/mail.php`, which the package then leaves alone. It must use Mailgun's API (`'scheme' => 'api'`): the SMTP transport would put Mailgun's options into the email as headers.
 
 ```php
 'mailers' => [
@@ -36,15 +44,9 @@ Add the `campaigns` mailer to `config/mail.php`. It must use Mailgun's API (`'sc
 ],
 ```
 
-```dotenv
-CAMPAIGNS_MAILGUN_DOMAIN=news.example.com
-CAMPAIGNS_MAILGUN_SECRET=your-sending-key
-CAMPAIGNS_MAILGUN_ENDPOINT=api.mailgun.net
-```
+`CAMPAIGNS_MAILGUN_DOMAIN` is the domain at Mailgun the mail goes through, and `CAMPAIGNS_DOMAIN` the one in the From address; the mailer the package writes takes `CAMPAIGNS_DOMAIN` when the first is unset. They're usually the same, but a From address on `example.com` can go through `mg.example.com`, and the driver then reads Mailgun's logs and suppressions for `mg.example.com`.
 
-`CAMPAIGNS_MAILGUN_DOMAIN` is the domain at Mailgun the mail goes through, and `CAMPAIGNS_DOMAIN` the one in the From address. They're usually the same, but a From address on `example.com` can go through `mg.example.com`, and the driver then reads Mailgun's logs and suppressions for `mg.example.com`.
-
-Set the secret, or leave the `secret` key out altogether to share `services.mailgun`'s settings (below). A mailer whose `secret` is there but empty, such as an env value that isn't set, can't send: Laravel would swap its whole config for `services.mailgun`'s, usually your transactional domain and key, so the driver refuses it and every campaign on the domain pauses, naming the setting.
+Set the secret. In a mailer you write, you may instead leave the `secret` key out altogether to share `services.mailgun`'s settings (below). A mailer whose `secret` is there but empty, such as an env value that isn't set, can't send: Laravel would swap its whole config for `services.mailgun`'s, usually your transactional domain and key, so the driver refuses it and every campaign on the domain pauses, naming the setting. The mailer the package writes always holds `secret`, empty while `CAMPAIGNS_MAILGUN_SECRET` is unset, so it's refused the same way.
 
 Your app's own mailgun mailer can serve instead, named in `CAMPAIGNS_MAILER`, when it sends from the sending domain through Mailgun's API. Laravel uses Mailgun's HTTP transport unless a scheme says otherwise, and the driver refuses that: every campaign on the domain pauses, naming the setting, until it's changed. Put `'scheme' => 'api'` where the mailer's `secret` is: on the mailer when it has its own, otherwise in `services.mailgun`, which Laravel then reads whole. Your app's other mail on that mailer moves to the API too, and gets the package's timeouts when the mailer sets no `client` options.
 

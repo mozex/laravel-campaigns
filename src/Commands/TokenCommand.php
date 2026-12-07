@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mozex\Campaigns\Commands;
 
 use Illuminate\Console\Command;
+use Illuminate\Support\Str;
 use Mozex\Campaigns\Actions\CreateApiTokenAction;
 use Mozex\Campaigns\Actions\RevokeApiTokenAction;
 use Mozex\Campaigns\CampaignsException;
@@ -21,7 +22,8 @@ class TokenCommand extends Command
     protected $signature = 'campaigns:token
         {action : create, list or revoke}
         {name? : The token\'s name, one per machine (create and revoke)}
-        {--read-only : Make a token that can only read (create)}';
+        {--read-only : Make a token that can only read (create)}
+        {--variable= : Print the Claude Code entry reading the token from this environment variable (create)}';
 
     protected $description = 'Create, list or revoke the tokens agents sign in to the MCP server with';
 
@@ -43,6 +45,10 @@ class TokenCommand extends Command
             return $this->refuse('Give the token a name, such as the machine it will live on.');
         }
 
+        if ($this->variable() === null) {
+            return $this->refuse('The variable\'s name takes letters, digits and underscores, starting with a letter or underscore.');
+        }
+
         $rights = $this->option('read-only') ? Rights::Read : Rights::Full;
 
         try {
@@ -56,11 +62,46 @@ class TokenCommand extends Command
 
         $server = Links::mcpServer();
 
-        $this->line($server === null
-            ? 'The MCP server is switched off (campaigns.mcp.enabled).'
-            : "Send it to {$server} as \"Authorization: Bearer <token>\".");
+        if ($server === null) {
+            $this->line('The MCP server is switched off (campaigns.mcp.enabled).');
+
+            return self::SUCCESS;
+        }
+
+        $this->line("Send it to {$server} as \"Authorization: Bearer <token>\".");
+        $this->claudeCode($server, $token);
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Claude Code's command adding the server with the token in its header,
+     * in the person's own local entry for this project: the committed
+     * .mcp.json stays without a header, for the sign-in. With --variable,
+     * the entry reads the token from that environment variable instead
+     * (Claude Code expands it), and the variable's line is printed.
+     */
+    protected function claudeCode(string $server, string $token): void
+    {
+        $variable = (string) $this->variable();
+
+        $entry = json_encode([
+            'type' => 'http',
+            'url' => $server,
+            'headers' => ['Authorization' => 'Bearer '.($variable === '' ? $token : '${'.$variable.'}')],
+        ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+
+        $name = Str::slug((string) config('app.name'));
+        $name = ($name === '' ? '' : $name.'-').'campaigns';
+
+        $this->newLine();
+        $this->line('For Claude Code, run in your project:');
+        $this->line("claude mcp add-json {$name} '{$entry}' --scope local");
+
+        if ($variable !== '') {
+            $this->line('and set the variable where Claude Code starts, such as in your shell profile:');
+            $this->line("{$variable}={$token}");
+        }
     }
 
     protected function list(): int
@@ -98,6 +139,17 @@ class TokenCommand extends Command
         $this->info("Revoked the token \"{$name}\".");
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The --variable name, '' when not given, null when it can't be one.
+     */
+    protected function variable(): ?string
+    {
+        $variable = $this->option('variable');
+        $variable = is_string($variable) ? trim($variable) : '';
+
+        return $variable === '' || preg_match('/\A[A-Za-z_][A-Za-z0-9_]*\z/', $variable) === 1 ? $variable : null;
     }
 
     protected function name(): ?string

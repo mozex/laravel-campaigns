@@ -59,6 +59,11 @@ class CampaignsException extends RuntimeException
         return new self("The list source for \"{$key}\" ({$class}) must implement ".ListSource::class.'.');
     }
 
+    public static function accountsUnknown(string $guard): self
+    {
+        return new self("The accounts list reads the user model of the guard \"{$guard}\" (campaigns.oauth.guard, else the app's default guard), whose provider must be Eloquent with a model: set campaigns.oauth.guard to a guard whose provider is, or write a list source of your own.");
+    }
+
     public static function dynamicList(string $key): self
     {
         return new self("The list \"{$key}\" follows the app's records, so nobody is added to it or taken off it by hand. Opt the person out, or change the record.");

@@ -11,6 +11,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
 use Mozex\Campaigns\CampaignsServiceProvider;
+use Mozex\Campaigns\Tests\Fixtures\LoadsConfig;
 use Mozex\Campaigns\Tests\Fixtures\Mcp\SchemaCheckedServer;
 use Mozex\Campaigns\Tests\Fixtures\MemberList;
 use Orchestra\Testbench\Concerns\WithWorkbench;
@@ -53,6 +54,7 @@ class TestCase extends Orchestra
         parent::tearDown();
 
         static::$bootConfig = static::$bootBefore = static::$bootAfter = [];
+        LoadsConfig::$config = [];
     }
 
     /**
@@ -139,6 +141,7 @@ class TestCase extends Orchestra
         Schema::create('members', function (Blueprint $table): void {
             $table->id();
             $table->string('email', 254)->nullable();
+            $table->timestamp('email_verified_at')->nullable();
             $table->string('name', 255)->nullable();
             $table->string('locale', 35)->nullable();
             $table->string('country', 2)->nullable();

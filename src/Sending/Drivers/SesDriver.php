@@ -9,6 +9,7 @@ use Aws\Exception\CredentialsException;
 use Aws\SesV2\SesV2Client;
 use Carbon\CarbonInterface;
 use DateTimeInterface;
+use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Mail\Mailer as MailerContract;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Mailer;
@@ -82,6 +83,42 @@ class SesDriver implements CampaignDriver, ChecksSetup, ReadsMetrics, ReadsSuppr
      * sending it.
      */
     public const HTTP_LIMITS = ['connect_timeout' => 10, 'timeout' => 30];
+
+    /**
+     * The settings an app's .env.example gets for it (Support\Install); the
+     * AWS keys and region are services.ses's, which every Laravel app names.
+     */
+    public const ENVIRONMENT = ['CAMPAIGNS_SES_KEY', 'CAMPAIGNS_SES_SECRET', 'CAMPAIGNS_SES_REGION', 'CAMPAIGNS_SES_CONFIGURATION_SET', 'CAMPAIGNS_SES_WEBHOOK_SECRET', 'CAMPAIGNS_SES_VDM'];
+
+    /**
+     * The campaigns mailer the package writes when the app defines none
+     * (DriverManager::writeMailer()): the ses-v2 transport with no retries,
+     * campaigns.drivers.ses's key, secret, region and configuration set
+     * where they are set, services.ses's otherwise, as Laravel merges them.
+     * The configuration set is what sends SES's events back.
+     *
+     * @return array<string, mixed>
+     */
+    public static function defaultMailer(Repository $config): array
+    {
+        $mailer = ['transport' => 'ses-v2', 'retries' => 0];
+
+        foreach (['key', 'secret', 'region'] as $setting) {
+            $value = $config->get("campaigns.drivers.ses.{$setting}");
+
+            if (is_string($value) && trim($value) !== '') {
+                $mailer[$setting] = trim($value);
+            }
+        }
+
+        $set = $config->get('campaigns.drivers.ses.configuration_set');
+
+        if (is_string($set) && trim($set) !== '') {
+            $mailer['options'] = ['ConfigurationSetName' => trim($set)];
+        }
+
+        return $mailer;
+    }
 
     /**
      * The header an EventBridge connection sends the webhook secret in.

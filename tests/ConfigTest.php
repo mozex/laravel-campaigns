@@ -58,11 +58,13 @@ it('fills a published nested group in from the defaults', function (): void {
         'pace' => ['first_day' => 500],
         'domain_daily_caps' => ['news.example.com' => 3000],
         'drivers' => ['mailgun' => ['webhook_signing_key' => 'key', 'api_key' => 'reader', 'endpoint' => null, 'log_days' => 30]],
+        // The test runner's defaults would clear the credentials read here.
+        'testing_defaults' => false,
     ]);
 
     (new CampaignsServiceProvider(app()))->packageRegistered();
 
-    expect(config('campaigns.drivers.mailgun'))->toBe(['webhook_signing_key' => 'key', 'api_key' => 'reader', 'endpoint' => null, 'log_days' => 30, 'monthly_included' => null])
+    expect(config('campaigns.drivers.mailgun'))->toBe(['domain' => null, 'secret' => null, 'webhook_signing_key' => 'key', 'api_key' => 'reader', 'endpoint' => null, 'log_days' => 30, 'monthly_included' => null])
         ->and(config('campaigns.pace.first_day'))->toBe(500)
         ->and(config('campaigns.pace.per_minute'))->toBe(10)
         ->and(config('campaigns.stop_loss.complaint_rate'))->toBe(0.08)

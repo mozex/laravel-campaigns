@@ -1,0 +1,65 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * The settings apps usually change. The package reads this file key by key
+ * over its own defaults, so a key left out here keeps its default and a key
+ * a later version adds works without a change here. Every other setting
+ * (pace, stop-loss, engagement, the drivers' keys, the sign-in for chat
+ * apps, the queue) is in the configuration reference of the package's docs,
+ * and in vendor/mozex/laravel-campaigns/config/campaigns.php with what each
+ * one does: copy a key into this file to change it.
+ */
+return [
+    // Nothing is sent until this is true.
+    'enabled' => (bool) env('CAMPAIGNS_ENABLED', false),
+
+    // The base of every link in an email; default APP_URL. Delivered mail
+    // keeps pointing here, so it must keep answering.
+    'url' => env('CAMPAIGNS_URL'),
+
+    // What the pages and emails call the app; default APP_NAME.
+    'name' => env('CAMPAIGNS_NAME'),
+
+    // The mailer campaigns go through, and the sender they start with.
+    'mail' => [
+        'mailer' => env('CAMPAIGNS_MAILER', 'campaigns'),
+        'from' => [
+            'address' => env('CAMPAIGNS_FROM_ADDRESS'),
+            'name' => env('CAMPAIGNS_FROM_NAME'),
+        ],
+        'reply_to' => env('CAMPAIGNS_REPLY_TO'),
+        'domain' => env('CAMPAIGNS_DOMAIN'),
+    ],
+
+    // mailgun, ses, smtp, fake, or one you register with Campaigns::extend().
+    'driver' => env('CAMPAIGNS_DRIVER', 'mailgun'),
+
+    'postal_address' => env('CAMPAIGNS_POSTAL_ADDRESS'),
+    'privacy_url' => env('CAMPAIGNS_PRIVACY_URL'),
+    'alert_address' => env('CAMPAIGNS_ALERT_ADDRESS'),
+
+    'test_addresses' => array_values(array_filter(array_map(
+        'trim',
+        explode(',', (string) env('CAMPAIGNS_TEST_ADDRESSES', '')),
+    ))),
+
+    // Dynamic lists fed from your models: ['accounts' => App\Campaigns\AccountList::class].
+    'list_sources' => [],
+
+    // Named audiences agents can pick: ['buyers' => App\Campaigns\BuyersAudience::class].
+    'audiences' => [],
+
+    // Read-only data agents may read: ['courses' => App\Campaigns\CourseResource::class].
+    'resources' => [],
+
+    // Who may use the MCP server, tried in order, and your own text for agents.
+    'mcp' => [
+        'guards' => ['campaigns'],
+        'instructions' => null,
+    ],
+
+    // A cache store your deploys don't flush; null uses the default store.
+    'cache_store' => env('CAMPAIGNS_CACHE_STORE'),
+];

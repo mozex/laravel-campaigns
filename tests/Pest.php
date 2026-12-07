@@ -46,6 +46,7 @@ use Mozex\Campaigns\Sending\Drivers\FakeDriver;
 use Mozex\Campaigns\Sending\OutgoingMessage;
 use Mozex\Campaigns\Sending\SendFailed;
 use Mozex\Campaigns\Support\Token;
+use Mozex\Campaigns\Tests\Fixtures\LoadsConfig;
 use Mozex\Campaigns\Tests\Fixtures\Mcp\SchemaCheckedServer;
 use Mozex\Campaigns\Tests\Fixtures\OAuth\RegistersLogin;
 use Mozex\Campaigns\Tests\Fixtures\OAuth\Staff;
@@ -697,6 +698,22 @@ function scriptedSmtp(ScriptedStream $stream): EsmtpTransport
     Mail::purge('campaigns');
 
     return $transport;
+}
+
+/**
+ * Boots the app again with this config already loaded when the package
+ * registers, as an app's config files hold it, so what the package reads
+ * while registering (the campaigns mailer, the test runner's defaults) sees
+ * it. Providers in $before register ahead of the package's too.
+ *
+ * @param  array<string, mixed>  $config
+ * @param  list<class-string<ServiceProvider>>  $before
+ */
+function bootWithConfig(array $config, array $before = []): void
+{
+    LoadsConfig::$config = $config;
+
+    test()->rebootWith([], [LoadsConfig::class, ...$before]);
 }
 
 /**

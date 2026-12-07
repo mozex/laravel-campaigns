@@ -340,7 +340,8 @@ describe('as a driver', function (): void {
         $defaults = require __DIR__.'/../../../config/campaigns.php';
         $config = file_get_contents(__DIR__.'/../../../config/campaigns.php');
 
-        expect($defaults['drivers']['ses'])->toBe(['webhook_secret' => null, 'vdm' => false])
+        expect($defaults['drivers']['ses'])->toBe(['key' => null, 'secret' => null, 'region' => null, 'configuration_set' => null, 'webhook_secret' => null, 'vdm' => false])
+            ->and($config)->toContain("env('CAMPAIGNS_SES_CONFIGURATION_SET')")
             ->and($config)->toContain("env('CAMPAIGNS_SES_WEBHOOK_SECRET')")
             ->and($config)->toContain("env('CAMPAIGNS_SES_VDM', false)");
     });

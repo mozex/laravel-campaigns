@@ -25,7 +25,7 @@ composer require mozex/laravel-campaigns
 php artisan campaigns:install
 ```
 
-The install command publishes `config/campaigns.php` and the migrations. If your app keys polymorphic relations by UUID or ULID (`Schema::morphUsingUuids()` or `morphUsingUlids()`), call that in a service provider before you migrate: the link from a subscriber to one of your records follows it. Then run the migrations:
+The install command publishes a short `config/campaigns.php` with the settings apps usually change (every other key keeps its default, [Configuration](../reference/configuration.md)) and the migrations, and adds the package's settings to `.env.example`, sending off and the fake driver set, the rest commented out. An app that keeps its migrations in another folder passes it on the first install, from the app's root: `php artisan campaigns:install --path=modules/Newsletter/Database/Migrations`. If your app keys polymorphic relations by UUID or ULID (`Schema::morphUsingUuids()` or `morphUsingUlids()`), call that in a service provider before you migrate: the link from a subscriber to one of your records follows it. Then run the migrations:
 
 ```bash
 php artisan migrate
@@ -33,9 +33,9 @@ php artisan migrate
 
 The tables work on MySQL, MariaDB, PostgreSQL and SQLite. SQL Server isn't supported, since its unique indexes allow only one `NULL`.
 
-A later version can add a migration. After updating, run `php artisan campaigns:install` again and migrate: it publishes only the migrations missing from `database/migrations` and leaves your config file as it is. The package reads its config key by key over its own defaults, so a key a new version adds takes its default, while a value written into your published file keeps winning. Until the new migration has run, the tools that read its table fail: after `0.3`'s, `get_overview` and `send_test` among them; after `0.4`'s, every tool that answers a campaign's status: `get_campaign_status`, `get_campaign_report`, and starting, pausing, resuming, cancelling, speeding up and slowing down a campaign. Every one of those changes but a resume still takes effect though its answer is an error: a started campaign still sends. `0.5` adds no migration but asks for a look at three things: a campaigns mailer whose `secret` is there but empty is refused, where Laravel used to send through `services.mailgun` ([Mailgun](./mailgun.md)); the pages run no script, so a published view that relied on one changes ([Subscriptions and Consent](../lists-and-subscribers/subscriptions.md)); and a tool refuses an argument it doesn't take. A campaign also still pauses itself, without a record of the pause, which its status later reads as `pauses.unrecorded`. If you keep migrations in another folder, copy just the new stub from the package's `database/migrations` instead, named the way Laravel runs it (`2026_12_04_000000_upgrade_campaigns_tables_to_0_4.php`, with a timestamp after the last one you copied), since the install command can't see that folder and would publish the first migration a second time. The same happens after `php artisan schema:dump --prune` removed the first migration: delete the copy of it the install command publishes before you migrate.
+A later version can add a migration. After updating, run `php artisan campaigns:install` again and migrate: it publishes only the migrations your app hasn't run and doesn't hold, beside the first one wherever you keep it (`database/migrations` or a folder your app loads migrations from), and leaves your config file as it is. The package reads its config key by key over its own defaults, so a key a new version adds takes its default, while a value written into your published file keeps winning. Until the new migration has run, the tools that read its table fail: after `0.3`'s, `get_overview` and `send_test` among them; after `0.4`'s, every tool that answers a campaign's status: `get_campaign_status`, `get_campaign_report`, and starting, pausing, resuming, cancelling, speeding up and slowing down a campaign. Every one of those changes but a resume still takes effect though its answer is an error: a started campaign still sends. `0.5` adds no migration but asks for a look at three things: a campaigns mailer whose `secret` is there but empty is refused, where Laravel used to send through `services.mailgun` ([Mailgun](./mailgun.md)); the pages run no script, so a published view that relied on one changes ([Subscriptions and Consent](../lists-and-subscribers/subscriptions.md)); and a tool refuses an argument it doesn't take. A campaign also still pauses itself, without a record of the pause, which its status later reads as `pauses.unrecorded`.
 
-If your app uses [Laravel Boost](https://laravel.com/docs/boost), give your coding agent the package's guideline and skill too. Run `php artisan boost:update` in a terminal and pick `mozex/laravel-campaigns` when it offers newly installed packages, or add the package's name to the `packages` list in `boost.json` and run `boost:update`. The offer only appears when the command runs interactively, so a `boost:update` in a Composer script never adds a new package.
+If your app uses [Laravel Boost](https://laravel.com/docs/boost), the install command adds the package to `boost.json` and runs `php artisan boost:update`, which gives your coding agent the package's guideline and skill. Boost's own update offers a newly installed package only when it runs in a terminal, so a `boost:update` in a Composer script never adds one by itself.
 
 ## Choose the sending domain
 
@@ -70,7 +70,7 @@ Settings that take a domain:
 
 ## Set up the driver
 
-Campaigns and the package's own emails (the double opt-in confirmation) go through a driver, the package's code for one sending service, and the driver sends through a mailer named `campaigns` in `config/mail.php`. Pick the service and follow its page, which covers its mailer and how its feedback comes back:
+Campaigns and the package's own emails (the double opt-in confirmation) go through a driver, the package's code for one sending service, and the driver sends through a mailer named `campaigns`. For Mailgun and Amazon SES the package writes that mailer from the driver's settings while `config/mail.php` defines none of that name; for SMTP you define it. Pick the service and follow its page, which covers its settings and how its feedback comes back:
 
 - [Mailgun](./mailgun.md), the default driver (`CAMPAIGNS_DRIVER=mailgun`). Its webhooks bring back bounces, spam reports and unsubscribes.
 - [Amazon SES](./ses.md) (`CAMPAIGNS_DRIVER=ses`). Its events come back through Amazon EventBridge.
@@ -127,7 +127,7 @@ The longest jobs (freezing a large audience, running the checks) may take 300 se
 
 - **Redis and the database:** `retry_after` in `config/queue.php`, 90 seconds by default. Set it to 360 or more on the connection the campaigns queue uses. If your other queues share that connection, a job whose worker died then waits that long before another worker takes it: give campaigns a connection of its own with the longer `retry_after` and name it in `CAMPAIGNS_QUEUE_CONNECTION`.
 - **Amazon SQS:** the queue's visibility timeout, set on the queue in AWS (30 seconds by default), not in Laravel. Set it to 360 or more.
-- **Horizon:** a supervisor for the queue, its `timeout` above 300:
+- **Horizon:** the package adds a `campaigns` supervisor itself (2 processes, a 330-second timeout, one try) and a 360-second long-wait threshold, while the queue's connection is Redis with a `retry_after` of 360 or more and none of your supervisors works the `campaigns` queue on that connection. `get_overview` names a `retry_after` too short. To run it yourself, set `campaigns.queue.horizon` to `false` and add a supervisor with a `timeout` above 300:
 
   ```php
   // config/horizon.php, under each environment
@@ -174,7 +174,7 @@ On those paths:
 
 - **No bot or browser check.** A challenge page hides every open from a mail app's image proxy, refuses the service's webhooks, and stops agents. On Cloudflare, check Browser Integrity Check and the Security Level too: either can challenge a server whose request doesn't look like a browser's, so turn both off for these paths with a Configuration Rule.
 - **No caching.** A cached pixel or redirect records nothing after its first hit. The package answers them with `no-store`, which a CDN's default rules respect; a "cache everything" rule or an edge TTL over `/campaigns/` overrides that.
-- **Answered during maintenance.** `php artisan down` answers every request before the package's routes run: a mail app's one-click unsubscribe and the service's webhooks get a 503, and your 503 page shows in place of the package's pages, where any script it holds can read the token in the address. Keep the paths out of it: `$middleware->preventRequestsDuringMaintenance(except: ['campaigns/*'])` in `bootstrap/app.php`.
+- **Answered during maintenance.** The package keeps `/campaigns/` out of `php artisan down` itself, so a mail app's one-click unsubscribe, the pixel, tracked links and the service's webhooks keep working through a deploy. A CDN or load balancer with a maintenance page of its own needs the same exception. The MCP server answers 503 like the rest of your app.
 - **No rewriting of the pages' HTML.** Everything under `/campaigns/` answers with `Cache-Control: no-transform`, which Cloudflare's [email address obfuscation](https://developers.cloudflare.com/waf/tools/scrape-shield/email-address-obfuscation/) respects. A CDN that changes HTML anyway (hiding email addresses behind a script, injecting scripts of its own) breaks the pages: every page's security policy blocks scripts, the injected one included, so a reader sees a placeholder where their address should be.
 
 Behind a load balancer or CDN, also make your app trust the proxy's forwarded headers ([Laravel's TrustProxies](https://laravel.com/docs/requests#configuring-trusted-proxies)), unless your web server already sets the client's address from the CDN's header (nginx's real IP module, for one). The pages are throttled per visitor by IP address, and without either every visitor shares the proxy's.
@@ -200,11 +200,9 @@ Make a token and give it to your agent's MCP client:
 
 ```bash
 php artisan campaigns:token create laptop
-claude mcp add --transport http campaigns https://your-app.example.com/mcp/campaigns \
-  --header "Authorization: Bearer <token>"
 ```
 
-[Connecting Agents](./connecting-agents.md) covers other clients, read-only tokens, and OAuth sign-in for chat apps that can't send a header.
+It prints the token once, with the `claude mcp add-json` command that adds the server to Claude Code with the token in its header, in your own entry for the project. [Connecting Agents](./connecting-agents.md) covers other clients, read-only tokens, and the sign-in for chat apps and Claude Code, which needs no token.
 
 ## Turn sending on and send a test
 

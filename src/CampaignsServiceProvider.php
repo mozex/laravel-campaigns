@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mozex\Campaigns;
 
 use Illuminate\Auth\AuthManager;
+use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Config\Repository;
 use Illuminate\Console\Scheduling\CacheEventMutex;
@@ -14,6 +15,7 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Foundation\CachesConfiguration;
 use Illuminate\Contracts\Foundation\CachesRoutes;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Foundation\Http\Middleware\PreventRequestsDuringMaintenance;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Process;
@@ -29,6 +31,7 @@ use Mozex\Campaigns\Contracts\CampaignDriver;
 use Mozex\Campaigns\Events\CampaignFirstComplaintEvent;
 use Mozex\Campaigns\Events\CampaignPausedEvent;
 use Mozex\Campaigns\Events\CampaignQueueStalledEvent;
+use Mozex\Campaigns\Listeners\RecordSignInActivity;
 use Mozex\Campaigns\Listeners\RevokeDeletedPersonConnections;
 use Mozex\Campaigns\Listeners\SendCampaignAlert;
 use Mozex\Campaigns\Models\ApiToken;
@@ -39,6 +42,7 @@ use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\CampaignPause;
 use Mozex\Campaigns\Models\ConsentRecord;
+use Mozex\Campaigns\Models\KeptConsent;
 use Mozex\Campaigns\Models\OAuthClient;
 use Mozex\Campaigns\Models\OAuthCode;
 use Mozex\Campaigns\Models\OAuthConnection;
@@ -57,10 +61,13 @@ use Mozex\Campaigns\Models\WebhookToken;
 use Mozex\Campaigns\OAuth\Connections;
 use Mozex\Campaigns\OAuth\SignIn;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
+use Mozex\Campaigns\Support\HorizonSupervisor;
+use Mozex\Campaigns\Support\Install;
 use Mozex\Campaigns\Support\Token;
 use Spatie\LaravelPackageTools\Commands\InstallCommand;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
+use Symfony\Component\Console\Input\InputOption;
 use Throwable;
 
 class CampaignsServiceProvider extends PackageServiceProvider
@@ -75,9 +82,10 @@ class CampaignsServiceProvider extends PackageServiceProvider
 
     public function configurePackage(Package $package): void
     {
+        // No hasConfigFile(): the package reads its own config itself
+        // (mergePublishedConfig()) and publishes a short one of its own.
         $package
             ->name('laravel-campaigns')
-            ->hasConfigFile()
             ->hasViews()
             ->hasTranslations()
             ->hasRoutes(['campaigns', 'mcp'])
@@ -92,10 +100,22 @@ class CampaignsServiceProvider extends PackageServiceProvider
                 ConnectionsCommand::class,
             ])
             ->hasInstallCommand(function (InstallCommand $command): void {
+                $command->addOption('path', null, InputOption::VALUE_REQUIRED, 'Where a first install puts the migrations, from the app root (default: database/migrations)');
+
+                // The migrations by the package's own step, not spatie's,
+                // which sees only database/migrations and would publish a
+                // second copy into an app that keeps them elsewhere.
                 $command
                     ->publishConfigFile()
-                    ->publishMigrations()
-                    ->endWith(fn (InstallCommand $command) => $this->askToStar($command));
+                    ->endWith(function (InstallCommand $command): void {
+                        $path = $command->option('path');
+
+                        Install::migrations($command, is_string($path) ? $path : null);
+                        Install::envExample($command);
+                        Install::boost($command);
+
+                        $this->askToStar($command);
+                    });
             });
     }
 
@@ -130,7 +150,44 @@ class CampaignsServiceProvider extends PackageServiceProvider
             'campaigns.oauth_connection' => OAuthConnection::class,
             'campaigns.oauth_token' => OAuthToken::class,
             'campaigns.oauth_code' => OAuthCode::class,
+            'campaigns.kept_consent' => KeptConsent::class,
         ]);
+
+        // The config file campaigns:install publishes: the settings apps
+        // usually change, every other key keeping its default.
+        if ($this->app->runningInConsole()) {
+            $this->publishes([__DIR__.'/../resources/stubs/config.php.stub' => $this->app->configPath('campaigns.php')], 'campaigns-config');
+        }
+
+        // A deploy's maintenance never refuses an unsubscribe, a mail app's
+        // one-click POST, the pixel, a tracked link or a webhook: delivered
+        // mail and the sending service can't wait. The MCP server answers
+        // 503 as the rest of the app does.
+        PreventRequestsDuringMaintenance::except(['campaigns/*']);
+
+        // The MCP server's default throttle (campaigns.mcp.middleware), per
+        // principal: by class and id, since Laravel's own throttle keys by
+        // id alone and token 1 would share a bucket with user 1.
+        RateLimiter::for('campaigns.mcp', function (Request $request): Limit {
+            $user = $request->user();
+
+            return Limit::perMinute(120)->by('campaigns.mcp:'.($user === null ? 'ip:'.$request->ip() : $user::class.':'.$user->getAuthIdentifier()));
+        });
+
+        if (config('campaigns.activity.sign_ins')) {
+            Event::listen(Login::class, [RecordSignInActivity::class, 'handle']);
+        }
+
+        // Horizon reads its supervisors after every provider booted, so one
+        // added here starts with the app's own, and a cached config keeps it.
+        // Its provider is loaded once registered; asked without autoloading,
+        // so an app without Horizon loads nothing for it.
+        if (config('campaigns.queue.horizon') && class_exists('Laravel\Horizon\HorizonServiceProvider', false)) {
+            /** @var Repository $config */
+            $config = $this->app->make('config');
+
+            HorizonSupervisor::add($config);
+        }
 
         // The package's own alert mail; an app adds its own listeners beside
         // it, and an empty campaigns.alert_address switches it off.
@@ -215,6 +272,11 @@ class CampaignsServiceProvider extends PackageServiceProvider
 
         $this->mergePublishedConfig($config);
 
+        // The campaigns mailer when the app defines none, read before the
+        // test runner's defaults switch the driver, so tests see the mailer
+        // production gets.
+        DriverManager::writeMailer($config);
+
         // The token guard the MCP route signs in with; an app's own entry
         // under that name wins.
         $config->set('auth.guards.campaigns', [
@@ -223,6 +285,13 @@ class CampaignsServiceProvider extends PackageServiceProvider
             ...(array) $config->get('auth.guards.campaigns', []),
         ]);
         DriverManager::boundMailer($config);
+
+        // Under the test runner, the fake driver and no credential that
+        // reads a real account back.
+        if ($this->app->runningUnitTests() && $config->get('campaigns.testing_defaults')) {
+            DriverManager::testingDefaults($config);
+            $config->set('campaigns.postmaster.credentials', null);
+        }
 
         // The language every email holds, read before any middleware runs:
         // App::setLocale() writes app.locale, so reading it later would give

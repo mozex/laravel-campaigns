@@ -9,7 +9,18 @@ The `ses` driver sends through Amazon SES's v2 API and hears back through SES's 
 composer require aws/aws-sdk-php
 ```
 
-It sends through the `campaigns` mailer, which must use Laravel's `ses-v2` transport with the SDK's retries turned off:
+It sends through the `campaigns` mailer on Laravel's `ses-v2` transport with the SDK's retries turned off. While `config/mail.php` defines no mailer of that name, the package writes it from these settings, each key, secret or region left unset taking `services.ses`'s:
+
+```dotenv
+CAMPAIGNS_DRIVER=ses
+CAMPAIGNS_SES_KEY=your-access-key-id
+CAMPAIGNS_SES_SECRET=your-secret-access-key
+CAMPAIGNS_SES_REGION=us-east-1
+CAMPAIGNS_SES_CONFIGURATION_SET=your-configuration-set
+CAMPAIGNS_SES_WEBHOOK_SECRET=a-long-random-value
+```
+
+To write it yourself, add it to `config/mail.php`, which the package then leaves alone:
 
 ```php
 'mailers' => [
@@ -28,15 +39,6 @@ It sends through the `campaigns` mailer, which must use Laravel's `ses-v2` trans
 ],
 ```
 
-```dotenv
-CAMPAIGNS_DRIVER=ses
-CAMPAIGNS_SES_KEY=your-access-key-id
-CAMPAIGNS_SES_SECRET=your-secret-access-key
-CAMPAIGNS_SES_REGION=us-east-1
-CAMPAIGNS_SES_CONFIGURATION_SET=your-configuration-set
-CAMPAIGNS_SES_WEBHOOK_SECRET=a-long-random-value
-```
-
 Give the mailer credentials of its own, holding the [permissions](#permissions) below. Left empty, the AWS SDK looks in its default places (the `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` variables, a profile, the server's role), which may hold your other mail's credentials without these permissions. Any long random value does for the webhook secret, such as the output of `openssl rand -hex 32`.
 
 The region is the one your SES identity and configuration set live in; SES keeps a separate setup, sandbox and quota in each. The SDK retries a request whose answer it lost three times by default, and SES may already have sent that email, so a person could get it twice. A mailer without `'retries' => 0`, on itself or in `services.ses`, is refused: every campaign on the domain pauses until it's set. When neither gives `http` options, the package sets a 10-second connect timeout and 30 seconds in all, so a stuck request ends before the send job's 60 seconds. Any other transport is refused, except the log and array mailers outside production.
@@ -48,7 +50,7 @@ Each email carries its uuid as an SES message tag (`campaign-message`), which SE
 Do these in the AWS console, in the region the mailer names. AWS's guides cover the first two and the last; SES's own docs leave the EventBridge steps between them unclear, so they're here in full.
 
 1. **The identity.** [Verify your sending domain](https://docs.aws.amazon.com/ses/latest/dg/creating-identities.html#verify-domain-procedure) itself (`news.example.com`) with Easy DKIM, even when a parent domain that covers it is verified already, and give it a [custom MAIL FROM domain](https://docs.aws.amazon.com/ses/latest/dg/mail-from.html) under it (`mail.news.example.com`) so SPF passes for your domain too. A parent identity signs with the parent's DKIM keys, so your campaigns would share its reputation; its settings (feedback forwarding below, a default configuration set) are your other mail's too; and the package reads Gmail's numbers and SES's daily counts for the exact sending domain. If you keep the parent identity anyway, name it in the [policy](#permissions) in place of the sending domain. Add a DMARC record of your own ([Installation](./installation.md#choose-the-sending-domain)); SES doesn't.
-2. **The configuration set.** [Create one](https://docs.aws.amazon.com/ses/latest/dg/using-configuration-sets.html) for campaigns alone and name it in the mailer's `ConfigurationSetName`, even when the identity has a default set. Add an [event destination](https://docs.aws.amazon.com/ses/latest/dg/event-publishing-add-event-destination-eventbridge.html) of type Amazon EventBridge with these event types: Sends, Deliveries, Hard bounces, Complaints, Rejects and Delivery delays. Leave Opens and Clicks out; the driver drops any that arrive. Without a configuration set, no event ever reaches the package, and nothing warns you.
+2. **The configuration set.** [Create one](https://docs.aws.amazon.com/ses/latest/dg/using-configuration-sets.html) for campaigns alone and name it in `CAMPAIGNS_SES_CONFIGURATION_SET` (the mailer's `ConfigurationSetName`), even when the identity has a default set. Add an [event destination](https://docs.aws.amazon.com/ses/latest/dg/event-publishing-add-event-destination-eventbridge.html) of type Amazon EventBridge with these event types: Sends, Deliveries, Hard bounces, Complaints, Rejects and Delivery delays. Leave Opens and Clicks out; the driver drops any that arrive. Without a configuration set, no event ever reaches the package, and nothing warns you.
 3. **The connection.** In EventBridge, create a [connection](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-api-destinations.html) with API key authorization: the key name `X-Campaigns-Webhook-Key` and the value of `CAMPAIGNS_SES_WEBHOOK_SECRET`. EventBridge sends them as a header on every request.
 4. **The API destination.** Point it at `https://your-app.example.com/campaigns/webhooks/ses` with method POST, using that connection.
 5. **The rule.** On the default event bus, add a rule with the API destination as its target, matching only this configuration set's sending events, so another app's mail on the same account never reaches yours. The target needs an execution role that allows `events:InvokeApiDestination` on the API destination ([AWS's guide to EventBridge roles](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-events-iam-roles.html)). Send the event as it is, with no input transformer:

@@ -22,6 +22,8 @@ class Docs
      */
     public const AGENTS = 'getting-started/connecting-agents.md';
 
+    public const INSTALLATION = 'getting-started/installation.md';
+
     public const CHECKS = 'campaigns/emails.md';
 
     public const FEEDBACK = 'campaigns/feedback.md';
