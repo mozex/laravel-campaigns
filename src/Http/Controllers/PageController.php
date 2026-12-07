@@ -10,6 +10,7 @@ use Mozex\Campaigns\Campaigns;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\TestSend;
 use Mozex\Campaigns\Support\PageLocale;
+use Mozex\Campaigns\Support\PageLook;
 use Mozex\Campaigns\Support\Token;
 
 /**
@@ -36,6 +37,7 @@ abstract class PageController
             'app' => app(Campaigns::class)->name(),
             'lang' => PageLocale::htmlLang($locale),
             'dir' => PageLocale::direction($locale),
+            'look' => PageLook::current(),
         ], $status));
     }
 

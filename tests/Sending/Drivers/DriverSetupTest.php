@@ -160,7 +160,7 @@ it('turns Amazon SES\'s webhooks on with their secret and its daily counts with 
 })->skip(fn (): bool => ! class_exists(SesV2Client::class), 'The AWS SDK for PHP isn\'t installed.');
 
 it('asks for a driver\'s abilities only through the driver manager', function (): void {
-    $abilities = 'ReceivesWebhooks|ReadsEvents|ReadsSuppressions|ReadsMetrics|ReadsUsage';
+    $abilities = 'ReceivesWebhooks|ReadsEvents|ReadsSuppressions|ReadsMetrics|ReadsUsage|ChecksMailer|SetsUpWebhooks';
     $found = [];
 
     foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(__DIR__.'/../../../src', FilesystemIterator::SKIP_DOTS)) as $file) {

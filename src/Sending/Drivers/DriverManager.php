@@ -372,6 +372,27 @@ class DriverManager extends Manager
     }
 
     /**
+     * What each built-in driver says an error tracker must never see of its
+     * traffic (its static sensitiveData()), by name, read from its class
+     * without building it, configured or not: a driver an app switched away
+     * from still gets late webhooks (Support\SensitiveData).
+     *
+     * @return array<string, mixed>
+     */
+    public static function sensitiveData(): array
+    {
+        $data = [];
+
+        foreach (static::CLASSES as $name => $class) {
+            if (method_exists($class, 'sensitiveData')) {
+                $data[$name] = $class::sensitiveData();
+            }
+        }
+
+        return $data;
+    }
+
+    /**
      * Gives the campaigns mailer the time limits of the built-in driver whose
      * transport it uses, when the app set none, so a stuck request ends before
      * the job sending it. Called while the package registers, before any

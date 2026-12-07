@@ -119,6 +119,7 @@ it('reads every list\'s counts, the open campaigns and the placeholders with the
             'domain' => 'news.example.com',
             'test_addresses' => ['owner@acme.example'],
             'spam_score_check' => true,
+            'oldest_job_at' => null,
             'notes' => [],
         ])
         ->and($content['lists'])->toBe([
@@ -200,6 +201,15 @@ it('stays under the answer limit with every column at its longest', function (st
     config(['campaigns.driver' => $name, 'campaigns.enabled' => false, 'campaigns.test_addresses' => [], 'campaigns.alert_address' => null]);
     cache()->put(WebhookController::refusedMark($name), true, 86400);
 
+    // A failover queue whose first connection can't say how long its jobs
+    // wait, every name it notes at its longest.
+    $queue = str_repeat($character, 60);
+    config([
+        'campaigns.queue.connection' => $queue,
+        "queue.connections.{$queue}" => ['driver' => 'failover', 'connections' => ["{$queue}-first"]],
+        "queue.connections.{$queue}-first" => ['driver' => str_repeat($character, 60)],
+    ]);
+
     // Every test address an agent may add, each at the longest an address
     // can be: they cost more than the note their absence gives.
     foreach (range(1, AddTestAddressAction::MAX) as $n) {
@@ -237,8 +247,9 @@ it('stays under the answer limit with every column at its longest', function (st
         ->assertOk()
         ->assertHasNoErrors());
 
-    expect($content['sending']['notes'])->toHaveCount(5)
+    expect($content['sending']['notes'])->toHaveCount(6)
         ->and($content['sending']['notes'][0])->toContain('reached its webhook route')
+        ->and($content['sending']['notes'][4])->toContain('can\'t say how long its jobs wait')
         ->and($content['sending']['test_addresses'])->toHaveCount(AddTestAddressAction::MAX)
         ->and($content['domain']['provider']['days'])->toHaveCount(DomainSummary::DAYS)
         ->and($content['domain']['gmail']['warning'])->toContain('stop line')

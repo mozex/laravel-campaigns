@@ -77,17 +77,18 @@ class ImportContactsAction
 
     /**
      * @param  iterable<ImportedContact|array<array-key, mixed>>  $contacts  Read one at a time, so a generator or a lazy collection streams a large source.
-     * @param  ?CampaignList  $list  The static list the contacts join; null to record only opt-outs, blocks and engagement.
+     * @param  CampaignList|(Closure(): CampaignList)|null  $list  The static list the contacts join; null to record only opt-outs, blocks and engagement. A closure gives the list inside each row's transaction, run again for every row that joins it, after the row's locking read: a dry run into a list that doesn't exist yet makes it there and rolls it back with the row, so its counts are the real run's and no lock outlives a row. Each such row spends a list id on MySQL and PostgreSQL, whose sequences don't roll back.
      * @param  ConsentContext  $context  The import's source (its name), notice and meta (which wins over a contact's own); its basis defaults to imported, and its accepted is ignored.
      * @param  bool  $dryRun  Roll every change back and only count it.
      * @param  ?string  $only  Import only the row with this address, to try an import on one contact first.
+     * @param  int  $firstRow  The first contact's row number, for a caller passing a later part of a file, so problems name the row the file has.
      *
      * @throws CampaignsException for a dynamic list or an $only that isn't an address
      */
-    public function execute(iterable $contacts, ?CampaignList $list, ConsentContext $context, bool $dryRun, ?string $only = null): ImportResult
+    public function execute(iterable $contacts, CampaignList|Closure|null $list, ConsentContext $context, bool $dryRun, ?string $only = null, int $firstRow = 1): ImportResult
     {
         // A dynamic list follows the app's records; nothing else joins it.
-        if ($list?->kind === ListKind::Dynamic) {
+        if ($list instanceof CampaignList && $list->kind === ListKind::Dynamic) {
             throw CampaignsException::dynamicList($list->key);
         }
 
@@ -104,7 +105,8 @@ class ImportContactsAction
 
         $counts = array_fill_keys(array_column(ImportChange::cases(), 'value'), 0);
         $problems = [];
-        $row = $rows = $lost = 0;
+        $row = $firstRow - 1;
+        $rows = $lost = 0;
 
         // Each address seen, as its first row's number shifted past three
         // flags: one int instead of an array keeps a long import's memory
@@ -262,9 +264,10 @@ class ImportContactsAction
 
     /**
      * @param  array<string, ?CarbonInterface>  $dates
+     * @param  CampaignList|(Closure(): CampaignList)|null  $list
      * @return array{list<ImportChange>, bool}
      */
-    protected function import(ImportedContact $contact, array $dates, string $address, ?CampaignList $list, ConsentContext $context): array
+    protected function import(ImportedContact $contact, array $dates, string $address, CampaignList|Closure|null $list, ConsentContext $context): array
     {
         // The import's own meta (who ran it, from which file) wins over a
         // contact's, so a row can't rewrite who made the change.
@@ -307,6 +310,14 @@ class ImportContactsAction
         }
 
         if ($list !== null && ! $keptOnly) {
+            // Given here, after the locking read by address, which comes
+            // before any plain one.
+            $list = $list instanceof Closure ? $list() : $list;
+
+            if ($list->kind === ListKind::Dynamic) {
+                throw CampaignsException::dynamicList($list->key);
+            }
+
             $joined = $this->subscribe->execute($subscriber, $list, $context);
             $changes[] = $joined->wasRecentlyCreated ? ImportChange::Joined : ImportChange::AlreadyOnList;
         }

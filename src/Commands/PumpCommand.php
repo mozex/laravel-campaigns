@@ -17,8 +17,12 @@ class PumpCommand extends Command
     {
         $result = $pump->execute();
 
+        if ($result->queueStalledSince !== null) {
+            $this->warn('The oldest job on the campaigns queue has waited since '.$result->queueStalledSince->format('Y-m-d H:i T').': check that a worker runs that queue.');
+        }
+
         if (! $result->enabled) {
-            $this->info('Sending is switched off (campaigns.enabled), so nothing was done.');
+            $this->info('Sending is switched off (campaigns.enabled), so no campaign was started or sent.');
 
             return self::SUCCESS;
         }

@@ -70,7 +70,7 @@ A revision that breaks any of these is refused, with every problem listed in one
 | `size` | the HTML's size with its open pixel and, when the campaign tracks clicks, its tracked links |
 | `images` | alt text and https |
 | `links` | every link fetched from the server (up to 100 addresses or two minutes), the package's own token pages left out |
-| `spam_score` | a SpamAssassin score from Postmark's free checker, when `campaigns.checks.spam_score` is on |
+| `spam_score` | a SpamAssassin score from Postmark's free checker, with each filter rule the email trips, when `campaigns.checks.spam_score` is on ([why turn it on](../getting-started/optional-extras.md#the-spam-score-check)) |
 
 ## Previews and test emails
 
@@ -80,4 +80,4 @@ A revision that breaks any of these is refused, with every problem listed in one
 
 ## UTM tags
 
-When a campaign starts, links to your own sites get `utm_source`, `utm_medium` (`campaigns.utm`) and `utm_campaign` (the campaign's key). Your sites are the hosts of `APP_URL` and `campaigns.url` without a leading `www.`, and their subdomains, unless `campaigns.utm.hosts` lists others. A link that already holds a `utm_` parameter or a placeholder stays as written. A campaign can change the tags or switch them off.
+When a campaign starts, links to your own sites get `utm_source`, `utm_medium` (`campaigns.utm`) and `utm_campaign` (the campaign's key). Your sites are the hosts of `APP_URL` and `campaigns.url` without a leading `www.`, and their subdomains, unless `campaigns.utm.hosts` lists others. A site beside your app's host isn't one of its subdomains: for an app on `app.example.com`, links to `example.com` or `shop.example.com` stay untagged. List every site in `campaigns.utm.hosts` then, your app's own host included, since the list replaces the default. The package doesn't guess the shared part, since telling `example.co.uk` from `co.uk` takes a list of public suffixes. A link that already holds a `utm_` parameter or a placeholder stays as written. A campaign can change the tags or switch them off.

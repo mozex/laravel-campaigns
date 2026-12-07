@@ -53,11 +53,13 @@
         "pestphp/pest-plugin-type-coverage": "^3.5|^4.0.0|^5.0.1",
         "phpstan/extension-installer": "^1.4",
         "phpstan/phpstan-deprecation-rules": "^2.0",
-        "phpstan/phpstan-phpunit": "^2.0"
+        "phpstan/phpstan-phpunit": "^2.0",
+        "spatie/flare-client-php": "^3.6.1"
     },
     "suggest": {
         "aws/aws-sdk-php": "Sends through Amazon SES with the ses driver (^3.393.3)",
-        "ext-intl": "Fetches links and images on host names written in other scripts"
+        "ext-intl": "Fetches links and images on host names written in other scripts",
+        "spatie/flare-client-php": "Keeps the package's tokens and addresses out of Flare's reports with its redaction middleware (^3.6.1)"
     },
     "autoload": {
         "psr-4": {

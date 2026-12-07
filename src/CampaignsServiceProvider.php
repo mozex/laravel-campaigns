@@ -20,17 +20,21 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\RateLimiter;
+use Mozex\Campaigns\Commands\CheckCommand;
 use Mozex\Campaigns\Commands\ConnectionsCommand;
+use Mozex\Campaigns\Commands\ImportCommand;
 use Mozex\Campaigns\Commands\ImportProviderSuppressionsCommand;
 use Mozex\Campaigns\Commands\PruneCommand;
 use Mozex\Campaigns\Commands\PumpCommand;
 use Mozex\Campaigns\Commands\ReconcileCommand;
 use Mozex\Campaigns\Commands\SyncListCommand;
 use Mozex\Campaigns\Commands\TokenCommand;
+use Mozex\Campaigns\Commands\WebhooksCommand;
 use Mozex\Campaigns\Contracts\CampaignDriver;
 use Mozex\Campaigns\Events\CampaignFirstComplaintEvent;
 use Mozex\Campaigns\Events\CampaignPausedEvent;
 use Mozex\Campaigns\Events\CampaignQueueStalledEvent;
+use Mozex\Campaigns\Events\QueueStalledEvent;
 use Mozex\Campaigns\Listeners\RecordSignInActivity;
 use Mozex\Campaigns\Listeners\RevokeDeletedPersonConnections;
 use Mozex\Campaigns\Listeners\SendCampaignAlert;
@@ -98,6 +102,9 @@ class CampaignsServiceProvider extends PackageServiceProvider
                 ImportProviderSuppressionsCommand::class,
                 TokenCommand::class,
                 ConnectionsCommand::class,
+                CheckCommand::class,
+                WebhooksCommand::class,
+                ImportCommand::class,
             ])
             ->hasInstallCommand(function (InstallCommand $command): void {
                 $command->addOption('path', null, InputOption::VALUE_REQUIRED, 'Where a first install puts the migrations, from the app root (default: database/migrations)');
@@ -194,6 +201,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
         Event::listen(CampaignPausedEvent::class, [SendCampaignAlert::class, 'paused']);
         Event::listen(CampaignFirstComplaintEvent::class, [SendCampaignAlert::class, 'firstComplaint']);
         Event::listen(CampaignQueueStalledEvent::class, [SendCampaignAlert::class, 'stalled']);
+        Event::listen(QueueStalledEvent::class, [SendCampaignAlert::class, 'queueStalled']);
 
         // A link's POSTs, counted per link: enough for a person and their
         // mail app, too few to hammer one address's consent records.

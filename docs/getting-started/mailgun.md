@@ -54,13 +54,25 @@ Your app's own mailgun mailer can serve instead, named in `CAMPAIGNS_MAILER`, wh
 
 ## Webhooks
 
-Webhooks are how bounces, spam reports and unsubscribes come back, so add them before your first campaign. In Mailgun's webhooks page, for the sending domain, point these events at your app:
+Webhooks are how bounces, spam reports and unsubscribes come back, so add them before your first campaign. Mailgun posts five events for the sending domain to your app:
 
 ```
 https://your-app.example.com/campaigns/webhooks/mailgun
 ```
 
-Subscribe `delivered`, `permanent_fail`, `temporary_fail`, `complained` and `unsubscribed`. If the domain already sends some of these events to your app's own handler, add this URL beside it rather than replacing it. `accepted` may be added too; every other event of an email already proves Mailgun took it. Leave out `opened` and `clicked`: Mailgun tracks nothing the package sends, and the driver drops them. [Mailgun's webhook guide](https://documentation.mailgun.com/docs/mailgun/user-manual/webhooks/webhooks) has the steps. Add them a few minutes before the email you first want them to report: Mailgun can take a moment to start calling a new webhook, and an event it never sent is lost unless the [reading key](#the-reading-key) replays it.
+They're `delivered`, `permanent_fail`, `temporary_fail`, `complained` and `unsubscribed`. `accepted` may be added too; every other event of an email already proves Mailgun took it. Leave out `opened` and `clicked`: Mailgun tracks nothing the package sends, and the driver drops them.
+
+The quicker way to add them is the command, run where `CAMPAIGNS_URL` (else `APP_URL`) is the address your app answers on:
+
+```bash
+php artisan campaigns:webhooks --create
+```
+
+It asks for an account API key with the Admin or Developer role at a hidden prompt, uses it for that run only and never stores it, and adds the address to each of the five events that lacks it, beside any address the event already posts to. Mailgun takes three addresses per event, so when an event missing yours already has three, the command changes nothing and names it. It refuses a run with no terminal to ask at: a key passed as an option or an env value would stay in your shell's history and in an error tracker that records command lines. Without `--create`, it shows which of the five post to your app, read with the [reading key](#the-reading-key).
+
+With no Admin or Developer key at hand (the reading key's Support role can only read webhooks), add them in Mailgun's webhooks page for the sending domain, pointing the five events at the address above. If the domain already sends some of them to your app's own handler, add this URL beside it rather than replacing it. [Mailgun's webhook guide](https://documentation.mailgun.com/docs/mailgun/user-manual/webhooks/webhooks) has the steps.
+
+Either way, add them a few minutes before the email you first want them to report: Mailgun can take a moment to start calling a new webhook, and an event it never sent is lost unless the [reading key](#the-reading-key) replays it. Mailgun keeps posting to the address you give it, so if the app moves to another host, change each webhook's URL rather than rely on a redirect from the old one.
 
 Then give the package the account's HTTP webhook signing key, from the API Security page of Mailgun's dashboard. It's neither the API key nor a sending key:
 
@@ -105,7 +117,7 @@ php artisan campaigns:import-provider-suppressions news.example.com
 php artisan campaigns:import-provider-suppressions news.example.com --force
 ```
 
-The first run is a dry run that prints what would change. `--email=someone@example.com` looks up one address instead of reading the whole lists. A bounce becomes a `hard_bounce` block, a spam report a `complaint` block with no opt-out (on purpose, as for an address the service held back while sending: the block already stops every campaign, and the list may come from another domain's mail), and the unsubscribe list an opt-out, read only for the sending domain itself. Addresses nobody has subscribed are kept with nothing but the address, so a later import can't mail them.
+The first run is a dry run that prints what would change. `--email=someone@example.com` looks up one address instead of reading the whole lists; an error tracker that records commands keeps that address with the command line, so redact it there ([Privacy and Security](../reference/privacy-and-security.md#what-your-error-tracker-should-never-see)). A bounce becomes a `hard_bounce` block, a spam report a `complaint` block with no opt-out (on purpose, as for an address the service held back while sending: the block already stops every campaign, and the list may come from another domain's mail), and the unsubscribe list an opt-out, read only for the sending domain itself. Addresses nobody has subscribed are kept with nothing but the address, so a later import can't mail them.
 
 Run it for every domain on the account that has mailed the same people, your transactional domain included: a bounce there is a fact about the address, whichever domain found it. Their unsubscribe lists are left alone, since unsubscribing from receipts isn't unsubscribing from your newsletter. When your campaigns go out from that same domain, its unsubscribe list is the sending domain's and becomes opt-outs, so anyone who unsubscribed from any of its mail stays off your campaigns.
 

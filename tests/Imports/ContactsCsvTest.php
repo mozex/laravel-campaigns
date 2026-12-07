@@ -21,6 +21,28 @@ it('reads each contact by its header, custom fields and meta by name', function 
         ->and(ContactsCsv::read("email,name\nann@example.com,Ann,,\n"))->toBe([['email' => 'ann@example.com', 'name' => 'Ann']]);
 });
 
+it('reads a file on the server as it reads an upload, a row at a time, with no cap on its rows', function (): void {
+    $head = "\u{FEFF}\r\nEmail;Name;custom_fields.Company\r\nann@example.com;\"Doe; Ann\";Acme\r\n\r\n\"multi\nline@example.com\";Line;\n";
+    $path = tempnam(sys_get_temp_dir(), 'csv');
+    file_put_contents($path, $head.str_repeat("a@example.com;A;\n", ContactsCsv::MAX_ROWS));
+
+    try {
+        $rows = iterator_to_array(ContactsCsv::stream($path));
+        $count = ContactsCsv::check($path);
+    } finally {
+        unlink($path);
+    }
+
+    expect($count)->toBe(ContactsCsv::MAX_ROWS + 2)
+        ->and(array_keys($rows))->toBe(range(1, ContactsCsv::MAX_ROWS + 2))
+        ->and(array_slice($rows, 0, 2))->toBe([
+            ['email' => 'ann@example.com', 'name' => 'Doe; Ann', 'custom_fields' => ['Company' => 'Acme']],
+            ['email' => "multi\nline@example.com", 'name' => 'Line'],
+        ])
+        ->and(array_slice($rows, 0, 2))->toBe(ContactsCsv::read($head))
+        ->and($rows[ContactsCsv::MAX_ROWS + 2])->toBe(['email' => 'a@example.com', 'name' => 'A']);
+});
+
 it('refuses a file it can\'t read rightly, naming columns and rows, never addresses', function (string $csv, string $problem): void {
     $message = '';
 

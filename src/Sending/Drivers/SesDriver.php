@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Sleep;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Contracts\CampaignDriver;
+use Mozex\Campaigns\Contracts\Drivers\ChecksMailer;
 use Mozex\Campaigns\Contracts\Drivers\ChecksSetup;
 use Mozex\Campaigns\Contracts\Drivers\ReadsMetrics;
 use Mozex\Campaigns\Contracts\Drivers\ReadsSuppressions;
@@ -73,7 +74,7 @@ use Throwable;
  * A failure is read from the AWS error code and the HTTP status, never the
  * service's words, which may quote an address.
  */
-class SesDriver implements CampaignDriver, ChecksSetup, ReadsMetrics, ReadsSuppressions, ReadsUsage, ReceivesWebhooks
+class SesDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsMetrics, ReadsSuppressions, ReadsUsage, ReceivesWebhooks
 {
     use UsesCampaignsMailer;
 
@@ -125,6 +126,28 @@ class SesDriver implements CampaignDriver, ChecksSetup, ReadsMetrics, ReadsSuppr
      * The header an EventBridge connection sends the webhook secret in.
      */
     public const WEBHOOK_HEADER = 'X-Campaigns-Webhook-Key';
+
+    /**
+     * What an error tracker must never see of this driver's traffic
+     * (Support\SensitiveData): its webhook's secret header and detail (the
+     * email and its recipient), the address in a suppression lookup's path,
+     * and the signed credentials on every request to SES's API, the
+     * session token among them.
+     *
+     * @return array{webhook: array{body: list<string>, headers: list<string>}, outgoing: list<array{host: string, path?: string, headers?: list<string>}>}
+     */
+    public static function sensitiveData(): array
+    {
+        $api = '#^email(?:-fips)?\.[a-z0-9-]+\.(?:amazonaws\.com|api\.aws)$#i';
+
+        return [
+            'webhook' => ['body' => ['detail'], 'headers' => [static::WEBHOOK_HEADER]],
+            'outgoing' => [
+                ['host' => $api, 'path' => '#^/v2/email/suppression/addresses/(?<secret>[^/]+)#i'],
+                ['host' => $api, 'headers' => ['Authorization', 'X-Amz-Security-Token']],
+            ],
+        ];
+    }
 
     /**
      * How far an event's time may be from now, in seconds: EventBridge
@@ -242,6 +265,15 @@ class SesDriver implements CampaignDriver, ChecksSetup, ReadsMetrics, ReadsSuppr
             ReadsMetrics::class => filter_var(config('campaigns.drivers.ses.vdm'), FILTER_VALIDATE_BOOL) ? null : 'campaigns.drivers.ses.vdm (CAMPAIGNS_SES_VDM) is true, with Virtual Deliverability Manager turned on in SES',
             default => null,
         };
+    }
+
+    /**
+     * The campaigns mailer as the next send checks it, retries and the
+     * SDK's model included, built but never sent through.
+     */
+    public function checkMailer(): void
+    {
+        $this->mailer();
     }
 
     public function send(OutgoingMessage $message): SendReceipt

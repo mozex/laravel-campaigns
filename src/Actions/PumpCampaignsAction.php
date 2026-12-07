@@ -14,20 +14,23 @@ use Mozex\Campaigns\Enums\MessageStatus;
 use Mozex\Campaigns\Events\CampaignCompletedEvent;
 use Mozex\Campaigns\Events\CampaignQueueStalledEvent;
 use Mozex\Campaigns\Events\CampaignStartedEvent;
+use Mozex\Campaigns\Events\QueueStalledEvent;
 use Mozex\Campaigns\Jobs\FreezeCampaignJob;
 use Mozex\Campaigns\Jobs\SendMessageJob;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Sending\Allowance;
 use Mozex\Campaigns\Sending\PumpResult;
+use Mozex\Campaigns\Support\CampaignsQueue;
 use Throwable;
 
 /**
  * One run of the pump (campaigns:pump, every minute): starts the scheduled
  * campaigns whose time came, hands back starts whose freeze was lost, and
  * for each sending campaign hands its next messages to the queue, as many as
- * its pace allows, or completes it when nothing is left. It does nothing
- * while sending is switched off.
+ * its pace allows, or completes it when nothing is left. While sending is
+ * switched off it only notes its run and reads how long the queue's oldest
+ * job has waited (queueStalledSince()).
  *
  * Messages are claimed with the run's own claim id: the pending ids are read
  * first (PostgreSQL has no UPDATE ... LIMIT), then claimed by an update that
@@ -61,8 +64,10 @@ class PumpCampaignsAction
         // by the next run, a minute later.
         rescue(fn (): bool => Cache::store(config('campaigns.cache_store'))->forever(static::LAST_RUN, now()->getTimestamp()));
 
+        $queueStalledSince = $this->queueStalledSince();
+
         if (! config('campaigns.enabled')) {
-            return new PumpResult(enabled: false);
+            return new PumpResult(enabled: false, queueStalledSince: $queueStalledSince);
         }
 
         $now = now();
@@ -97,7 +102,41 @@ class PumpCampaignsAction
             }
         }
 
-        return new PumpResult(true, $started, $handedBack, array_filter($claimed), $stalled, $completed);
+        return new PumpResult(true, $started, $handedBack, array_filter($claimed), $stalled, $completed, $queueStalledSince);
+    }
+
+    /**
+     * When the campaigns queue's oldest job was queued, once it has waited
+     * past campaigns.alerts.queue_minutes, after firing QueueStalledEvent;
+     * null otherwise, and without reading the queue while that is null.
+     *
+     * Read before the switch: double opt-in emails, feedback and starts
+     * wait on the queue while sending is off too, and a campaign's own
+     * stall (isStalled()) sees only its queued messages. A queue that can't
+     * say counts as no stall, as CampaignsQueue::oldestJob() explains. The
+     * event's listeners can't stop the run: a failure is reported.
+     */
+    protected function queueStalledSince(): ?CarbonInterface
+    {
+        $minutes = config('campaigns.alerts.queue_minutes');
+
+        if (! is_numeric($minutes)) {
+            return null;
+        }
+
+        $oldest = CampaignsQueue::oldestJob()['oldest'];
+
+        if ($oldest === null || $oldest->getTimestamp() >= now()->getTimestamp() - (float) $minutes * 60) {
+            return null;
+        }
+
+        try {
+            QueueStalledEvent::dispatch(CampaignsQueue::connection(), CampaignsQueue::name(), $oldest);
+        } catch (Throwable $exception) {
+            report($exception);
+        }
+
+        return $oldest;
     }
 
     /**

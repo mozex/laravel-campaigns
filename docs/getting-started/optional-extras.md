@@ -37,7 +37,7 @@ Gmail tells no sender who marked its mail as spam, so no driver hears about thos
 CAMPAIGNS_ALERT_ADDRESS=ops@example.com
 ```
 
-The package mails it when the stop-loss pauses a campaign or a whole sending domain, when a campaign gets its first spam report, and when a campaign's queue stalls (at most once every six hours), through your app's default mailer rather than the campaigns mailer, since the sending domain may be what just failed. When your default mailer goes through the same domain or provider account, a failure there stops the alert too: listen to the events instead and send a message to a chat channel. [Events](../reference/events.md#the-alert-mail) has the details and the events behind it.
+The package mails it when the stop-loss pauses a campaign or a whole sending domain, when a campaign gets its first spam report, and when a campaign's queue stalls or the campaigns queue's oldest job has waited more than 15 minutes (at most once every six hours), through your app's default mailer rather than the campaigns mailer, since the sending domain may be what just failed. When your default mailer goes through the same domain or provider account, a failure there stops the alert too: listen to the events instead and send a message to a chat channel. [Events](../reference/events.md#the-alert-mail) has the details and the events behind it.
 
 ## The spam score check
 
@@ -49,6 +49,8 @@ The package mails it when the stop-loss pauses a campaign or a whole sending dom
 ```
 
 The pre-send checks then send each rendered email to Postmark's free SpamAssassin checker and report its score ([Emails and Templates](../campaigns/emails.md#pre-send-checks)). It's off by default because the email leaves your server for a third party, sample details in place of a real person's.
+
+Turn it on unless your emails must stay unseen until they're sent. Many mail servers run SpamAssassin, which calls an email spam at a score of 5 by default, and the report names each rule the email trips: little text around a large image, a subject in capitals, HTML a filter reads as broken. A preview shows none of that, and an agent can fix it before the first person gets the email.
 
 ## Sign-in for chat apps
 

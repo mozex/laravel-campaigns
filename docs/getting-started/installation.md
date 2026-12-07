@@ -56,6 +56,8 @@ Before the first campaign, the domain needs three DNS records. Gmail and Yahoo r
 
 Adding the domain and its records is your provider's own procedure; each driver's page links to it. Send nothing until the provider shows the domain as verified. Gmail and Yahoo also ask for one-click unsubscribe, which the package adds to every campaign email, and a spam rate kept under 0.1% that never reaches 0.3%, which agents can watch once you set up [Gmail's spam rate](./optional-extras.md#gmails-spam-rate).
 
+If people sign in to your app with Apple, some of them have an `@privaterelay.appleid.com` address, which forwards only mail from domains registered with Apple. Add the sending domain under Sign in with Apple for Email Communication in your Apple developer account ([Apple's steps](https://developer.apple.com/help/account/capabilities/configure-private-email-relay-service/)), or every campaign email to those people bounces. Apple then checks that the domain passes SPF, or that a DKIM signature names the From address's domain.
+
 Settings that take a domain:
 
 | Setting | Takes |
@@ -97,7 +99,7 @@ CAMPAIGNS_TEST_ADDRESSES=you@example.com,colleague@example.com
 - Test emails go only to the test addresses: these, and up to 10 more an agent adds while the app runs, which Claude Code asks you about first (in other clients, the agent is told to ask). Until there's one, no test email goes out.
 - On your own machine, any postal address and privacy link will do. The pre-send checks report the privacy link only: `privacy_link` fails while `CAMPAIGNS_PRIVACY_URL` is unset, and `links` while the address doesn't answer.
 
-Every link the package puts in an email (unsubscribe, confirmation, the web version, tracked links) starts with `CAMPAIGNS_URL`, which defaults to `APP_URL`, and must be https in production: mail apps' one-click unsubscribe takes only an https address. Mail already delivered keeps pointing there, so that host must keep answering those links for as long as the mail exists. Nothing refuses an http address, so on your own machine an app served over plain http (`php artisan serve`) sends and tracks test emails, but can't use images, which must be https ([below](#store-email-images)).
+Every link the package puts in an email (unsubscribe, confirmation, the web version, tracked links) starts with `CAMPAIGNS_URL`, which defaults to `APP_URL`, and must be https in production: mail apps' one-click unsubscribe takes only an https address. Mail already delivered keeps pointing there, so that host must keep answering those links for as long as the mail exists, with the package's own answers rather than a redirect. If the app moves to another domain, keep the old host serving `/campaigns/`: a mail app's one-click unsubscribe is a POST, which a 301 or 302 sends on as a GET that unsubscribes nobody, since opening a page changes nothing. Your sending service's webhooks keep posting to the address you gave them, so point them at the new host yourself rather than rely on a redirect. Nothing refuses an http address, so on your own machine an app served over plain http (`php artisan serve`) sends and tracks test emails, but can't use images, which must be https ([below](#store-email-images)).
 
 ## Store email images
 
@@ -177,13 +179,15 @@ On those paths:
 - **Answered during maintenance.** The package keeps `/campaigns/` out of `php artisan down` itself, so a mail app's one-click unsubscribe, the pixel, tracked links and the service's webhooks keep working through a deploy. A CDN or load balancer with a maintenance page of its own needs the same exception. The MCP server answers 503 like the rest of your app.
 - **No rewriting of the pages' HTML.** Everything under `/campaigns/` answers with `Cache-Control: no-transform`, which Cloudflare's [email address obfuscation](https://developers.cloudflare.com/waf/tools/scrape-shield/email-address-obfuscation/) respects. A CDN that changes HTML anyway (hiding email addresses behind a script, injecting scripts of its own) breaks the pages: every page's security policy blocks scripts, the injected one included, so a reader sees a placeholder where their address should be.
 
+To see what your CDN does with these paths, run `php artisan campaigns:check --network` on the server once the app is public: it fetches the pixel twice, posts to the webhook route and the MCP server, and names a Cloudflare challenge (`cf-mitigated`) or a cached answer (`cf-cache-status: HIT`, `Age`) it gets back. It can't see a rule that only applies to other countries or networks.
+
 Behind a load balancer or CDN, also make your app trust the proxy's forwarded headers ([Laravel's TrustProxies](https://laravel.com/docs/requests#configuring-trusted-proxies)), unless your web server already sets the client's address from the CDN's header (nginx's real IP module, for one). The pages are throttled per visitor by IP address, and without either every visitor shares the proxy's.
 
 Whatever stands in front of the app, even nothing, mind the request size. Agents upload files to `/mcp/campaigns/uploads/...`, 25 MB at most by default (`campaigns.uploads.max_size`). Laravel holds every request's body to PHP's `post_max_size`, so raise that to match, and keep both under what your web server (nginx's `client_max_body_size`, for one) and any proxy accept in one request. The upload tool tells agents the smaller of the two limits.
 
 ## Keep tokens out of your error tracker
 
-Error trackers keep request paths, bodies and outgoing requests, and some of the package's carry secrets or a person's address: every page link holds a token that unsubscribes or shows one person's email, and a webhook's body holds the recipient's address. If your app reports to one, redact what [Privacy and Security](../reference/privacy-and-security.md#what-your-error-tracker-should-never-see) lists before the first email goes out. Without a tracker, there's nothing to do.
+Error trackers keep request paths, bodies and outgoing requests, and some of the package's carry secrets or a person's address: every page link holds a token that unsubscribes or shows one person's email, and a webhook's body holds the recipient's address. If your app reports to one, redact what [Privacy and Security](../reference/privacy-and-security.md#what-your-error-tracker-should-never-see) lists before the first email goes out. With Flare, that's the package's middleware in `config/flare.php` and one line in a service provider ([Flare](../reference/privacy-and-security.md#flare)); any other tracker can call `SensitiveData` from its own scrubbing hook ([Other trackers](../reference/privacy-and-security.md#other-trackers)). Without a tracker, there's nothing to do.
 
 ## Fill a list
 
@@ -207,6 +211,8 @@ It prints the token once, with the `claude mcp add` command that adds the server
 ## Turn sending on and send a test
 
 Sending is off until you set `CAMPAIGNS_ENABLED=true`, then restart your queue workers (`php artisan queue:restart`): a worker keeps the settings it started with, and one that still reads sending as off fails the test with "Sending was switched off before the test went out." While it's off, nothing is handed to the queue, campaigns can't start or resume, and no test or double opt-in email goes out. Everything that only records what people chose keeps working: subscriptions, unsubscribes, the consent records. So you can install the package, connect your lists and let agents draft campaigns before anything can reach an inbox.
+
+Before the first test, run `php artisan campaigns:check` on the server, and again after each deploy. It checks the driver and its mailer, the queue's settings, the cache store, that the scheduler ran in the last five minutes, that every migration ran, and that a one-click unsubscribe and the MCP server get the package's own answers through your app's middleware. It prints a line per check and exits 1 when something a campaign needs fails. Nothing runs it for you. Once the app is public, run `php artisan campaigns:check --network` from the server as well: it fetches the package's routes through `CAMPAIGNS_URL` as mail apps and your service reach them, and lists the webhooks your service lacks.
 
 Once it's on, ask your agent to call `get_overview`, which lists in `sending.notes` what isn't set up yet, then to copy the starter template into a template of your own (`create_template` with `from: "starter"`; the starter itself is read-only) and send a test of it to your test address. When it arrives, check that its images load and that its unsubscribe link opens the package's page on your app.
 

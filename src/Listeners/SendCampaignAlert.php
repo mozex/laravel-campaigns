@@ -10,6 +10,7 @@ use Mozex\Campaigns\Campaigns;
 use Mozex\Campaigns\Events\CampaignFirstComplaintEvent;
 use Mozex\Campaigns\Events\CampaignPausedEvent;
 use Mozex\Campaigns\Events\CampaignQueueStalledEvent;
+use Mozex\Campaigns\Events\QueueStalledEvent;
 use Mozex\Campaigns\Mail\CampaignAlertMail;
 use Mozex\Campaigns\Sending\StopLoss;
 use Throwable;
@@ -17,8 +18,11 @@ use Throwable;
 /**
  * The package's own alert: a mail to campaigns.alert_address (nobody when it
  * is empty) when a campaign paused itself (never for a person's own pause),
- * got its first spam report, or has emails waiting on a queue nobody works
- * (at most once every STALLED_HOURS hours, whichever campaign).
+ * got its first spam report, or has emails waiting on a queue nobody works,
+ * and when the campaigns queue's oldest job has waited past
+ * campaigns.alerts.queue_minutes. The two stalls share one mark: at most one
+ * mail every STALLED_HOURS hours, whichever campaign or the queue itself,
+ * since a stopped worker fires both.
  *
  * Sent at once through the app's default mailer, never queued and never
  * through the campaigns mailer: a stalled queue would hold a queued alert,
@@ -71,6 +75,39 @@ class SendCampaignAlert
 
     public function stalled(CampaignQueueStalledEvent $event): void
     {
+        $campaign = $event->campaign;
+
+        $this->sendStalled(__('campaigns::mail.alert.stalled_subject', ['app' => $this->app()]), [
+            __('campaigns::mail.alert.stalled', [
+                'count' => number_format($event->stalledMessages),
+                'campaign' => $campaign->name,
+                'key' => $campaign->key,
+                'queue' => (string) config('campaigns.queue.name'),
+                'since' => $event->oldestClaimedAt->format('Y-m-d H:i T'),
+            ]),
+            __('campaigns::mail.alert.stalled_next', ['hours' => static::STALLED_HOURS]),
+        ]);
+    }
+
+    public function queueStalled(QueueStalledEvent $event): void
+    {
+        $this->sendStalled(__('campaigns::mail.alert.queue_stalled_subject', ['app' => $this->app()]), [
+            __('campaigns::mail.alert.queue_stalled', [
+                'queue' => $event->queue,
+                'connection' => $event->connection,
+                'since' => $event->oldestJobAt->format('Y-m-d H:i T'),
+            ]),
+            __('campaigns::mail.alert.stalled_next', ['hours' => static::STALLED_HOURS]),
+        ]);
+    }
+
+    /**
+     * Mails a stall unless one went out in the last STALLED_HOURS hours.
+     *
+     * @param  list<string>  $lines
+     */
+    protected function sendStalled(string $subject, array $lines): void
+    {
         if ($this->address() === null) {
             return;
         }
@@ -82,21 +119,8 @@ class SendCampaignAlert
             return;
         }
 
-        $campaign = $event->campaign;
-
-        $sent = $this->send(__('campaigns::mail.alert.stalled_subject', ['app' => $this->app()]), [
-            __('campaigns::mail.alert.stalled', [
-                'count' => number_format($event->stalledMessages),
-                'campaign' => $campaign->name,
-                'key' => $campaign->key,
-                'queue' => (string) config('campaigns.queue.name'),
-                'since' => $event->oldestClaimedAt->format('Y-m-d H:i T'),
-            ]),
-            __('campaigns::mail.alert.stalled_next', ['hours' => static::STALLED_HOURS]),
-        ]);
-
         // A notice that never went out holds nothing back.
-        if (! $sent) {
+        if (! $this->send($subject, $lines)) {
             rescue(fn (): bool => Cache::store(config('campaigns.cache_store'))->forget(static::STALLED_MARK));
         }
     }

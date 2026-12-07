@@ -464,13 +464,16 @@ it('answers every tool within its output schema, through a template\'s checks an
     // Every other field that may be null, and every list, held a value at
     // least once. These stay null on purpose: verdict reasons Google's
     // compliance answer here doesn't give, the reading's note (Gmail unread
-    // or reporting no day) and the unblock check's error (the provider
-    // unread).
+    // or reporting no day), the unblock check's error (the provider unread)
+    // and the overview's oldest job (the queue is sync, which holds none;
+    // the faked queue can't fill it, since Laravel 12's fake dates nothing,
+    // so QueueHealthTest dates one on a real queue).
     expect(neverFilled())->toBe([
         '.gmail.compliance.registrable_domain.honor_unsubscribe.reason',
         '.gmail.compliance.registrable_domain.one_click_unsubscribe.reason',
         '.gmail.compliance.subdomain.one_click_unsubscribe.reason',
         '.gmail.note',
         '.provider.error',
+        '.sending.oldest_job_at',
     ]);
 })->with('databases');

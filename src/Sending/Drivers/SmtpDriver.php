@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Sending\Drivers;
 
+use Illuminate\Contracts\Mail\Mailer as MailerContract;
 use Illuminate\Mail\Mailer;
 use Mozex\Campaigns\Contracts\CampaignDriver;
+use Mozex\Campaigns\Contracts\Drivers\ChecksMailer;
 use Mozex\Campaigns\Enums\DeliveryFailure;
 use Mozex\Campaigns\Enums\SendFailure;
 use Mozex\Campaigns\Mail\CampaignEmail;
@@ -50,7 +52,7 @@ use Throwable;
  * which a server without SMTPUTF8 can't take, is refused for good before
  * anything is sent.
  */
-class SmtpDriver implements CampaignDriver
+class SmtpDriver implements CampaignDriver, ChecksMailer
 {
     use UsesCampaignsMailer;
 
@@ -68,9 +70,18 @@ class SmtpDriver implements CampaignDriver
      */
     protected const BAD_MAILBOX = ['5.1.1', '5.1.2', '5.1.3', '5.1.10'];
 
+    /**
+     * The campaigns mailer as the next send checks it, built but never
+     * connected: the server is first spoken to by a send.
+     */
+    public function checkMailer(): void
+    {
+        $this->mailer();
+    }
+
     public function send(OutgoingMessage $message): SendReceipt
     {
-        $mailer = $this->campaignsMailer(EsmtpTransport::class, 'SMTP', 'the smtp transport');
+        $mailer = $this->mailer();
         $transport = $mailer instanceof Mailer ? $mailer->getSymfonyTransport() : null;
 
         if ($transport instanceof EsmtpTransport) {
@@ -118,6 +129,19 @@ class SmtpDriver implements CampaignDriver
         }
 
         return new SendReceipt($id);
+    }
+
+    /**
+     * The campaigns mailer, checked before anything is sent: one that isn't
+     * named, can't be built, doesn't use the smtp transport or delivers
+     * nothing in production refuses for the whole domain until its config
+     * is fixed.
+     *
+     * @throws SendFailed
+     */
+    protected function mailer(): MailerContract
+    {
+        return $this->campaignsMailer(EsmtpTransport::class, 'SMTP', 'the smtp transport');
     }
 
     /**

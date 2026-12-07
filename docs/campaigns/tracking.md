@@ -31,7 +31,10 @@ Outlook's VML buttons inside conditional comments (`<!--[if mso]><v:roundrect hr
 ```html
 <a href="https://shop.example.com/sale">Shop the sale</a>
 <a href="https://shop.example.com/terms" data-campaigns-no-track>Terms</a>
+<a href="https://instagram.com/example" data-campaigns-no-track><img src="https://cdn.example.com/instagram.png" alt="Instagram"></a>
 ```
+
+Mark the links whose clicks say nothing about the email, such as the social icons in a footer that every email repeats. Their clicks then stay out of the report, so its clicks and click rate measure what the email itself offered.
 
 ## People and machines
 

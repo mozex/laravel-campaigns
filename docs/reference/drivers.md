@@ -29,7 +29,9 @@ A driver with neither `ReceivesWebhooks` nor `ReadsEvents` (or whose settings le
 
 `usage()` returns a `Mozex\Campaigns\Sending\Usage`: what the whole account sent in its period (`Usage::MONTH`, the calendar month in UTC, for a plan with a monthly volume; `Usage::DAY`, the last 24 hours, for a rolling quota), the allowance for that period (null when there's no limit or none is known), whether the service holds back mail past it or bills it, the most it takes a second, and notes in words. The package keeps a reading for an hour.
 
-The Mailgun driver has all five abilities: its webhooks once `MAILGUN_WEBHOOK_SIGNING_KEY` is set, the other four once `CAMPAIGNS_MAILGUN_API_KEY` is. The Amazon SES driver reads its suppression list and sending quota, takes webhooks once `CAMPAIGNS_SES_WEBHOOK_SECRET` is set and reads daily counts once `CAMPAIGNS_SES_VDM` is on, but has no logs. The SMTP driver has none. The fake has all five too; `FakeSendOnlyDriver` (send only) and `FakeWebhookDriver` (webhooks and suppression lists) share its `FakesDriver` trait, for testing what the package does with fewer.
+`SetsUpWebhooks` sits outside that list, since it reads nothing back. Its `webhooks(string $url, ?string $key = null): array` says, for each event the service needs, whether it posts to `$url`, read with the driver's own configured key when `$key` is null; `createWebhooks(string $url, string $key): array` adds `$url` to the events missing it and returns them; `webhookKey(): string` names the key that takes, in the service's words. `campaigns:webhooks` lists through it, and `--create` passes the key it asked for at a hidden prompt, never kept. Mark every parameter that carries that key `#[\SensitiveParameter]`, so it stays out of stack traces. Without the interface, `campaigns:webhooks` refuses and points at the driver's setup page.
+
+The Mailgun driver has all five abilities: its webhooks once `MAILGUN_WEBHOOK_SIGNING_KEY` is set, the other four once `CAMPAIGNS_MAILGUN_API_KEY` is. It also sets up its webhooks through Mailgun's API, needing no setting for that. The Amazon SES driver reads its suppression list and sending quota, takes webhooks once `CAMPAIGNS_SES_WEBHOOK_SECRET` is set and reads daily counts once `CAMPAIGNS_SES_VDM` is on, but has no logs. The SMTP driver has none. The fake has all five too, and sets up webhooks in memory (`postsTo()` says where its service posts an event); `FakeSendOnlyDriver` (send only) and `FakeWebhookDriver` (webhooks and suppression lists) share its `FakesDriver` trait, for testing what the package does with fewer.
 
 ## Registering a driver
 
@@ -71,6 +73,8 @@ A service posts to `/campaigns/webhooks/<name>`. The route answers for a driver 
 `verifyWebhook()` returns false for a request that isn't the service's (406), and throws a `CampaignsException` when the driver can't verify one for another reason (500, reported at most once an hour, so the service retries while you fix it). Refuse a request dated more than 24 hours from now in either direction: the package keeps the one-time values it has seen for 48 hours.
 
 `parseWebhook()` returns a list of `Mozex\Campaigns\Sending\Feedback`. The package stores each event once by its `providerEventId` and the driver's name, so give an event the same id whether it came by webhook or from the logs. Set `replayKey` only when the request carries a signed one-time value (Mailgun's token); a request verified by a shared secret needs none. Put the service's details worth keeping in `payload`, never a recipient's address or IP, and the package's terms in `failure` (`DeliveryFailure`).
+
+Describe what your driver's webhooks and API calls carry with `SensitiveData::driver()` ([Privacy and Security](./privacy-and-security.md#a-driver-of-your-own)), so error trackers redact it; until you do, its webhook's whole body is censored.
 
 ## Reading
 

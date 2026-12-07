@@ -23,12 +23,31 @@
         button + button { margin-inline-start: .5rem; }
         button.secondary { background: #e4e4e7; color: #18181b; }
         button.secondary:hover, button.secondary:focus-visible { background: #d4d4d8; }
+        .app a { color: inherit; text-decoration: none; }
+        .app img { display: block; max-width: 12rem; max-height: 3rem; }
+@if ($look['accent'] ?? null)
+        button:not(.secondary) { background: {{ $look['accent'] }}; color: {{ $look['accent_text'] }}; }
+        button:not(.secondary):hover, button:not(.secondary):focus-visible { background: {{ $look['accent'] }}; filter: brightness(.9); }
+@endif
     </style>
+@if ($look['stylesheet'] ?? null)
+    <link rel="stylesheet" href="{{ $look['stylesheet'] }}">
+@endif
 </head>
 <body>
     <main>
         <p class="app">
+@if ($look['home_url'] ?? null)
+            <a href="{{ $look['home_url'] }}">
+@endif
+@if ($look['logo'] ?? null)
+            <img src="{{ $look['logo'] }}" alt="{{ $app }}">
+@else
             {{ $app }}
+@endif
+@if ($look['home_url'] ?? null)
+            </a>
+@endif
         </p>
         @yield('content')
     </main>

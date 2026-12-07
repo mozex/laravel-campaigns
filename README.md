@@ -90,7 +90,7 @@ php artisan campaigns:install
 
 ## Quick Start
 
-Send from a domain kept for marketing, such as `news.example.com`, set up at your provider with SPF, DKIM and a DMARC record. With Mailgun, the default driver, the package writes its `campaigns` mailer from three settings. Point the domain's webhooks in Mailgun at `https://your-app.example.com/campaigns/webhooks/mailgun`, so bounces, spam reports and unsubscribes come back, and set the sender:
+Send from a domain kept for marketing, such as `news.example.com`, set up at your provider with SPF, DKIM and a DMARC record. With Mailgun, the default driver, the package writes its `campaigns` mailer from three settings. Point the domain's webhooks in Mailgun at `https://your-app.example.com/campaigns/webhooks/mailgun` (`php artisan campaigns:webhooks --create` adds them, asking for an Admin or Developer API key at a hidden prompt), so bounces, spam reports and unsubscribes come back, and set the sender:
 
 ```dotenv
 CAMPAIGNS_MAILGUN_DOMAIN=news.example.com
@@ -121,7 +121,7 @@ php artisan campaigns:sync-list accounts --force
 php artisan campaigns:token create laptop
 ```
 
-The token command prints the `claude mcp add` line that adds the server to Claude Code with the token; other MCP clients take the same address and an `Authorization: Bearer` header. Run `php artisan storage:link` (email images go on the `public` disk by default, so `APP_URL` must be https), a worker for the `campaigns` queue and the scheduler, then set `CAMPAIGNS_ENABLED=true` and ask your agent to copy the starter template into one of your own and send you a test of it. Once the test arrives, `get_test_sends` shows `delivered_at` when Mailgun's delivery event has reached your app, which proves the webhooks work.
+The token command prints the `claude mcp add` line that adds the server to Claude Code with the token; other MCP clients take the same address and an `Authorization: Bearer` header. Run `php artisan storage:link` (email images go on the `public` disk by default, so `APP_URL` must be https), a worker for the `campaigns` queue and the scheduler, then set `CAMPAIGNS_ENABLED=true` and ask your agent to copy the starter template into one of your own and send you a test of it. Once the test arrives, `get_test_sends` shows `delivered_at` when Mailgun's delivery event has reached your app, which proves the webhooks work. After each deploy, `php artisan campaigns:check` on the server reads the mailer, queue, scheduler, cache store, migrations and routes, and exits non-zero when something a campaign needs is missing.
 
 The [installation guide](https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/installation.md) walks through every required step in order, for any provider, host and CDN, and [Optional Extras](https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/optional-extras.md) covers what you can add after: Gmail's spam rate, your plan's volume, OAuth sign-in for chat apps and the rest.
 

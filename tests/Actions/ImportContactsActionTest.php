@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Mozex\Campaigns\Actions\ConfirmSubscriptionAction;
+use Mozex\Campaigns\Actions\CreateListAction;
 use Mozex\Campaigns\Actions\ImportContactsAction;
 use Mozex\Campaigns\Actions\OptInAction;
 use Mozex\Campaigns\Actions\SubscribeAction;
@@ -364,6 +365,28 @@ it('refuses a dynamic list, which follows the app\'s records only', function ():
 
     expect(fn () => import([['email' => 'a@example.com']], $list))
         ->toThrow(CampaignsException::class, 'The list "accounts" follows the app\'s records');
+});
+
+it('gives a closure\'s list inside each row that joins it, rolled back with the row, and refuses a dynamic one there', function (): void {
+    $make = fn (): CampaignList => app(CreateListAction::class)->execute('expo', 'Expo');
+    $rows = [['email' => 'ann@example.com'], ['email' => 'bob@example.com', 'opted_out' => 'yes'], ['email' => 'ann@example.com']];
+    $context = new ConsentContext('expo');
+
+    // Inside a caller's transaction each row is a savepoint, which rolls
+    // the list back with it.
+    $dryRun = DB::transaction(fn (): ImportResult => app(ImportContactsAction::class)->execute($rows, $make, $context, dryRun: true, firstRow: 7));
+    $left = CampaignList::query()->count();
+    // A subscriber an app record stands behind, which only the import
+    // itself keeps off a dynamic list it doesn't feed.
+    Member::query()->create(['email' => 'carol@example.com']);
+    $dynamic = CampaignList::factory()->dynamic()->create(['key' => 'accounts']);
+    $refused = app(ImportContactsAction::class)->execute([['email' => 'carol@example.com']], fn (): CampaignList => $dynamic, $context, dryRun: false);
+
+    expect($left)->toBe(0)
+        ->and(importCounts($dryRun))->toBe(['created' => 2, 'joined' => 2, 'opted_out' => 1])
+        ->and($dryRun->problems)->toBe(['Row 9: the same address as row 7, which counts instead.'])
+        ->and($refused->problems)->toBe(['Row 1: The list "accounts" follows the app\'s records, so nobody is added to it or taken off it by hand. Opt the person out, or change the record.'])
+        ->and(Subscription::query()->where('list_id', $dynamic->id)->exists())->toBeFalse();
 });
 
 it('leaves contacts waiting on a double opt-in list and mails nobody', function (): void {

@@ -99,3 +99,32 @@ class CourseCatalog implements AgentResource
 - The server lists your resources on every request. One whose class fails to load or whose `description()` throws is reported to your error tracker and left out, so a broken resource never stops an agent from pausing a campaign.
 - Name resources with letters, digits and dashes: the name becomes part of an address.
 - Agents follow a brand guide or style resource as written, so it holds the decisions of whoever owns the voice (the tone, a sign-off, what never to say). Go through it with them before the first campaign, and change it when they decide otherwise, so the next email follows the new choice.
+
+### A brand guide in Markdown
+
+A brand guide reads best as a Markdown file in your repository, which the people who own the voice can edit and review like any other change. A resource serves it whole as one page:
+
+```php
+use Illuminate\Contracts\Pagination\Paginator as PaginatorContract;
+use Illuminate\Pagination\Paginator;
+use Mozex\Campaigns\Contracts\AgentResource;
+
+class BrandGuide implements AgentResource
+{
+    public function description(): string
+    {
+        return 'Our voice, the words we use and avoid, and how every email signs off. Follow it in every email.';
+    }
+
+    public function read(int $page): PaginatorContract
+    {
+        $guide = strtr(file_get_contents(resource_path('campaigns/brand-guide.md')), [
+            '{pro_price}' => config('billing.plans.pro.price'),
+        ]);
+
+        return new Paginator($page === 1 ? [['guide' => $guide]] : [], 1, $page);
+    }
+}
+```
+
+The `strtr()` fills in values your app already knows, such as a plan's price, as the guide is read, so the file never quotes a stale one. Keep the file under about 45,000 characters, since the page must fit in one answer; split a longer guide into sections, one per page.

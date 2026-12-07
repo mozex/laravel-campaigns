@@ -21,6 +21,8 @@ return [
         'stalled_subject' => ':app: campaign emails are waiting on the queue',
         'stalled' => ':count emails of the campaign ":campaign" (:key) have waited on the ":queue" queue since :since, and it sends nothing more until they move.',
         'stalled_next' => 'Check that a worker runs that queue. This notice comes at most once every :hours hours.',
+        'queue_stalled_subject' => ':app: jobs are waiting on the campaigns queue',
+        'queue_stalled' => 'The oldest job on the ":queue" queue (connection ":connection") has waited since :since. Double opt-in emails, the sending service\'s feedback, campaign starts and their emails all wait behind it.',
     ],
 
     'footer' => [

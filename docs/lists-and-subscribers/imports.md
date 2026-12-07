@@ -3,9 +3,30 @@ title: Imports
 weight: 3
 ---
 
-Moving from another email service means bringing its contacts, opt-outs, blocks and engagement along. `ImportContactsAction` does that from rows you read however the other service exports them, and it's what agents' CSV imports and the provider suppressions import go through too.
+Moving from another email service means bringing its contacts, opt-outs, blocks and engagement along. Export them as a CSV and `campaigns:import` brings in a list of any size on the server. For a source that isn't a CSV, `ImportContactsAction` takes rows you read yourself. Both go through that action, as agents' CSV imports and the provider suppressions import do.
 
-## Writing an import command
+## Importing a CSV on the server
+
+```bash
+php artisan campaigns:import storage/app/old-service.csv --list=newsletter --create-list="Newsletter" --source=old-service
+```
+
+The file's first line names its columns: `email` (required), `name`, `first_name`, `locale`, `timezone`, `country`, `last_opened_at`, `last_clicked_at`, `last_active_at`, `first_mailed_at`, `opted_out` (`yes`, `no`, `true`, `false`, `1` or `0`), `blocked` (`hard_bounce`, `complaint` or another block reason), `custom_fields.<name>` for a custom field and `meta.<name>` for a value kept on the consent records. Values are separated by commas, semicolons or tabs, and the file is UTF-8. It's the same format agents upload, without their 2,000-row limit: the command reads the file one row at a time.
+
+- Without `--force` it's a dry run: each row is imported and rolled back, so the counts are the real run's.
+- The whole file is checked before anything is written. A header it can't read, text that isn't UTF-8, or a row with more values than the header has columns refuses the file, naming rows by number.
+- `--list` is the key of the static list the contacts join. A dynamic or archived list is refused. Leave it out to record only opt-outs and blocks, and engagement for subscribers that already exist.
+- `--create-list=<name>` creates the list when no list has that key: a static list with single opt-in and `consent` as its default basis, made before the first row. The dry run tells you it would, and counts as if the list were there. When the list exists, the contacts join it and the command says so, so the same command line works for every run below.
+- `--source` names the import in each consent record (`import` by default), and `--notice` records the version of the notice the contacts were shown. The basis is always `imported`.
+- `--row=<n>` imports one row alone, as if it were the file's only row. Row 1 is the first after the header, and its problem keeps its number in the file.
+
+Run it in four steps: a dry run, then `--row` with `--force` on one ordinary row, then `--row` on the hardest row you have (an opted-out contact, or one with custom fields), then the whole file with `--force`. Each run prints the counts and the problems, named by row number and never by address.
+
+A run that stops at a database error names the row and exits non-zero. On a forced run the rows before it stay imported, and running the same command again picks up the rest: the rows already imported count as already on the list.
+
+## Importing from code
+
+For a source that isn't a CSV, such as another service's API or a database you're moving off, read its rows yourself and pass them to the action:
 
 ```php
 use Illuminate\Support\Carbon;
@@ -45,6 +66,7 @@ $this->line(json_encode($result->toArray(), JSON_PRETTY_PRINT));
 - `context` names the import (its `source`) and its basis, `imported` unless you give another. Its `meta` is kept on every consent record and wins over a row's own, so a row can't rewrite who made the change.
 - `dryRun` is the real import inside rolled-back transactions, so its counts are the real run's.
 - `only` imports one address, to try the run on one contact first.
+- `firstRow` is the number of the first row you pass, for a later part of a file, so problems keep the file's row numbers.
 
 The result counts each change (`created`, `updated`, `joined`, `already_on_list`, `blocked`, `opted_out`, `kept_suppressed`, `not_found`) and lists problems by row number, never by address, since an agent's chat may show them. `never_mailed` counts the imported addresses that end opted out or blocked, those that already were included. `suppressions_lost` counts the rows whose opt-out or block couldn't be recorded because their address, or their `opted_out` or `blocked` value, can't be read: fix those rows and import them again.
 
@@ -55,8 +77,8 @@ Addresses are trimmed and lower-cased as your subscribers' are, and an import al
 Run the import in this order:
 
 1. Sync your dynamic lists (`php artisan campaigns:sync-list <key>`), so every record of yours already has a subscriber. A run with `list: null` only adds to subscribers that exist: a row that carries only engagement for an address nobody has is `not_found`, and its dates are dropped.
-2. Run once with `list: null` for the addresses that belong to your records, and for every opt-out and block the old service holds, whoever they belong to.
-3. Run once for each static list, with the contacts that aren't records of yours. Create the list first (`create_list`, or `CreateListAction`): `CampaignList::forKey()` finds only a list that exists. An empty list does no harm, and you can archive one you end up not needing.
+2. Run once with `list: null` (`campaigns:import` without `--list`) for the addresses that belong to your records, and for every opt-out and block the old service holds, whoever they belong to.
+3. Run once for each static list, with the contacts that aren't records of yours. Create the list first (`--create-list`, `create_list` or `CreateListAction`): `CampaignList::forKey()` finds only a list that exists. An empty list does no harm, and you can archive one you end up not needing.
 
 Don't wrap an import or its dry run in a transaction of your own. Each row then runs as a savepoint inside yours, so nothing commits until your transaction does, and every row's locks stay held until then.
 
@@ -81,4 +103,4 @@ Each row is its own transaction, unless you run the import inside one of yours (
 
 ## From agents
 
-Agents add up to 100 contacts with `add_contacts`, naming the basis, and up to 2,000 from a CSV through an upload link, with `preview_contacts_import` first and `run_contacts_import` once the person has seen the preview's numbers. For a larger list, split it into files of 2,000, each previewed and run on its own, or write a command of your own on the server, like the one above.
+Agents add up to 100 contacts with `add_contacts`, naming the basis, and up to 2,000 from a CSV through an upload link, with `preview_contacts_import` first and `run_contacts_import` once the person has seen the preview's numbers. For a larger list, split it into files of 2,000, each previewed and run on its own, or run `campaigns:import` on the server.

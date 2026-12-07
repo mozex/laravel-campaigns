@@ -149,7 +149,7 @@ class Overview
     }
 
     /**
-     * @return array{enabled: bool, driver: array{name: string, abilities: list<string>}, mailer: string, from_address: ?string, from_name: ?string, reply_to: ?string, domain: ?string, test_addresses: list<string>, spam_score_check: bool, notes: list<string>}
+     * @return array{enabled: bool, driver: array{name: string, abilities: list<string>}, mailer: string, from_address: ?string, from_name: ?string, reply_to: ?string, domain: ?string, test_addresses: list<string>, spam_score_check: bool, oldest_job_at: ?string, notes: list<string>}
      */
     protected static function sending(): array
     {
@@ -225,6 +225,12 @@ class Overview
             $notes[] = $queue;
         }
 
+        $waiting = CampaignsQueue::oldestJob();
+
+        if ($waiting['unread'] !== null) {
+            $notes[] = $waiting['unread'];
+        }
+
         if (($signIn = SignIn::note()) !== null) {
             $notes[] = $signIn;
         }
@@ -239,6 +245,7 @@ class Overview
             'domain' => $domain,
             'test_addresses' => $testAddresses,
             'spam_score_check' => (bool) config('campaigns.checks.spam_score'),
+            'oldest_job_at' => $waiting['oldest']?->toIso8601String(),
             'notes' => $notes,
         ];
     }

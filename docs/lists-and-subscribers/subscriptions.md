@@ -78,6 +78,31 @@ app(SendConfirmationAction::class)->execute($subscription);
 - Someone already on the list stays as they are. Because the person asked (`accepted: true`), an earlier opt-out is cleared; a block never is.
 - On a list without double opt-in they're subscribed at once and `SendConfirmationAction` does nothing. On a double opt-in list it mails the confirmation link.
 
+## A preferences switch
+
+The package's own page lets anyone a campaign reached unsubscribe or come back. A marketing email switch on your account settings page is yours to build, over the same two actions:
+
+```php
+use Mozex\Campaigns\Actions\OptInAction;
+use Mozex\Campaigns\Actions\OptOutAction;
+use Mozex\Campaigns\Enums\ConsentBasis;
+use Mozex\Campaigns\Support\ConsentContext;
+
+$subscriber = $request->user()->campaignSubscriber;
+$wanted = $request->boolean('marketing_email');
+
+$context = ConsentContext::fromRequest($request, 'account-settings', ConsentBasis::Consent, noticeVersion: '2026-01', accepted: $wanted);
+
+$wanted
+    ? app(OptInAction::class)->execute($subscriber, $context)
+    : app(OptOutAction::class)->execute($subscriber, $context);
+```
+
+- Show the switch on when `$subscriber->opted_out_at` is `null`.
+- Show it only to an account with a subscriber, which a list source makes once the account can join (a confirmed address, for most apps). An unconfirmed account's address may not be its own, so it gets no switch.
+- A blocked address (`blocked_at`) stays blocked whatever the switch says, so show it off and explain why rather than letting it flip.
+- Turning it off stops every campaign, as an unsubscribe does. Turning it on clears that opt-out, since the person asked.
+
 ## Double opt-in
 
 On a list made with `doubleOptIn: true`, a new subscriber waits as `pending` and gets nothing until they confirm. `SendConfirmationAction` queues the email with their confirmation link:
@@ -104,7 +129,18 @@ The unsubscribe page shows the person's state: subscribed people can unsubscribe
 
 A link shows the address its email went to, never the person's current one, so whoever reads an old address can't learn the new one.
 
-The pages speak the subscriber's language when the package has strings for it, and otherwise your app's. Publish the views and strings to restyle them and add languages; the strings cover the pages, the double opt-in confirmation email and the footer `{{footer}}` puts in an email:
+Four settings give the pages your app's look without publishing anything:
+
+```dotenv
+CAMPAIGNS_PAGES_LOGO=https://cdn.example.com/logo.png
+CAMPAIGNS_PAGES_STYLESHEET=https://cdn.example.com/campaign-pages.css
+CAMPAIGNS_PAGES_ACCENT="#4f46e5"
+CAMPAIGNS_PAGES_HOME_URL=https://example.com
+```
+
+The logo takes the place of your app's name at the top, linked to the home page when one is set, and the accent colours the buttons, with dark or white text by how light it is. The stylesheet loads after the pages' own styles, so its rules win. The logo and stylesheet must be https addresses or paths on your app starting with `/`, the accent `#rgb` or `#rrggbb`, and the home link http or https; a value that isn't is left out, and `campaigns:check` names it. The same look reaches the sign-in's approval page.
+
+The pages speak the subscriber's language when the package has strings for it, and otherwise your app's. Publish the views and strings to restyle them further and add languages; the strings cover the pages, the double opt-in confirmation email and the footer `{{footer}}` puts in an email:
 
 ```bash
 php artisan vendor:publish --tag=campaigns-views

@@ -65,6 +65,7 @@ class OverviewTool extends CampaignsTool
                 'domain' => $schema->string()->nullable()->required()->description('The marketing domain campaigns are sent from.'),
                 'test_addresses' => $schema->array()->items($schema->string())->required()->description('Every address a test email may go to: the configured ones (campaigns.test_addresses), then any added with add_test_address.'),
                 'spam_score_check' => $schema->boolean()->required(),
+                'oldest_job_at' => $schema->string()->nullable()->required()->description('When the oldest job waiting on the campaigns queue was queued: double opt-in emails, feedback and campaign sends wait behind it, so one long past means no worker is taking them. Null when none waits, or the queue can\'t say (sending.notes says why).'),
                 'notes' => $schema->array()->items($schema->string())->required()->description('What is switched off or missing, in words.'),
             ]),
             'domain' => $schema->object([

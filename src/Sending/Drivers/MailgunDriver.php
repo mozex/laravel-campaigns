@@ -14,12 +14,14 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Contracts\CampaignDriver;
+use Mozex\Campaigns\Contracts\Drivers\ChecksMailer;
 use Mozex\Campaigns\Contracts\Drivers\ChecksSetup;
 use Mozex\Campaigns\Contracts\Drivers\ReadsEvents;
 use Mozex\Campaigns\Contracts\Drivers\ReadsMetrics;
 use Mozex\Campaigns\Contracts\Drivers\ReadsSuppressions;
 use Mozex\Campaigns\Contracts\Drivers\ReadsUsage;
 use Mozex\Campaigns\Contracts\Drivers\ReceivesWebhooks;
+use Mozex\Campaigns\Contracts\Drivers\SetsUpWebhooks;
 use Mozex\Campaigns\Enums\DeliveryFailure;
 use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\SendFailure;
@@ -34,6 +36,8 @@ use Mozex\Campaigns\Sending\Suppression;
 use Mozex\Campaigns\Sending\Usage;
 use Mozex\Campaigns\Support\Docs;
 use Mozex\Campaigns\Support\Sender;
+use Mozex\Campaigns\Support\WebhookAddress;
+use SensitiveParameter;
 use Symfony\Component\Mailer\Bridge\Mailgun\Transport\MailgunApiTransport;
 use Symfony\Component\Mailer\Exception\HttpTransportException;
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
@@ -57,8 +61,11 @@ use Throwable;
  * already built. Mailgun's own open and click tracking is off on every
  * message, and its opened and clicked events are dropped: the package
  * tracks both itself, the same for every driver, so nothing counts twice.
+ * The sending domain's webhooks are listed and added through Mailgun's
+ * Webhooks API (SetsUpWebhooks): listed with api_key, added with an Admin
+ * or Developer key the person gives, which is never kept.
  */
-class MailgunDriver implements CampaignDriver, ChecksSetup, ReadsEvents, ReadsMetrics, ReadsSuppressions, ReadsUsage, ReceivesWebhooks
+class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsEvents, ReadsMetrics, ReadsSuppressions, ReadsUsage, ReceivesWebhooks, SetsUpWebhooks
 {
     use UsesCampaignsMailer;
 
@@ -144,6 +151,28 @@ class MailgunDriver implements CampaignDriver, ChecksSetup, ReadsEvents, ReadsMe
     }
 
     /**
+     * What an error tracker must never see of this driver's traffic
+     * (Support\SensitiveData): its webhook's signature and event-data (the
+     * recipient's address and IP), the address in a suppression lookup's
+     * path and in a suppression list's next page's address= query, and the
+     * API key on every request to either region's API.
+     *
+     * @return array{webhook: array{body: list<string>}, outgoing: list<array{host: string, path?: string, query?: list<string>, headers?: list<string>}>}
+     */
+    public static function sensitiveData(): array
+    {
+        $api = '#(?:^|\.)mailgun\.net$#i';
+
+        return [
+            'webhook' => ['body' => ['signature', 'event-data']],
+            'outgoing' => [
+                ['host' => $api, 'path' => '#^/v3/[^/]+/(?:bounces|complaints|unsubscribes)(?:/(?<secret>[^/]+))?/?$#i', 'query' => ['address']],
+                ['host' => $api, 'headers' => ['Authorization']],
+            ],
+        ];
+    }
+
+    /**
      * Mailgun's event names the package acts on. Both failure webhooks
      * (temporary and permanent) arrive as "failed", their severity telling
      * them apart. Never opened or clicked: Mailgun tracks nothing the
@@ -211,13 +240,47 @@ class MailgunDriver implements CampaignDriver, ChecksSetup, ReadsEvents, ReadsMe
         'unsubscribes' => SuppressionType::Unsubscribe,
     ];
 
+    /**
+     * The webhooks the package needs on the sending domain, by Mailgun's
+     * webhook names (a failed event arrives through permanent_fail or
+     * temporary_fail). Never accepted, which every other event of a message
+     * proves, nor opened and clicked, which Mailgun never tracks here.
+     */
+    public const WEBHOOKS = ['delivered', 'permanent_fail', 'temporary_fail', 'complained', 'unsubscribed'];
+
+    /**
+     * The most addresses Mailgun posts one webhook to.
+     */
+    public const WEBHOOK_ADDRESSES = 3;
+
     public function missingSetup(string $ability): ?string
     {
+        // The mailer's own settings are what the check reads.
+        if ($ability === ChecksMailer::class) {
+            return null;
+        }
+
+        // Listing reads with api_key and adding with a key the person gives,
+        // so the ability needs no setting of its own: webhooks() names
+        // api_key when it is asked to read with it and it isn't set.
+        if ($ability === SetsUpWebhooks::class) {
+            return null;
+        }
+
         if ($ability === ReceivesWebhooks::class) {
             return static::filled('webhook_signing_key') ? null : 'campaigns.drivers.mailgun.webhook_signing_key (MAILGUN_WEBHOOK_SIGNING_KEY) holds the webhook signing key from Mailgun\'s webhooks page';
         }
 
         return static::filled('api_key') ? null : 'campaigns.drivers.mailgun.api_key (CAMPAIGNS_MAILGUN_API_KEY) holds an account API key that may read them';
+    }
+
+    /**
+     * The campaigns mailer as the next send checks it, built but never
+     * sent through.
+     */
+    public function checkMailer(): void
+    {
+        $this->mailer();
     }
 
     public function send(OutgoingMessage $message): SendReceipt
@@ -559,6 +622,97 @@ class MailgunDriver implements CampaignDriver, ChecksSetup, ReadsEvents, ReadsMe
     }
 
     /**
+     * The sending domain's webhooks (the Mailgun domain the campaigns mailer
+     * sends through, whose logs are read too) on the region's host, read
+     * with api_key unless a key is given.
+     */
+    public function webhooks(string $url, #[SensitiveParameter] ?string $key = null): array
+    {
+        $reading = $key === null;
+
+        if ($key === null) {
+            $configured = config('campaigns.drivers.mailgun.api_key');
+
+            if (! is_string($configured) || ! static::filled('api_key')) {
+                throw new CampaignsException('Listing Mailgun\'s webhooks needs an account API key (campaigns.drivers.mailgun.api_key, CAMPAIGNS_MAILGUN_API_KEY); the campaigns mailer\'s sending key can only send. campaigns:webhooks --create asks for a key instead.');
+            }
+
+            $key = $configured;
+        }
+
+        $held = $this->domainWebhooks($this->webhookDomain(), $this->givenKey($key), $reading);
+        $found = [];
+
+        foreach (static::WEBHOOKS as $webhook) {
+            $found[$webhook] = $this->posts($held[$webhook] ?? [], $url);
+        }
+
+        return $found;
+    }
+
+    public function webhookKey(): string
+    {
+        return 'an account API key with the Admin or Developer role, from API Security in Mailgun\'s dashboard (Support and Analyst keys only read webhooks, and a sending key only sends)';
+    }
+
+    /**
+     * Lists the domain's webhooks with the key given, then adds $url to each
+     * needed one that lacks it: a webhook with no addresses is created
+     * (POST), and one with some gets them back with $url added (PUT, which
+     * replaces the whole list, so each goes back as Mailgun gave it). Every
+     * webhook's cap is checked before the first write, so a refusal changes
+     * nothing; a write that fails names those added before it, which a run
+     * again leaves alone.
+     */
+    public function createWebhooks(string $url, #[SensitiveParameter] string $key): array
+    {
+        $key = $this->givenKey($key);
+        $domain = $this->webhookDomain();
+        $held = $this->domainWebhooks($domain, $key, reading: false);
+        $missing = [];
+        $full = [];
+
+        foreach (static::WEBHOOKS as $webhook) {
+            $addresses = $held[$webhook] ?? [];
+
+            if ($this->posts($addresses, $url)) {
+                continue;
+            }
+
+            if (count($addresses) >= static::WEBHOOK_ADDRESSES) {
+                $full[] = $webhook;
+            } else {
+                $missing[$webhook] = $addresses;
+            }
+        }
+
+        if ($full !== []) {
+            throw new CampaignsException('Mailgun posts '.implode(', ', $full).' on '.$domain.' to '.static::WEBHOOK_ADDRESSES.' addresses already, the most it takes, so nothing was changed: remove one of each in Mailgun\'s webhooks page, then run it again.');
+        }
+
+        $base = $this->apiBase().'/v3/domains/'.rawurlencode($domain).'/webhooks';
+        $added = [];
+
+        foreach ($missing as $webhook => $addresses) {
+            $fields = array_map(fn (string $address): array => ['name' => 'url', 'contents' => $address], [...$addresses, $url]);
+
+            try {
+                if ($addresses === []) {
+                    $this->webhooksRequest('POST', $base, $key, false, $domain, [['name' => 'id', 'contents' => $webhook], ...$fields]);
+                } else {
+                    $this->webhooksRequest('PUT', $base.'/'.rawurlencode($webhook), $key, false, $domain, $fields);
+                }
+            } catch (CampaignsException $exception) {
+                throw $added === [] ? $exception : new CampaignsException($exception->getMessage().' '.implode(', ', $added).' had the address added before it; running it again adds the rest.');
+            }
+
+            $added[] = $webhook;
+        }
+
+        return $added;
+    }
+
+    /**
      * The Logs API's events matching a filter in a period, oldest first, a
      * page of 100 at a time, following its page token to the end or the
      * page limit. The period starts no earlier than the logs reach. Events
@@ -710,6 +864,143 @@ class MailgunDriver implements CampaignDriver, ChecksSetup, ReadsEvents, ReadsMe
         }
 
         return $json;
+    }
+
+    /**
+     * The domain whose webhooks are read and added: the marketing domain as
+     * Mailgun knows its mail (mailgunDomain()).
+     *
+     * @throws CampaignsException when no sending domain is configured
+     */
+    protected function webhookDomain(): string
+    {
+        return $this->mailgunDomain(Sender::domain());
+    }
+
+    /**
+     * A key as given, trimmed, refused when blank before anything is sent.
+     *
+     * @throws CampaignsException
+     */
+    protected function givenKey(#[SensitiveParameter] string $key): string
+    {
+        $key = trim($key);
+
+        if ($key === '') {
+            throw new CampaignsException('No Mailgun API key was given, so nothing was asked of Mailgun.');
+        }
+
+        return $key;
+    }
+
+    /**
+     * Whether a webhook's addresses hold $url (WebhookAddress::same()).
+     *
+     * @param  list<string>  $addresses
+     */
+    protected function posts(array $addresses, string $url): bool
+    {
+        foreach ($addresses as $address) {
+            if (WebhookAddress::same($address, $url)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The domain's webhooks the package needs, each with the addresses
+     * Mailgun posts it to; one Mailgun has none for is left out. Read
+     * strictly, since adding to a webhook replaces its whole list: an answer
+     * without its webhooks map, or a needed webhook whose addresses aren't a
+     * list of text, is unreadable, never "none".
+     *
+     * @return array<string, list<string>>
+     *
+     * @throws CampaignsException
+     */
+    protected function domainWebhooks(string $domain, #[SensitiveParameter] string $key, bool $reading): array
+    {
+        $json = $this->webhooksRequest('GET', $this->apiBase().'/v3/domains/'.rawurlencode($domain).'/webhooks', $key, $reading, $domain);
+        $webhooks = $json['webhooks'] ?? null;
+
+        if (! is_array($webhooks) || ($webhooks !== [] && array_is_list($webhooks))) {
+            throw CampaignsException::providerUnreadable('Mailgun\'s list of the domain\'s webhooks couldn\'t be read.');
+        }
+
+        $held = [];
+
+        foreach (static::WEBHOOKS as $webhook) {
+            if (! array_key_exists($webhook, $webhooks)) {
+                continue;
+            }
+
+            $addresses = is_array($webhooks[$webhook]) ? ($webhooks[$webhook]['urls'] ?? null) : null;
+
+            if (! is_array($addresses) || ! array_is_list($addresses) || array_filter($addresses, fn (mixed $address): bool => ! is_string($address)) !== []) {
+                throw CampaignsException::providerUnreadable("Mailgun's addresses for the {$webhook} webhook couldn't be read.");
+            }
+
+            /** @var list<string> $addresses */
+            $held[$webhook] = $addresses;
+        }
+
+        return $held;
+    }
+
+    /**
+     * One request to Mailgun's Webhooks API, its JSON answer (empty for a
+     * write's answer that isn't JSON, which the write doesn't read). A
+     * refused key is named by what it was: api_key while $reading, else the
+     * role a key needs to add webhooks. Nothing that fails is chained or
+     * quotes Mailgun's answer, and nothing names the key.
+     *
+     * @param  list<array{name: string, contents: string}>  $fields  multipart fields, a name repeated for a list
+     * @return array<mixed>
+     *
+     * @throws CampaignsException
+     */
+    protected function webhooksRequest(string $method, string $url, #[SensitiveParameter] string $key, bool $reading, string $domain, array $fields = []): array
+    {
+        $request = Http::withBasicAuth('api', $key)->acceptJson()->connectTimeout(10)->timeout(30);
+        $doing = $method === 'GET' ? 'the domain\'s webhooks were read' : 'a webhook was added';
+
+        try {
+            $response = match ($method) {
+                'POST' => $request->asMultipart()->post($url, $fields),
+                'PUT' => $request->asMultipart()->put($url, $fields),
+                default => $request->get($url),
+            };
+        } catch (Throwable $exception) {
+            throw CampaignsException::providerUnreadable('Mailgun couldn\'t be reached ('.class_basename($exception).').');
+        }
+
+        if (! $response->successful()) {
+            $fix = match ($response->status()) {
+                401, 403 => $reading
+                    ? ' campaigns.drivers.mailgun.api_key (CAMPAIGNS_MAILGUN_API_KEY) must be an account API key, which any role may use to read webhooks (a sending key can only send), in the region campaigns.drivers.mailgun.endpoint names.'
+                    : ' The key must be an account API key with the Admin or Developer role (Support and Analyst keys only read webhooks, and a sending key only sends), in the region campaigns.drivers.mailgun.endpoint names.',
+                404 => " Check that the domain {$domain} exists in the region campaigns.drivers.mailgun.endpoint names.",
+                default => '',
+            };
+
+            throw CampaignsException::providerUnreadable("Mailgun answered {$response->status()} when {$doing}.{$fix}");
+        }
+
+        // Decoded here rather than by json(), whose flags an app may set to
+        // throw: a write's answer that isn't JSON still means it was taken.
+        $json = json_decode($response->body(), true);
+
+        if (is_array($json)) {
+            return $json;
+        }
+
+        if ($method === 'GET') {
+            throw CampaignsException::providerUnreadable('Mailgun\'s answer couldn\'t be read.');
+        }
+
+        return [];
     }
 
     /**

@@ -163,6 +163,37 @@ return [
     'alert_address' => env('CAMPAIGNS_ALERT_ADDRESS'),
 
     /*
+     * When the alert address is mailed about the campaigns queue itself:
+     * once its oldest waiting job has waited this many minutes, read by the
+     * pump every minute whether sending is on or off, so a stopped worker
+     * holding confirmations, feedback and starts is noticed. Null turns it
+     * off. A queue that can't say how long its jobs wait (SQS, beanstalkd)
+     * is never alerted about. Default: 15.
+     */
+    'alerts' => [
+        'queue_minutes' => 15,
+    ],
+
+    /*
+     * The app's look on the package's pages (unsubscribe, confirmation, the
+     * sign-in's approval page): a logo shown in place of the app's name, a
+     * stylesheet of the app's own loaded after the pages' styles, an accent
+     * colour for the buttons, and a link on the logo or name to the app's
+     * home page. The logo and stylesheet must be https addresses or paths on
+     * the app starting with "/" (the pages' policy loads nothing else), the
+     * accent "#rgb" or "#rrggbb", the home
+     * link http or https; a value that isn't is left out, and
+     * campaigns:check names it. Published views win over all four.
+     * Default: none.
+     */
+    'pages' => [
+        'logo' => env('CAMPAIGNS_PAGES_LOGO'),
+        'stylesheet' => env('CAMPAIGNS_PAGES_STYLESHEET'),
+        'accent' => env('CAMPAIGNS_PAGES_ACCENT'),
+        'home_url' => env('CAMPAIGNS_PAGES_HOME_URL'),
+    ],
+
+    /*
      * The addresses a test email may go to, comma-separated in the
      * environment. An agent can add up to 10 more while the app runs (Claude
      * Code asks the person first; other clients rely on the agent asking)
@@ -243,6 +274,9 @@ return [
      * already carries a utm_ parameter keeps its own. "hosts" are your sites:
      * a link to one of them or a subdomain of it is tagged. Default hosts:
      * those of APP_URL and the links' base URL, without a leading "www.".
+     * A site beside the app's host (example.com or shop.example.com for an
+     * app on app.example.com) isn't covered: list every site here, the
+     * app's own host included, since the list replaces the default.
      */
     'utm' => [
         'source' => 'newsletter',

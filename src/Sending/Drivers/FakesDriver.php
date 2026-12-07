@@ -15,6 +15,8 @@ use Mozex\Campaigns\Sending\SendFailed;
 use Mozex\Campaigns\Sending\SendReceipt;
 use Mozex\Campaigns\Sending\Suppression;
 use Mozex\Campaigns\Sending\Usage;
+use Mozex\Campaigns\Support\WebhookAddress;
+use SensitiveParameter;
 
 /**
  * What the fake drivers record and answer, shared so a test can pick the
@@ -25,7 +27,8 @@ use Mozex\Campaigns\Sending\Usage;
  * was told to post (webhook()), its logs and suppression lists hold what it
  * was given (log(), suppress()), its domain counts and the account's usage
  * what it was told (count(), used(); none sent this month with no
- * allowance until then), and its reads can be made to fail (failReads()). It keeps
+ * allowance until then), its service's webhooks the addresses it was given
+ * (postsTo()) or added, and its reads can be made to fail (failReads()). It keeps
  * every message for the life of the process, so it suits tests and short
  * local runs, not a long-running worker.
  */
@@ -45,6 +48,14 @@ trait FakesDriver
 
     /** @var list<Suppression> */
     protected array $suppressed = [];
+
+    /**
+     * The fake service's webhooks: each event with the addresses it posts
+     * it to.
+     *
+     * @var array<string, list<string>>
+     */
+    protected array $webhookAddresses = [];
 
     protected ?CampaignsException $readFailure = null;
 
@@ -125,6 +136,57 @@ trait FakesDriver
         $this->webhooks = [];
 
         return $events;
+    }
+
+    /**
+     * The addresses the fake service posts an event to, read back by
+     * webhooks(); createWebhooks() adds to them.
+     */
+    public function postsTo(string $event, string ...$addresses): static
+    {
+        $this->webhookAddresses[$event] = array_values($addresses);
+
+        return $this;
+    }
+
+    /**
+     * The fake service needs delivered, failed, complained and unsubscribed.
+     *
+     * @return array<string, bool>
+     */
+    public function webhooks(string $url, #[SensitiveParameter] ?string $key = null): array
+    {
+        $this->throwReadFailure();
+
+        $found = [];
+
+        foreach (['delivered', 'failed', 'complained', 'unsubscribed'] as $event) {
+            $found[$event] = array_filter($this->webhookAddresses[$event] ?? [], fn (string $address): bool => WebhookAddress::same($address, $url)) !== [];
+        }
+
+        return $found;
+    }
+
+    public function webhookKey(): string
+    {
+        return 'any key, which the fake driver never checks';
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function createWebhooks(string $url, #[SensitiveParameter] string $key): array
+    {
+        $added = [];
+
+        foreach ($this->webhooks($url, $key) as $event => $posts) {
+            if (! $posts) {
+                $this->webhookAddresses[$event][] = $url;
+                $added[] = $event;
+            }
+        }
+
+        return $added;
     }
 
     /**

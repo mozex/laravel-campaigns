@@ -33,6 +33,8 @@ weight: 1
 | `postal_address` | `CAMPAIGNS_POSTAL_ADDRESS` | none | shown in the footer |
 | `privacy_url` | `CAMPAIGNS_PRIVACY_URL` | none | linked in the footer |
 | `alert_address` | `CAMPAIGNS_ALERT_ADDRESS` | none | gets the alert mail |
+| `alerts.queue_minutes` | | `15` | how long the campaigns queue's oldest job may wait before the alert address is mailed about it; `null` turns that alert off |
+| `pages.logo`, `pages.stylesheet`, `pages.accent`, `pages.home_url` | `CAMPAIGNS_PAGES_LOGO`, `CAMPAIGNS_PAGES_STYLESHEET`, `CAMPAIGNS_PAGES_ACCENT`, `CAMPAIGNS_PAGES_HOME_URL` | none | your app's look on the package's pages ([The pages](../lists-and-subscribers/subscriptions.md#the-pages)) |
 | `test_addresses` | `CAMPAIGNS_TEST_ADDRESSES` | none | addresses test emails may go to, comma-separated; an agent can add up to 10 more with `add_test_address` |
 | `locale` | `CAMPAIGNS_LOCALE` | `app.locale` | the language every email must have |
 | `utm.source`, `utm.medium`, `utm.hosts` | | `newsletter`, `email`, your app's hosts | the UTM tags added to links to your own sites when a campaign starts |
