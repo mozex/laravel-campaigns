@@ -191,8 +191,10 @@ it('sends a denial back as access_denied, and gives no code', function (): void 
 });
 
 it('gives a code only once per page, only to the person it was shown to, and only while they still have rights', function (): void {
-    $staff = Staff::query()->create(['email' => 'ana@example.com']);
-    $other = Staff::query()->create(['email' => 'omar@example.com']);
+    // Loaded whole, as a guard loads the person it signs in, since signing
+    // out reads the remember token.
+    $staff = Staff::query()->create(['email' => 'ana@example.com'])->refresh();
+    $other = Staff::query()->create(['email' => 'omar@example.com'])->refresh();
     $url = authorizeUrl(CLAUDE_DOCUMENT, CLAUDE_CALLBACK, pkce()[1]);
 
     // A used value.

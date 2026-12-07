@@ -60,7 +60,8 @@ class TestCase extends Orchestra
      * config set before any provider boots, and these providers booting
      * just before and after the package's (as an app's routes/ai.php loads
      * in laravel/mcp's boot, and its routes/web.php once every provider has
-     * booted). The database is migrated afresh.
+     * booted). The database is migrated afresh, under strict models and the
+     * short default string length, as setUp() runs them.
      *
      * @param  array<string, mixed>  $config
      * @param  list<class-string<ServiceProvider>>  $before
@@ -72,7 +73,13 @@ class TestCase extends Orchestra
         static::$bootBefore = $before;
         static::$bootAfter = $after;
 
-        $this->reloadApplication();
+        // Testbench's teardown turns strict models off and puts the default
+        // string length back, so both are set again before the app boots and
+        // migrates, as setUp() sets them.
+        $this->tearDownTheTestEnvironment();
+        Model::shouldBeStrict();
+        Builder::defaultStringLength(125);
+        $this->setUpTheTestEnvironment();
     }
 
     /**
@@ -136,6 +143,7 @@ class TestCase extends Orchestra
             $table->string('locale', 35)->nullable();
             $table->string('country', 2)->nullable();
             $table->timestamp('banned_at')->nullable();
+            $table->rememberToken();
             $table->softDeletes();
             $table->timestamps();
         });
