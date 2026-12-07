@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Laravel\Mcp\Server\Testing\PendingTestResponse;
 use Laravel\Mcp\Server\Testing\TestResponse as McpTestResponse;
@@ -43,6 +44,8 @@ use Mozex\Campaigns\Sending\OutgoingMessage;
 use Mozex\Campaigns\Sending\SendFailed;
 use Mozex\Campaigns\Support\Token;
 use Mozex\Campaigns\Tests\Fixtures\Mcp\SchemaCheckedServer;
+use Mozex\Campaigns\Tests\Fixtures\OAuth\RegistersLogin;
+use Mozex\Campaigns\Tests\Fixtures\OAuth\Staff;
 use Mozex\Campaigns\Tests\Fixtures\Person;
 use Mozex\Campaigns\Tests\Fixtures\Smtp\ScriptedStream;
 use Mozex\Campaigns\Tests\TestCase;
@@ -690,4 +693,38 @@ function scriptedSmtp(ScriptedStream $stream): EsmtpTransport
     Mail::purge('campaigns');
 
     return $transport;
+}
+
+/**
+ * Boots the app again with the package's sign-in for chat apps on: an https
+ * links' base, a session guard whose Eloquent model grants campaign rights,
+ * and a login page a provider registers after the package's routes, unless
+ * the test gives its own config or providers.
+ *
+ * @param  array<string, mixed>  $config
+ * @param  list<class-string<ServiceProvider>>  $before
+ * @param  ?list<class-string<ServiceProvider>>  $after
+ */
+function bootSignIn(array $config = [], array $before = [], ?array $after = null): void
+{
+    test()->rebootWith([
+        'campaigns.url' => 'https://app.example.com',
+        'auth.providers.users.model' => Staff::class,
+        ...$config,
+    ], $before, $after ?? [RegistersLogin::class]);
+}
+
+/**
+ * Every route compiled and loaded back, as `php artisan route:cache` leaves
+ * them.
+ */
+function cacheRoutes(): void
+{
+    $router = app('router');
+
+    foreach ($router->getRoutes() as $route) {
+        $route->prepareForSerialization();
+    }
+
+    $router->setCompiledRoutes($router->getRoutes()->compile());
 }

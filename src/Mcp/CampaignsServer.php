@@ -169,6 +169,19 @@ class CampaignsServer extends Server
     }
 
     /**
+     * The server's path on the app (campaigns.mcp.path) without its slashes,
+     * as the route file, the sign-in's routes and its addresses all read
+     * it. An empty path would put the server on the app's home page, so it
+     * falls back to the default.
+     */
+    public static function path(): string
+    {
+        $path = config('campaigns.mcp.path');
+
+        return is_string($path) && trim($path, '/ ') !== '' ? trim($path, '/ ') : 'mcp/campaigns';
+    }
+
+    /**
      * The package's instructions, then the app's own (campaigns.mcp.instructions).
      *
      * @throws CampaignsException when together they are longer than a client keeps

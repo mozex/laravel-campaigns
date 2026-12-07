@@ -9,6 +9,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Database\Schema\Builder;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\ServiceProvider;
 use Mozex\Campaigns\CampaignsServiceProvider;
 use Mozex\Campaigns\Tests\Fixtures\Mcp\SchemaCheckedServer;
 use Mozex\Campaigns\Tests\Fixtures\MemberList;
@@ -18,6 +19,21 @@ use Orchestra\Testbench\TestCase as Orchestra;
 class TestCase extends Orchestra
 {
     use WithWorkbench;
+
+    /**
+     * Config set before the app boots, and providers booting just before
+     * and after the package's, for a test that boots the app again with
+     * them (rebootWith()).
+     *
+     * @var array<string, mixed>
+     */
+    public static array $bootConfig = [];
+
+    /** @var list<class-string<ServiceProvider>> */
+    public static array $bootBefore = [];
+
+    /** @var list<class-string<ServiceProvider>> */
+    public static array $bootAfter = [];
 
     protected function setUp(): void
     {
@@ -30,6 +46,50 @@ class TestCase extends Orchestra
         SchemaCheckedServer::$filled = [];
 
         parent::setUp();
+    }
+
+    protected function tearDown(): void
+    {
+        parent::tearDown();
+
+        static::$bootConfig = static::$bootBefore = static::$bootAfter = [];
+    }
+
+    /**
+     * Boots the app again, as a request to a deployed app finds it: the
+     * config set before any provider boots, and these providers booting
+     * just before and after the package's (as an app's routes/ai.php loads
+     * in laravel/mcp's boot, and its routes/web.php once every provider has
+     * booted). The database is migrated afresh.
+     *
+     * @param  array<string, mixed>  $config
+     * @param  list<class-string<ServiceProvider>>  $before
+     * @param  list<class-string<ServiceProvider>>  $after
+     */
+    public function rebootWith(array $config = [], array $before = [], array $after = []): void
+    {
+        static::$bootConfig = $config;
+        static::$bootBefore = $before;
+        static::$bootAfter = $after;
+
+        $this->reloadApplication();
+    }
+
+    /**
+     * The workbench's providers, with any a test asked to boot around the
+     * package's.
+     *
+     * @param  Application  $app
+     * @return array<int, class-string>
+     */
+    protected function getPackageProviders($app): array
+    {
+        $providers = array_values(parent::getPackageProviders($app));
+        $at = array_search(CampaignsServiceProvider::class, $providers, true);
+
+        array_splice($providers, $at === false ? count($providers) : $at, 0, static::$bootBefore);
+
+        return [...$providers, ...static::$bootAfter];
     }
 
     /**
@@ -47,6 +107,10 @@ class TestCase extends Orchestra
         $app['config']->set('app.key', 'base64:'.base64_encode(str_repeat('k', 32)));
         $app['config']->set('campaigns.driver', 'fake');
         $app['config']->set('campaigns.list_sources', ['members' => MemberList::class]);
+
+        foreach (static::$bootConfig as $key => $value) {
+            $app['config']->set($key, $value);
+        }
     }
 
     protected function defineDatabaseMigrations(): void

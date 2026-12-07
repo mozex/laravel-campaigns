@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Route;
 use Laravel\Mcp\Facades\Mcp;
+use Laravel\Mcp\Server\Middleware\AddWwwAuthenticateHeader;
 use Mozex\Campaigns\Http\Controllers\AgentFileController;
 use Mozex\Campaigns\Http\Middleware\AuthenticateAgent;
 use Mozex\Campaigns\Http\Middleware\PageHeaders;
 use Mozex\Campaigns\Mcp\CampaignsServer;
+use Mozex\Campaigns\OAuth\SignIn;
 
 /*
  * Loaded by the package, since laravel/mcp loads only the app's own
@@ -21,14 +23,18 @@ if (! config('campaigns.mcp.enabled')) {
 /** @var list<string> $middleware */
 $middleware = array_values(array_filter((array) config('campaigns.mcp.middleware', []), 'is_string'));
 
-$path = config('campaigns.mcp.path');
+$path = CampaignsServer::path();
 
-// An empty path would put the server on the app's home page.
-$path = is_string($path) && trim($path, '/ ') !== '' ? trim($path, '/ ') : 'mcp/campaigns';
-
-Mcp::web($path, CampaignsServer::class)
+$server = Mcp::web($path, CampaignsServer::class)
     ->middleware([AuthenticateAgent::class, ...$middleware])
     ->name('campaigns.mcp');
+
+// While the package's own sign-in is on, its 401 names the package's
+// documents itself, so laravel/mcp's header, which would name the app's
+// root issuer or none, stays off this route.
+if (SignIn::missing() === null) {
+    $server->withoutMiddleware(AddWwwAuthenticateHeader::class);
+}
 
 /*
  * The signed links the tools hand an agent: a file sent with curl, and a

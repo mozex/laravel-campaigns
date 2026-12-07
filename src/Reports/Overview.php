@@ -13,9 +13,9 @@ use Mozex\Campaigns\Contracts\Drivers\ReadsEvents;
 use Mozex\Campaigns\Contracts\Drivers\ReceivesWebhooks;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Http\Controllers\WebhookController;
-use Mozex\Campaigns\Http\Middleware\AuthenticateAgent;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
+use Mozex\Campaigns\OAuth\SignIn;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
 use Mozex\Campaigns\Support\Docs;
 use Mozex\Campaigns\Support\Sender;
@@ -220,8 +220,8 @@ class Overview
             $notes[] = 'The spam score check is off (campaigns.checks.spam_score): turned on, the pre-send checks score each email with SpamAssassin through Postmark\'s free checker, which receives the rendered email.'.Docs::see(Docs::CHECKS);
         }
 
-        if (array_diff(AuthenticateAgent::guards(), ['campaigns']) === []) {
-            $notes[] = 'Only the package\'s tokens sign in (campaigns.mcp.guards): Claude\'s apps, claude.ai and ChatGPT sign in with OAuth, which an OAuth server such as Laravel Passport adds once its guard is listed there.'.Docs::see(Docs::AGENTS);
+        if (($signIn = SignIn::note()) !== null) {
+            $notes[] = $signIn;
         }
 
         return [

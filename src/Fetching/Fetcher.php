@@ -38,8 +38,9 @@ class Fetcher
      * Lower-case labels of letters, digits, dashes and underscores, ending
      * in a name that starts with a letter, so a number such as 2130706433
      * or 0x7f.1, which curl would read as an IP address, is never a host.
+     * The sign-in's redirect rule holds a redirect's host to it too.
      */
-    protected const HOST_NAME = '/^(?=.{1,253}\z)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?\z/';
+    public const HOST_NAME = '/^(?=.{1,253}\z)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?\z/';
 
     public function __construct(protected HostResolver $resolver) {}
 
@@ -47,12 +48,15 @@ class Fetcher
      * A GET or HEAD of the address and its redirects. With $headersOnly, a
      * GET stops as soon as the headers arrive, reading no body: enough to
      * know a link works. Otherwise the body is read, up to $maxBytes.
+     * Without $redirects, an answer that redirects is refused rather than
+     * followed, for a document whose address is its identity.
      *
      * @param  'GET'|'HEAD'  $method
      * @param  ?float  $deadline  a microtime(true) moment the whole fetch must end by
      *
      * @throws CampaignsException when the address isn't allowed, can't be
-     *                            reached, redirects too often or sends more than $maxBytes
+     *                            reached, redirects too often (or at all,
+     *                            without $redirects) or sends more than $maxBytes
      */
     public function fetch(
         string $url,
@@ -61,10 +65,11 @@ class Fetcher
         bool $httpsOnly = true,
         bool $headersOnly = false,
         ?float $deadline = null,
+        bool $redirects = true,
     ): FetchedResponse {
         $current = $url;
 
-        for ($redirects = 0; ; $redirects++) {
+        for ($followed = 0; ; $followed++) {
             $target = $this->target($current, $httpsOnly);
             $hop = new Hop;
             $timeout = static::TIMEOUT;
@@ -104,7 +109,11 @@ class Fetcher
             }
 
             if ($status >= 300 && $status < 400 && $location !== '') {
-                if ($redirects === static::MAX_REDIRECTS) {
+                if (! $redirects) {
+                    throw CampaignsException::cannotFetch($current, 'redirects elsewhere, which is not followed here');
+                }
+
+                if ($followed === static::MAX_REDIRECTS) {
                     throw CampaignsException::cannotFetch($url, 'redirects more than '.static::MAX_REDIRECTS.' times');
                 }
 
@@ -118,7 +127,7 @@ class Fetcher
             }
 
             if ($response === null || $method === 'HEAD' || $headersOnly) {
-                return new FetchedResponse($current, $status, $response?->header('Content-Type') ?? '');
+                return new FetchedResponse($current, $status, $response?->header('Content-Type') ?? '', cacheControl: $response?->header('Cache-Control') ?? '');
             }
 
             // Read only up to the limit, so an oversized body that got past
@@ -135,7 +144,7 @@ class Fetcher
                 throw CampaignsException::cannotFetch($current, 'is over '.static::size($maxBytes));
             }
 
-            return new FetchedResponse($current, $status, $response->header('Content-Type'), $body);
+            return new FetchedResponse($current, $status, $response->header('Content-Type'), $body, $response->header('Cache-Control'));
         }
     }
 

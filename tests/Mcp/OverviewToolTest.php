@@ -288,8 +288,7 @@ it('says what is switched off or missing, and what a driver without each ability
         ->and($sending['notes'][5])->toEndWith('/docs/reference/events.md.')
         ->and($sending['notes'][6])->toStartWith('The spam score check is off')
         ->and($sending['notes'][6])->toEndWith('/docs/campaigns/emails.md.')
-        ->and($sending['notes'][7])->toStartWith('Only the package\'s tokens sign in')
-        ->and($sending['notes'][7])->toEndWith('/docs/getting-started/connecting-agents.md.');
+        ->and($sending['notes'][7])->toBe('Chat apps (claude.ai, Claude\'s apps, ChatGPT, Claude Code) can\'t sign in here: the user model doesn\'t implement HasCampaignRights, which says who may use the campaigns server, so only the package\'s tokens sign in. See https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/connecting-agents.md.');
 
     // Webhooks without logs: each missing ability on its own.
     app(DriverManager::class)->swap('fake', new FakeWebhookDriver);

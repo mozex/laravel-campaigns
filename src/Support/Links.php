@@ -69,11 +69,32 @@ class Links
     }
 
     /**
-     * The MCP server's address, or null while it is switched off.
+     * The MCP server's address, or null while it is switched off: the
+     * address a person enters in a chat app, written exactly as the
+     * sign-in's documents name the resource, which Claude compares it with.
      */
     public static function mcpServer(): ?string
     {
-        return Route::has('campaigns.mcp') ? static::base().route('campaigns.mcp', [], false) : null;
+        return Route::has('campaigns.mcp') ? static::canonicalBase().route('campaigns.mcp', [], false) : null;
+    }
+
+    /**
+     * The links' base in the one form a resource is compared in: scheme and
+     * host lower-cased, no default port, no trailing slash, no query.
+     */
+    public static function canonicalBase(): string
+    {
+        $base = static::base();
+        $parts = parse_url($base);
+
+        if ($parts === false || ! isset($parts['scheme'], $parts['host'])) {
+            return $base;
+        }
+
+        $scheme = strtolower($parts['scheme']);
+        $port = isset($parts['port']) && $parts['port'] !== ($scheme === 'https' ? 443 : 80) ? ':'.$parts['port'] : '';
+
+        return $scheme.'://'.strtolower($parts['host']).$port.rtrim($parts['path'] ?? '', '/');
     }
 
     /**

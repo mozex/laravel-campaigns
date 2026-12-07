@@ -264,8 +264,9 @@ return [
      * It answers only to a principal of one of "guards", tried in order:
      * "campaigns" is the package's own tokens
      * (`php artisan campaigns:token create <name>`), which carry read or
-     * full rights. Add your OAuth guard after it (such as Passport's "api")
-     * to let people sign in, and implement
+     * full rights, and the people who sign in from a chat app (see "oauth"
+     * below). An app with its own OAuth server lists its guard after it
+     * (such as Passport's "api"). Implement
      * Mozex\Campaigns\Contracts\HasCampaignRights on your user model to say
      * who may; anyone it gives no rights is refused (403). The package asks
      * Laravel's gate nothing. "middleware" runs after sign-in.
@@ -279,6 +280,26 @@ return [
         'guards' => ['campaigns'],
         'middleware' => [],
         'instructions' => null,
+    ],
+
+    /*
+     * The sign-in chat apps (claude.ai, Claude's desktop app, ChatGPT) use
+     * for the MCP server: a person signs in with their account of this app
+     * and approves the connection, and the account's campaignRights() decide
+     * what it may do. "enabled" null turns it on by itself when the MCP
+     * server is on, "guard" is session-based with an Eloquent provider whose
+     * model implements HasCampaignRights, and the links' base
+     * (campaigns.url, else APP_URL) is https with no path; false turns it
+     * off (an app keeping its own OAuth server for this). "guard" is the
+     * guard people are signed in with (default: the app's default guard);
+     * "login" is the route name or address of the app's login page (default:
+     * the route named "login"). Read when routes are registered, so a cached
+     * route list keeps the state it was cached with.
+     */
+    'oauth' => [
+        'enabled' => env('CAMPAIGNS_OAUTH'),
+        'guard' => env('CAMPAIGNS_OAUTH_GUARD'),
+        'login' => env('CAMPAIGNS_OAUTH_LOGIN'),
     ],
 
     /*

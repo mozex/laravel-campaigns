@@ -13,6 +13,7 @@ use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\ConsentAction;
 use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\MessageStatus;
+use Mozex\Campaigns\Enums\OAuthTokenKind;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Models\ApiToken;
 use Mozex\Campaigns\Models\Asset;
@@ -21,6 +22,10 @@ use Mozex\Campaigns\Models\CampaignLink;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\ConsentRecord;
+use Mozex\Campaigns\Models\OAuthClient;
+use Mozex\Campaigns\Models\OAuthCode;
+use Mozex\Campaigns\Models\OAuthConnection;
+use Mozex\Campaigns\Models\OAuthToken;
 use Mozex\Campaigns\Models\ProviderEvent;
 use Mozex\Campaigns\Models\Revision;
 use Mozex\Campaigns\Models\SavedAudience;
@@ -29,6 +34,7 @@ use Mozex\Campaigns\Models\Subscription;
 use Mozex\Campaigns\Models\Template;
 use Mozex\Campaigns\Models\TestSend;
 use Mozex\Campaigns\Models\Upload;
+use Mozex\Campaigns\OAuth\Redirects;
 
 it('stores the longest address and user agent the columns allow', function (string $driver): void {
     useDatabase($driver);
@@ -245,4 +251,38 @@ it('indexes each list\'s consent records by action and time, which the lists too
     // Named, so an app's table prefix can't push it past MySQL's 64.
     expect($columns)->toHaveKey('campaign_consent_records_list_joins_index')
         ->and($columns['campaign_consent_records_list_joins_index'])->toBe(['list_id', 'action', 'occurred_at', 'source']);
+})->with('databases');
+
+it('keeps a sign-in\'s clients, connections, tokens and codes, each resolving its relations, and deletes them with their client', function (string $driver): void {
+    useDatabase($driver);
+
+    $token = OAuthToken::factory()->create(['kind' => OAuthTokenKind::Refresh]);
+    $connection = $token->connection;
+    $address = 'https://chat.example.com/'.str_repeat('a', Redirects::MAX_LENGTH - 25);
+    $code = OAuthCode::factory()->create([
+        'client_id' => $connection->client_id,
+        'connection_id' => $connection->id,
+        'user_id' => (string) Str::ulid(),
+        'redirect_uri' => $address,
+        'resource' => $address,
+    ]);
+    $document = OAuthClient::factory()->document($address)->create();
+
+    expect(strlen($address))->toBe(Redirects::MAX_LENGTH)
+        ->and($connection->client->connections()->sole()->is($connection))->toBeTrue()
+        ->and($connection->tokens()->sole()->kind)->toBe(OAuthTokenKind::Refresh)
+        ->and($code->client->is($connection->client))->toBeTrue()
+        ->and($code->connection?->is($connection))->toBeTrue()
+        ->and($code->fresh()?->user_id)->toHaveLength(26)
+        ->and($code->fresh()?->redirect_uri)->toBe($address)
+        ->and($document->fresh()?->clientId())->toBe($address)
+        ->and($token->toArray())->not->toHaveKey('token_hash')
+        ->and($code->toArray())->not->toHaveKeys(['code_hash', 'code_challenge']);
+
+    $connection->client->delete();
+
+    expect(OAuthConnection::query()->count())->toBe(0)
+        ->and(OAuthToken::query()->count())->toBe(0)
+        ->and(OAuthCode::query()->count())->toBe(0)
+        ->and(OAuthClient::query()->sole()->is($document))->toBeTrue();
 })->with('databases');

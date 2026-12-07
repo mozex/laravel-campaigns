@@ -209,6 +209,23 @@ describe('fetching', function (): void {
         'a name that leads to the metadata service' => 'https://metadata.example.com/',
     ]);
 
+    it('refuses any redirect when told not to follow one, and gives the answer\'s Cache-Control', function (): void {
+        Http::fake([
+            'https://example.com/moved' => Http::response('', 302, ['Location' => 'https://cdn.example.com/client.json']),
+            'https://example.com/client.json' => Http::response('{}', 200, ['Cache-Control' => 'public, max-age=600']),
+        ]);
+
+        expect(fn () => app(Fetcher::class)->fetch('https://example.com/moved', 1024, redirects: false))
+            ->toThrow(CampaignsException::class, '"https://example.com/moved" redirects elsewhere, which is not followed here.')
+            ->and(app(Fetcher::class)->fetch('https://example.com/client.json', 1024, redirects: false))
+            ->body->toBe('{}')
+            ->cacheControl->toBe('public, max-age=600')
+            ->and(app(Fetcher::class)->fetch('https://example.com/client.json', 1024, 'HEAD'))
+            ->cacheControl->toBe('public, max-age=600');
+
+        Http::assertSentCount(3);
+    });
+
     it('stops after too many redirects', function (): void {
         Http::fake(['https://example.com/*' => Http::response('', 302, ['Location' => '/again'])]);
 

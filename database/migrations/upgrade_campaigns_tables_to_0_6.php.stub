@@ -1,0 +1,80 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+/*
+ * What 0.6 adds to the tables the earlier migrations made. Published
+ * migrations already ran, so each version's changes come as a migration of
+ * their own.
+ */
+return new class extends Migration
+{
+    public function up(): void
+    {
+        // The chat apps that sign people in to the MCP server. client_key is
+        // the id a registered client was given, or the SHA-256 of a client
+        // metadata document's address (document_url); registration_hash
+        // keeps one registered client per name and set of redirects.
+        Schema::create('campaign_oauth_clients', function (Blueprint $table): void {
+            $table->id();
+            $table->string('client_key', 64)->unique();
+            $table->string('registration_hash', 64)->nullable()->unique();
+            $table->string('name', 255)->nullable();
+            $table->jsonb('redirect_uris');
+            $table->string('document_url', 2048)->nullable();
+            $table->timestamp('first_connected_at')->nullable();
+            $table->timestamps();
+        });
+
+        // A person's approval of a client: who (the sign-in guard, the user
+        // model's class and its identifier, a string for int, UUID and ULID
+        // keys alike) and what it may ask for.
+        Schema::create('campaign_oauth_connections', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('client_id')->index()->constrained('campaign_oauth_clients')->cascadeOnDelete();
+            $table->string('guard', 100);
+            $table->string('user_type', 255);
+            $table->string('user_id', 255);
+            $table->string('scope', 255);
+            $table->timestamp('last_used_at')->nullable();
+            $table->timestamp('revoked_at')->nullable();
+            $table->timestamps();
+
+            $table->index(['user_type', 'user_id']);
+        });
+
+        // A connection's access and refresh tokens, stored as SHA-256 hashes.
+        Schema::create('campaign_oauth_tokens', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('connection_id')->index()->constrained('campaign_oauth_connections')->cascadeOnDelete();
+            $table->string('kind', 10);
+            $table->string('token_hash', 64)->unique();
+            $table->timestamp('expires_at')->useCurrent();
+            $table->timestamp('consumed_at')->nullable();
+            $table->timestamp('created_at')->useCurrent();
+        });
+
+        // The one-time codes a person's approval sends back to the client,
+        // bound to everything the token request must repeat.
+        Schema::create('campaign_oauth_codes', function (Blueprint $table): void {
+            $table->id();
+            $table->string('code_hash', 64)->unique();
+            $table->foreignId('client_id')->index()->constrained('campaign_oauth_clients')->cascadeOnDelete();
+            $table->string('guard', 100);
+            $table->string('user_type', 255);
+            $table->string('user_id', 255);
+            $table->string('redirect_uri', 2048);
+            $table->string('code_challenge', 128);
+            $table->string('resource', 2048);
+            $table->string('scope', 255);
+            $table->timestamp('expires_at')->useCurrent();
+            $table->timestamp('used_at')->nullable();
+            $table->foreignId('connection_id')->nullable()->index()->constrained('campaign_oauth_connections')->nullOnDelete();
+            $table->timestamp('created_at')->useCurrent();
+        });
+    }
+};

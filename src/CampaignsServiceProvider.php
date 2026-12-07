@@ -11,6 +11,7 @@ use Illuminate\Console\Scheduling\CacheEventMutex;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Foundation\CachesConfiguration;
+use Illuminate\Contracts\Foundation\CachesRoutes;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
@@ -35,6 +36,10 @@ use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\CampaignPause;
 use Mozex\Campaigns\Models\ConsentRecord;
+use Mozex\Campaigns\Models\OAuthClient;
+use Mozex\Campaigns\Models\OAuthCode;
+use Mozex\Campaigns\Models\OAuthConnection;
+use Mozex\Campaigns\Models\OAuthToken;
 use Mozex\Campaigns\Models\ProviderEvent;
 use Mozex\Campaigns\Models\Revision;
 use Mozex\Campaigns\Models\RevisionContent;
@@ -46,6 +51,7 @@ use Mozex\Campaigns\Models\TestAddress;
 use Mozex\Campaigns\Models\TestSend;
 use Mozex\Campaigns\Models\Upload;
 use Mozex\Campaigns\Models\WebhookToken;
+use Mozex\Campaigns\OAuth\SignIn;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
 use Mozex\Campaigns\Support\Token;
 use Spatie\LaravelPackageTools\Commands\InstallCommand;
@@ -59,7 +65,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
      * The migration stubs, oldest first. A published migration has already
      * run, so a change to the tables after a release is a new stub here.
      */
-    public const MIGRATIONS = ['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_2', 'upgrade_campaigns_tables_to_0_3', 'upgrade_campaigns_tables_to_0_4'];
+    public const MIGRATIONS = ['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_2', 'upgrade_campaigns_tables_to_0_3', 'upgrade_campaigns_tables_to_0_4', 'upgrade_campaigns_tables_to_0_6'];
 
     protected string $repository = 'https://github.com/mozex/laravel-campaigns';
 
@@ -115,6 +121,10 @@ class CampaignsServiceProvider extends PackageServiceProvider
             'campaigns.upload' => Upload::class,
             'campaigns.saved_audience' => SavedAudience::class,
             'campaigns.webhook_token' => WebhookToken::class,
+            'campaigns.oauth_client' => OAuthClient::class,
+            'campaigns.oauth_connection' => OAuthConnection::class,
+            'campaigns.oauth_token' => OAuthToken::class,
+            'campaigns.oauth_code' => OAuthCode::class,
         ]);
 
         // The package's own alert mail; an app adds its own listeners beside
@@ -199,6 +209,25 @@ class CampaignsServiceProvider extends PackageServiceProvider
         if (! $config->get('campaigns.locale')) {
             $config->set('campaigns.locale', $config->get('app.locale'));
         }
+
+        // The guard people sign in to chat apps with, read before any
+        // middleware runs: AuthenticateAgent's shouldUse() rewrites the
+        // default guard to campaigns later in a request.
+        if (! $config->get('campaigns.oauth.guard')) {
+            $config->set('campaigns.oauth.guard', $config->get('auth.defaults.guard'));
+        }
+
+        // The sign-in's routes, ahead of every provider's own: an app's
+        // routes/ai.php that calls Mcp::oauthRoutes() loads in laravel/mcp's
+        // boot, and its catch-all discovery routes would otherwise answer
+        // the package's addresses with the app's root issuer. Matching takes
+        // the first route registered, cached or not. A cached route list
+        // already holds them.
+        $this->app->booting(function (): void {
+            if (! ($this->app instanceof CachesRoutes && $this->app->routesAreCached())) {
+                SignIn::routes();
+            }
+        });
     }
 
     /**
