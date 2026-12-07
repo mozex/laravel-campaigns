@@ -6,6 +6,7 @@ namespace Mozex\Campaigns\Models;
 
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
@@ -97,7 +98,10 @@ class KeptConsent extends Model
     }
 
     /**
-     * The context kept for the record and list, read under a lock, or null.
+     * The context kept for the record and list, or null. Read without a
+     * lock, which on MySQL would lock the gap a missing row leaves and
+     * deadlock two sign-ups: two syncs of one record finding it both record
+     * the same join, and the second delete removes nothing.
      */
     public static function for(Model $record, string $listKey): ?self
     {
@@ -105,7 +109,6 @@ class KeptConsent extends Model
             ->where('subscribable_type', $record->getMorphClass())
             ->where('subscribable_id', $record->getKey())
             ->where('list_key', $listKey)
-            ->lockForUpdate()
             ->first();
     }
 
@@ -126,29 +129,43 @@ class KeptConsent extends Model
      * model event (a query-builder delete, a cascade, a mass prune of
      * unconfirmed accounts), on one list or all, so a sign-up's IP and
      * browser leave with the account. The model's table is read without its
-     * global scopes, and a soft-deleted record counts as gone, as the sync
-     * command's orphan pass reads them. Nothing goes for a model on another
-     * connection, whose records the subquery can't see, or while its table
-     * holds no rows at all (a truncate, a restore under way).
+     * global scopes; a soft-deleted record counts as gone only when asked,
+     * as the sync command's orphan pass reads them, since a soft delete
+     * otherwise keeps what the account can come back to. Nothing goes for a
+     * model on another connection, or while its table holds no rows at all
+     * (a truncate, a restore under way).
+     *
+     * The kept rows are walked and their records looked up by key, never a
+     * delete over a subquery of the records' table, which MySQL would read
+     * under shared locks, holding up the app's own saves.
      */
-    public static function forgetOrphans(Model $model, ?string $listKey = null): int
+    public static function forgetOrphans(Model $model, ?string $listKey = null, bool $trashedAreGone = true): int
     {
         if ($model->getConnection()->getName() !== (new self)->getConnection()->getName() || ! $model->newQueryWithoutScopes()->exists()) {
             return 0;
         }
 
-        $records = $model->newQueryWithoutScopes()->select($model->getQualifiedKeyName());
+        $deleted = 0;
 
-        // A model using SoftDeletes.
-        if (method_exists($model, 'getQualifiedDeletedAtColumn')) {
-            $records->whereNull($model->getQualifiedDeletedAtColumn());
-        }
-
-        return static::query()
+        static::query()
+            ->select(['id', 'subscribable_id'])
             ->where('subscribable_type', $model->getMorphClass())
-            ->whereNotIn('subscribable_id', $records)
             ->when($listKey !== null, fn (Builder $query): Builder => $query->where('list_key', $listKey))
-            ->delete();
+            ->chunkById(500, function (Collection $kept) use ($model, $trashedAreGone, &$deleted): void {
+                $records = $model->newQueryWithoutScopes()->whereIn($model->getQualifiedKeyName(), $kept->pluck('subscribable_id')->all());
+
+                // A model using SoftDeletes.
+                if ($trashedAreGone && method_exists($model, 'getQualifiedDeletedAtColumn')) {
+                    $records->whereNull($model->getQualifiedDeletedAtColumn());
+                }
+
+                $present = array_map('strval', $records->pluck($model->getKeyName())->all());
+                $gone = $kept->reject(fn (self $row): bool => in_array((string) $row->subscribable_id, $present, true))->modelKeys();
+
+                $deleted += $gone === [] ? 0 : static::query()->whereKey($gone)->delete();
+            });
+
+        return $deleted;
     }
 
     /**

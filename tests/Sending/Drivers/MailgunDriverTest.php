@@ -192,7 +192,10 @@ it('refuses for the domain, before anything goes out, a mailer that would put Ma
     'an unset secret' => [function (): void {
         config()->set('services.mailgun', ['secret' => 'key-transactional', 'domain' => 'example.com', 'scheme' => 'api', 'endpoint' => '127.0.0.1:9']);
         config()->set('mail.mailers.campaigns', ['transport' => 'mailgun', 'scheme' => 'api', 'secret' => null, 'domain' => 'news.example.com']);
-    }, 'The campaigns mailer "campaigns" has an empty secret: set it, or remove the secret key to send with services.mailgun\'s settings.'],
+    }, 'The campaigns mailer "campaigns" has an empty secret: set CAMPAIGNS_MAILGUN_SECRET (campaigns.drivers.mailgun.secret), or in a mailer of your own set its secret or remove the key to send with services.mailgun\'s settings.'],
+    // Laravel passes the domain as the DSN's password, which Symfony refuses
+    // in its own words.
+    'no domain' => [fn () => config()->set('mail.mailers.campaigns', ['transport' => 'mailgun', 'scheme' => 'api', 'secret' => 'key-test', 'domain' => null]), 'has no domain: set CAMPAIGNS_MAILGUN_DOMAIN'],
     'a blank secret' => [fn () => config()->set('mail.mailers.campaigns', ['transport' => 'Mailgun ', 'scheme' => 'api', 'secret' => '  ', 'domain' => 'news.example.com', 'endpoint' => '127.0.0.1:9']), 'has an empty secret'],
     'none named' => [fn () => config()->set('campaigns.mail.mailer', ''), 'No campaigns mailer is named'],
     'the log mailer in production' => [function (): void {

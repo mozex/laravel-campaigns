@@ -114,6 +114,12 @@ class SyncRecordAction
                     $changes[] = SyncChange::Removed;
                 }
 
+                // A record created without an address it can join with (none
+                // yet, or another record's) keeps its sign-up's context too.
+                if ($keep && $context !== null && $subscriber === null && ! $choice) {
+                    KeptConsent::keep($record, $listKey, $context);
+                }
+
                 return new SyncResult($changes, $problem, $subscriber?->isSuppressed() ?? false);
             }
 
@@ -131,6 +137,12 @@ class SyncRecordAction
                     $changes[] = SyncChange::Removed;
                 }
 
+                // Created with a subscriber already, made for another list
+                // it could join: this list's context is kept all the same.
+                if ($keep && $context !== null) {
+                    KeptConsent::keep($record, $listKey, $context);
+                }
+
                 return new SyncResult($changes, suppressed: $subscriber->isSuppressed());
             }
 
@@ -139,9 +151,14 @@ class SyncRecordAction
             }
 
             // The context the record was signed up under, kept while it
-            // couldn't join: the join's consent unless the app gave one now,
-            // and gone once the record joins either way.
-            if ($eligible && ($kept = KeptConsent::for($record, $listKey)) !== null) {
+            // couldn't join this list: the join's consent unless the app gave
+            // one now, and gone once the record joins either way. Only a
+            // record with no subscription to the list yet can have one, its
+            // subscriber new or made for another list, so a save of a record
+            // already on the list never reads the table.
+            $joinsList = ! Subscription::query()->where('list_id', $list->id)->where('subscriber_id', $subscriber->id)->exists();
+
+            if ($eligible && $joinsList && ($kept = KeptConsent::for($record, $listKey)) !== null) {
                 $context ??= $kept->context();
                 $kept->delete();
             }

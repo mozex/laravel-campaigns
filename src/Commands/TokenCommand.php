@@ -77,31 +77,37 @@ class TokenCommand extends Command
     /**
      * Claude Code's command adding the server with the token in its header,
      * in the person's own local entry for this project: the committed
-     * .mcp.json stays without a header, for the sign-in. With --variable,
-     * the entry reads the token from that environment variable instead
-     * (Claude Code expands it), and the variable's line is printed.
+     * .mcp.json stays without a header, for the sign-in. The token's form
+     * works in any shell. With --variable, the entry reads the token from
+     * that environment variable (Claude Code expands it when it starts), as
+     * JSON a POSIX shell's single quotes keep whole, and the variable's
+     * export line is printed.
      */
     protected function claudeCode(string $server, string $token): void
     {
         $variable = (string) $this->variable();
-
-        $entry = json_encode([
-            'type' => 'http',
-            'url' => $server,
-            'headers' => ['Authorization' => 'Bearer '.($variable === '' ? $token : '${'.$variable.'}')],
-        ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-
         $name = Str::slug((string) config('app.name'));
         $name = ($name === '' ? '' : $name.'-').'campaigns';
 
         $this->newLine();
-        $this->line('For Claude Code, run in your project:');
-        $this->line("claude mcp add-json {$name} '{$entry}' --scope local");
 
-        if ($variable !== '') {
-            $this->line('and set the variable where Claude Code starts, such as in your shell profile:');
-            $this->line("{$variable}={$token}");
+        if ($variable === '') {
+            $this->line('For Claude Code, run in your project:');
+            $this->line("claude mcp add --transport http --scope local {$name} {$server} --header \"Authorization: Bearer {$token}\"");
+
+            return;
         }
+
+        $entry = json_encode([
+            'type' => 'http',
+            'url' => $server,
+            'headers' => ['Authorization' => 'Bearer ${'.$variable.'}'],
+        ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+
+        $this->line('For Claude Code, run in your project from a POSIX shell (Git Bash or WSL on Windows):');
+        $this->line("claude mcp add-json {$name} '{$entry}' --scope local");
+        $this->line('and set the variable where Claude Code starts, such as in your shell profile:');
+        $this->line("export {$variable}={$token}");
     }
 
     protected function list(): int

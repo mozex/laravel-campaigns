@@ -52,6 +52,20 @@ describe('the campaigns mailer', function (): void {
             ->endpoint->toBe('api.mailgun.net');
     });
 
+    it('takes the campaigns From address\'s domain when no domain is set, never the app\'s own sender', function (): void {
+        bootWithConfig([
+            'campaigns.driver' => 'mailgun',
+            'campaigns.mail.from.address' => 'hello@news.example.com',
+            'mail.from.address' => 'receipts@example.com',
+        ]);
+
+        expect(config('mail.mailers.campaigns.domain'))->toBe('news.example.com');
+
+        bootWithConfig(['campaigns.driver' => 'mailgun', 'mail.from.address' => 'receipts@example.com']);
+
+        expect(config('mail.mailers.campaigns.domain'))->toBeNull();
+    });
+
     it('is SES\'s ses-v2 transport with no retries', function (): void {
         bootWithConfig(['campaigns.driver' => 'ses']);
 

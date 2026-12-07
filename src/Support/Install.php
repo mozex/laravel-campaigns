@@ -36,8 +36,17 @@ class Install
         /** @var Migrator $migrator */
         $migrator = app('migrator');
         $ran = static::ran($migrator);
-        $folders = static::folders($migrator);
+        $path = $path !== null && trim($path) !== '' ? base_path(trim($path)) : null;
+
+        // The --path folder too, so a second run before the app loads
+        // migrations from it publishes nothing twice.
+        $folders = static::folders($migrator, $path);
         $held = [];
+
+        if ($ran === null) {
+            $command->warn('The database couldn\'t be read, so only migration files were looked for: a migration whose file a schema dump pruned is published again, so delete it before you migrate.');
+            $ran = [];
+        }
 
         foreach ($folders as $folder) {
             foreach (File::glob($folder.DIRECTORY_SEPARATOR.'*.php') as $file) {
@@ -45,9 +54,7 @@ class Install
             }
         }
 
-        $target = $path !== null && trim($path) !== ''
-            ? base_path(trim($path))
-            : (static::folderOf($held, CampaignsServiceProvider::MIGRATIONS[0]) ?? database_path('migrations'));
+        $target = $path ?? static::folderOf($held, CampaignsServiceProvider::MIGRATIONS[0]) ?? database_path('migrations');
         $published = 0;
 
         foreach (CampaignsServiceProvider::MIGRATIONS as $name) {
@@ -144,40 +151,51 @@ class Install
             $command->line('Added '.static::PACKAGE.' to boost.json.');
         }
 
-        if (! $command->getApplication()?->has('boost:update')) {
+        $application = $command->getApplication();
+
+        if ($application === null || ! $application->has('boost:update')) {
             $command->line('Run php artisan boost:update to give your coding agent the package\'s guideline and skill.');
 
             return;
         }
 
-        $command->call('boost:update', ['--no-discover' => true]);
-    }
-
-    /**
-     * The migrations the app ran, by name; none when the database can't be
-     * read yet (a first install before the database is set up).
-     *
-     * @return list<string>
-     */
-    protected static function ran(Migrator $migrator): array
-    {
+        // Boost before 2.5 has no --no-discover, and never discovers unless
+        // asked; a failed update leaves the line to run by hand.
         try {
-            return $migrator->repositoryExists() ? array_values(array_map('strval', $migrator->getRepository()->getRan())) : [];
-        } catch (Throwable) {
-            return [];
+            $discovers = $application->find('boost:update')->getDefinition()->hasOption('no-discover');
+            $command->call('boost:update', $discovers ? ['--no-discover' => true] : []);
+        } catch (Throwable $exception) {
+            $command->warn('php artisan boost:update failed ('.$exception->getMessage().'): run it yourself to give your coding agent the package\'s guideline and skill.');
         }
     }
 
     /**
-     * database/migrations and every folder the app loads migrations from.
+     * The migrations the app ran, by name: none before its migrations table
+     * exists, null when the database can't be read (a first install before
+     * the database is set up, or a server that can't reach it).
+     *
+     * @return ?list<string>
+     */
+    protected static function ran(Migrator $migrator): ?array
+    {
+        try {
+            return $migrator->repositoryExists() ? array_values(array_map('strval', $migrator->getRepository()->getRan())) : [];
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * database/migrations, every folder the app loads migrations from, and
+     * the --path folder.
      *
      * @return list<string>
      */
-    protected static function folders(Migrator $migrator): array
+    protected static function folders(Migrator $migrator, ?string $path): array
     {
         $folders = [];
 
-        foreach ([database_path('migrations'), ...$migrator->paths()] as $folder) {
+        foreach ([database_path('migrations'), ...$migrator->paths(), ...($path === null ? [] : [$path])] as $folder) {
             $real = realpath($folder);
 
             if ($real !== false && is_dir($real)) {

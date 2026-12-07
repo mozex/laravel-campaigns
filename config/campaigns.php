@@ -36,8 +36,9 @@ return [
      * Default mailer: "campaigns". While config/mail.php defines no mailer
      * of that name, the package writes one for the Mailgun and SES drivers
      * from their settings below (Mailgun's API on its domain, sending key
-     * and region; SES's ses-v2 transport with 'retries' => 0 and the keys
-     * in services.ses). For SMTP, define it yourself with the smtp
+     * and region; SES's ses-v2 transport with 'retries' => 0, its keys,
+     * region and configuration set, the keys and region else services.ses's).
+     * For SMTP, define it yourself with the smtp
      * transport, and a mailer you define always wins. A driver gives a
      * mailer with no time limits of its own limits shorter than the job
      * that sends, so a stuck request ends before the job does.

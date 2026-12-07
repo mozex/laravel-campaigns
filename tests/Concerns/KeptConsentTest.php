@@ -15,6 +15,23 @@ use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\Subscription;
 use Mozex\Campaigns\Support\ConsentContext;
 use Mozex\Campaigns\Tests\Fixtures\Member;
+use Mozex\Campaigns\Tests\Fixtures\MemberList;
+
+/**
+ * Every member, banned or not: a second list a record can join at once.
+ */
+class EveryMemberList extends MemberList
+{
+    public function name(): string
+    {
+        return 'Everyone';
+    }
+
+    public function isEligible(Model $record): bool
+    {
+        return true;
+    }
+}
 
 /**
  * A sign-up shown a note and no box, while the account can't join its list
@@ -146,7 +163,9 @@ it('keeps it through a soft delete and drops it with the record', function (stri
         ->and(KeptConsent::query()->count())->toBe($delete === 'restore' ? 1 : 0);
 })->with(['force delete', 'restore']);
 
-it('drops the context of records gone without a model event in the sync and the prune', function (string $command): void {
+it('drops the context of records gone without a model event in the sync and the prune, the prune keeping a soft-deleted one', function (string $command, string $driver): void {
+    useDatabase($driver);
+
     $kept = keptSignUp('kept@example.com');
     $gone = keptSignUp('gone@example.com');
     $trashed = keptSignUp('trashed@example.com');
@@ -167,11 +186,67 @@ it('drops the context of records gone without a model event in the sync and the 
     } else {
         Artisan::call('campaigns:prune');
 
-        expect(Artisan::output())->toContain('2 sign-up consents kept for records that are gone');
+        expect(Artisan::output())->toContain('1 sign-up consents kept for records that are gone');
     }
 
+    $left = KeptConsent::query()->orderBy('id')->pluck('subscribable_id')->map(fn (mixed $id): string => (string) $id)->all();
+
+    expect($left)->toBe($command === 'prune' ? [(string) $kept->id, (string) $trashed->id] : [(string) $kept->id]);
+})->with(['sync-list', 'prune'])->with('databases');
+
+it('prunes the context kept on a list no longer configured once its record is gone', function (): void {
+    $kept = keptSignUp('kept@example.com');
+    $gone = keptSignUp('gone@example.com');
+    DB::table('members')->where('id', $gone->id)->delete();
+    config()->set('campaigns.list_sources', []);
+
+    Artisan::call('campaigns:prune');
+
     expect(KeptConsent::query()->pluck('subscribable_id')->map(fn (mixed $id): string => (string) $id)->all())->toBe([(string) $kept->id]);
-})->with(['sync-list', 'prune']);
+});
+
+it('keeps the context of a record created with no address it can join with, for when it has one', function (): void {
+    $member = Member::withCampaignConsent(
+        new ConsentContext('registration', ConsentBasis::SoftOptIn, 'v3'),
+        fn (): Member => Member::query()->create(['email' => null]),
+    );
+    $whileWithout = [KeptConsent::query()->count(), Subscriber::query()->count()];
+
+    $member->update(['email' => 'jane@example.com']);
+
+    expect($whileWithout)->toBe([1, 0])
+        ->and(KeptConsent::query()->count())->toBe(0)
+        ->and(ConsentRecord::query()->sole())->source->toBe('registration')->notice_version->toBe('v3');
+});
+
+it('reads no kept context on the saves of a record already on its list', function (): void {
+    $member = Member::query()->create(['email' => 'jane@example.com']);
+    $read = 0;
+    DB::listen(function ($query) use (&$read): void {
+        $read += str_contains($query->sql, 'campaign_kept_consents') ? 1 : 0;
+    });
+
+    $member->update(['name' => 'Jane']);
+
+    expect($read)->toBe(0);
+});
+
+it('keeps and uses each list\'s context for a record on two lists, whichever list makes its subscriber', function (array $sources): void {
+    config()->set('campaigns.list_sources', $sources);
+
+    $member = keptSignUp('jane@example.com');
+    $kept = KeptConsent::query()->pluck('list_key')->all();
+
+    $member->update(['banned_at' => null]);
+
+    expect($kept)->toBe(['members'])
+        ->and(KeptConsent::query()->count())->toBe(0)
+        ->and(Subscription::query()->with('list')->get()->mapWithKeys(fn (Subscription $subscription): array => [$subscription->list->key => $subscription->source])->sortKeys()->all())
+        ->toBe(['everyone' => 'registration', 'members' => 'registration']);
+})->with([
+    'the gated list first' => [['members' => MemberList::class, 'everyone' => EveryMemberList::class]],
+    'the open list first' => [['everyone' => EveryMemberList::class, 'members' => MemberList::class]],
+]);
 
 it('drops nothing while the records\' table holds no rows at all', function (string $command): void {
     keptSignUp('jane@example.com');

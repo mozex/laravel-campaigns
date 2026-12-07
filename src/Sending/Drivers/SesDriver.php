@@ -85,8 +85,9 @@ class SesDriver implements CampaignDriver, ChecksSetup, ReadsMetrics, ReadsSuppr
     public const HTTP_LIMITS = ['connect_timeout' => 10, 'timeout' => 30];
 
     /**
-     * The settings an app's .env.example gets for it (Support\Install); the
-     * AWS keys and region are services.ses's, which every Laravel app names.
+     * The settings an app's .env.example gets for it (Support\Install): the
+     * written mailer's keys, region and configuration set, and the webhook's
+     * and VDM's.
      */
     public const ENVIRONMENT = ['CAMPAIGNS_SES_KEY', 'CAMPAIGNS_SES_SECRET', 'CAMPAIGNS_SES_REGION', 'CAMPAIGNS_SES_CONFIGURATION_SET', 'CAMPAIGNS_SES_WEBHOOK_SECRET', 'CAMPAIGNS_SES_VDM'];
 

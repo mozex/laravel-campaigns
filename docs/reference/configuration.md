@@ -25,6 +25,8 @@ weight: 1
 | `drivers.mailgun.endpoint` | `CAMPAIGNS_MAILGUN_ENDPOINT` | a mailer of your own's endpoint, else `api.mailgun.net` | the region's API host, for sending through the mailer the package writes and for every read |
 | `drivers.mailgun.log_days` | `CAMPAIGNS_MAILGUN_LOG_DAYS` | `5` | how many days back Mailgun keeps logs on your plan |
 | `drivers.mailgun.monthly_included` | `CAMPAIGNS_MAILGUN_MONTHLY_INCLUDED` | none | the emails your Mailgun plan includes each month; set, the start, resume and speed-up answers warn when a campaign would pass it |
+| `drivers.ses.key`, `secret`, `region` | `CAMPAIGNS_SES_KEY`, `CAMPAIGNS_SES_SECRET`, `CAMPAIGNS_SES_REGION` | `services.ses`'s | the credentials and region of the mailer the package writes |
+| `drivers.ses.configuration_set` | `CAMPAIGNS_SES_CONFIGURATION_SET` | none | the configuration set of the mailer the package writes, whose event destination sends SES's events back |
 | `drivers.ses.webhook_secret` | `CAMPAIGNS_SES_WEBHOOK_SECRET` | none | the value Amazon SES's EventBridge connection sends in the `X-Campaigns-Webhook-Key` header, whichever driver sends |
 | `drivers.ses.vdm` | `CAMPAIGNS_SES_VDM` | `false` | whether Virtual Deliverability Manager is on, which SES's daily counts need |
 | `no_open_tracking_countries` | | `['FR']` | where opens are never tracked |

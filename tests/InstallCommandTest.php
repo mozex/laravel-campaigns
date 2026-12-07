@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Process\PendingProcess;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\ServiceProvider;
@@ -261,4 +262,49 @@ it('lets an app publish the pages\' views and strings, to restyle and translate 
     expect($published('campaigns-views'))->toHaveCount(1)
         ->and($published('campaigns-views')[0])->toEndWith('views/vendor/campaigns')
         ->and($published('campaigns-translations')[0])->toEndWith('lang/vendor/campaigns');
+});
+
+it('publishes nothing twice into a --path folder the app doesn\'t load migrations from yet', function (): void {
+    $this->artisan('campaigns:install', ['--path' => MODULE_MIGRATIONS])->expectsConfirmation(STAR_QUESTION, 'no')->assertSuccessful();
+    $this->artisan('campaigns:install', ['--path' => MODULE_MIGRATIONS])
+        ->expectsOutputToContain('Every migration is already published.')
+        ->expectsConfirmation(STAR_QUESTION, 'no')
+        ->assertSuccessful();
+
+    expect(campaignMigrationsIn(base_path(MODULE_MIGRATIONS)))->toBe(CampaignsServiceProvider::MIGRATIONS);
+});
+
+it('says so when the database can\'t be read, and looks for migration files alone', function (): void {
+    $migrator = Mockery::mock(app('migrator'))->makePartial();
+    $migrator->shouldReceive('repositoryExists')->andThrow(new RuntimeException('No database.'));
+    app()->instance('migrator', $migrator);
+
+    $this->artisan('campaigns:install')
+        ->expectsOutputToContain('The database couldn\'t be read')
+        ->expectsConfirmation(STAR_QUESTION, 'no')
+        ->assertSuccessful();
+
+    expect(campaignMigrationsIn($this->app->databasePath('migrations')))->toBe(CampaignsServiceProvider::MIGRATIONS);
+});
+
+it('runs Boost\'s update without discovery, on a Boost whose update has no such option too', function (bool $option): void {
+    File::put(base_path('boost.json'), json_encode(['agents' => ['claude_code'], 'packages' => []]));
+    Artisan::command('boost:update'.($option ? ' {--no-discover}' : ''), function () use ($option): void {
+        $this->line('Boost updated'.($option && $this->option('no-discover') ? ' without discovering' : '').'.');
+    });
+
+    $this->artisan('campaigns:install')
+        ->expectsOutputToContain($option ? 'Boost updated without discovering.' : 'Boost updated.')
+        ->expectsConfirmation(STAR_QUESTION, 'no')
+        ->assertSuccessful();
+})->with(['with --no-discover' => true, 'before 2.5' => false]);
+
+it('leaves the update to the person when Boost\'s fails', function (): void {
+    File::put(base_path('boost.json'), json_encode(['packages' => []]));
+    Artisan::command('boost:update', fn () => throw new RuntimeException('Boost is not installed properly.'));
+
+    $this->artisan('campaigns:install')
+        ->expectsOutputToContain('php artisan boost:update failed (Boost is not installed properly.): run it yourself')
+        ->expectsConfirmation(STAR_QUESTION, 'no')
+        ->assertSuccessful();
 });

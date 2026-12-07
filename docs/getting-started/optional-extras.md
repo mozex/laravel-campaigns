@@ -59,6 +59,6 @@ A token suits a client that sends a fixed header, such as Claude Code, Cursor or
 Beyond setup, the package takes what your app knows:
 
 - [named audiences and resources](../agents/your-data.md), so agents can pick people by your own records and read your products or brand guide;
-- [your own activity](../lists-and-subscribers/dynamic-lists.md#your-own-activity-as-engagement), such as sign-ins and purchases, so a reader who never opens email still counts as engaged;
-- [your own instructions](./connecting-agents.md#your-own-instructions) for agents, and a [throttle](./connecting-agents.md#throttling) on the MCP server;
+- [your own activity](../lists-and-subscribers/dynamic-lists.md#your-own-activity-as-engagement), such as purchases (sign-ins count on their own), so a reader who never opens email still counts as engaged;
+- [your own instructions](./connecting-agents.md#your-own-instructions) for agents, and a [throttle](./connecting-agents.md#throttling) of your own on the MCP server in place of the default 120 calls a minute;
 - [listeners](../reference/events.md) on its events, to tell your CRM about an unsubscribe or your chat about a pause.

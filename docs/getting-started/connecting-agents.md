@@ -21,10 +21,10 @@ The token is printed once and stored only as a hash. A `--read-only` token sees 
 When the [sign-in](#signing-people-in-from-chat-apps) is on, Claude Code needs no token: each person with an account signs in as themselves, the better choice for them. For a machine with a token, `create` also prints the command that adds the server to Claude Code with the token in its header, in your own entry for the project (`--scope local`), never in the project's committed `.mcp.json`. It's named after your app (`acme-campaigns`):
 
 ```bash
-claude mcp add-json acme-campaigns '{"type":"http","url":"https://your-app.example.com/mcp/campaigns","headers":{"Authorization":"Bearer <token>"}}' --scope local
+claude mcp add --transport http --scope local acme-campaigns https://your-app.example.com/mcp/campaigns --header "Authorization: Bearer <token>"
 ```
 
-With `--variable=ACME_CAMPAIGNS_TOKEN`, the command it prints reads the token from that environment variable (`"Bearer ${ACME_CAMPAIGNS_TOKEN}"`, which Claude Code fills in when it starts) and the variable's line is printed beside it, so the token stays out of Claude Code's settings.
+With `--variable=ACME_CAMPAIGNS_TOKEN`, it prints a `claude mcp add-json` command whose entry reads the token from that environment variable (`"Bearer ${ACME_CAMPAIGNS_TOKEN}"`, which Claude Code fills in when it starts), to run in a POSIX shell (Git Bash or WSL on Windows), and the `export ACME_CAMPAIGNS_TOKEN=...` line for your shell profile, so the token stays out of Claude Code's settings.
 
 Codex reads it from an environment variable, in `~/.codex/config.toml`:
 

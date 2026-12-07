@@ -101,8 +101,9 @@ class MailgunDriver implements CampaignDriver, ChecksSetup, ReadsEvents, ReadsMe
     /**
      * The campaigns mailer the package writes when the app defines none
      * (DriverManager::writeMailer()): Mailgun's API transport on
-     * campaigns.drivers.mailgun's domain (else the sending domain), sending
-     * key and region host (else the US one). An unset key is written empty,
+     * campaigns.drivers.mailgun's domain (else mail.domain, else the
+     * campaigns From address's domain), sending key and region host (else
+     * the US one). An unset key is written empty,
      * which mailer() refuses, never left out, which would send through
      * services.mailgun's domain and key, usually the transactional ones.
      *
@@ -112,6 +113,14 @@ class MailgunDriver implements CampaignDriver, ChecksSetup, ReadsEvents, ReadsMe
     {
         $domain = $config->get('campaigns.drivers.mailgun.domain');
         $domain = is_string($domain) && trim($domain) !== '' ? $domain : $config->get('campaigns.mail.domain');
+
+        // Else the campaigns From address's domain, as Sender::domain() reads
+        // it; never mail.from's, usually the transactional sender.
+        if (! is_string($domain) || trim($domain) === '') {
+            $from = $config->get('campaigns.mail.from.address');
+            $domain = is_string($from) && str_contains($from, '@') ? substr($from, strrpos($from, '@') + 1) : null;
+        }
+
         $secret = $config->get('campaigns.drivers.mailgun.secret');
 
         return [
@@ -809,10 +818,17 @@ class MailgunDriver implements CampaignDriver, ChecksSetup, ReadsEvents, ReadsMe
         // campaigns through that domain and key, usually the transactional
         // ones; a blank one would only meet Mailgun's 401. A mailer with no
         // secret key at all shares services.mailgun on purpose.
-        if (is_array($config) && array_key_exists('secret', $config)
-            && strtolower(trim(is_string($config['transport'] ?? null) ? $config['transport'] : '')) === 'mailgun'
-            && (! is_string($config['secret']) || trim($config['secret']) === '')) {
-            throw new SendFailed(SendFailure::DomainRefused, "The campaigns mailer \"{$name}\" has an empty secret: set it, or remove the secret key to send with services.mailgun's settings.");
+        $ownSettings = is_array($config) && array_key_exists('secret', $config)
+            && strtolower(trim(is_string($config['transport'] ?? null) ? $config['transport'] : '')) === 'mailgun';
+
+        if ($ownSettings && (! is_string($config['secret']) || trim($config['secret']) === '')) {
+            throw new SendFailed(SendFailure::DomainRefused, "The campaigns mailer \"{$name}\" has an empty secret: set CAMPAIGNS_MAILGUN_SECRET (campaigns.drivers.mailgun.secret), or in a mailer of your own set its secret or remove the key to send with services.mailgun's settings.");
+        }
+
+        // Laravel hands the domain to Symfony as the DSN's password, so a
+        // blank one fails to build with Symfony's words; name the setting.
+        if ($ownSettings && (! is_string($config['domain'] ?? null) || trim($config['domain']) === '')) {
+            throw new SendFailed(SendFailure::DomainRefused, "The campaigns mailer \"{$name}\" has no domain: set CAMPAIGNS_MAILGUN_DOMAIN (campaigns.drivers.mailgun.domain), CAMPAIGNS_DOMAIN or CAMPAIGNS_FROM_ADDRESS, or the domain of a mailer of your own.");
         }
 
         return $this->campaignsMailer(MailgunApiTransport::class, 'Mailgun\'s API', "the mailgun transport with 'scheme' => 'api'");

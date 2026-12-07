@@ -83,9 +83,11 @@ it('prints Claude Code\'s command for the person\'s own entry, holding the token
     [, $withVariable] = tokenCommand(['action' => 'create', 'name' => 'desktop', '--variable' => 'ACME_CAMPAIGNS_TOKEN']);
     preg_match('/^([A-Za-z0-9]{48})$/m', $withVariable, $second);
 
-    expect($output)->toContain("claude mcp add-json acme-news-campaigns '{\"type\":\"http\",\"url\":\"https://news.example.com/mcp/campaigns\",\"headers\":{\"Authorization\":\"Bearer {$match[1]}\"}}' --scope local\n")
-        ->and($withVariable)->toContain("claude mcp add-json acme-news-campaigns '{\"type\":\"http\",\"url\":\"https://news.example.com/mcp/campaigns\",\"headers\":{\"Authorization\":\"Bearer \${ACME_CAMPAIGNS_TOKEN}\"}}' --scope local\n")
-        ->toContain("ACME_CAMPAIGNS_TOKEN={$second[1]}\n");
+    expect($output)->toContain("claude mcp add --transport http --scope local acme-news-campaigns https://news.example.com/mcp/campaigns --header \"Authorization: Bearer {$match[1]}\"\n")
+        ->and($withVariable)->toContain('from a POSIX shell')
+        ->toContain("claude mcp add-json acme-news-campaigns '{\"type\":\"http\",\"url\":\"https://news.example.com/mcp/campaigns\",\"headers\":{\"Authorization\":\"Bearer \${ACME_CAMPAIGNS_TOKEN}\"}}' --scope local\n")
+        ->toContain("export ACME_CAMPAIGNS_TOKEN={$second[1]}\n")
+        ->not->toContain("Bearer {$second[1]}");
 });
 
 it('refuses a variable name a shell can\'t hold, before making the token', function (string $name): void {
@@ -97,5 +99,5 @@ it('refuses a variable name a shell can\'t hold, before making the token', funct
 it('names the entry campaigns when the app\'s name gives no slug', function (): void {
     config(['app.name' => '!!!']);
 
-    expect(tokenCommand(['action' => 'create', 'name' => 'laptop'])[1])->toContain('claude mcp add-json campaigns \'');
+    expect(tokenCommand(['action' => 'create', 'name' => 'laptop'])[1])->toContain('claude mcp add --transport http --scope local campaigns ');
 });
