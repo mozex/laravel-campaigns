@@ -288,9 +288,11 @@ return [
      * and approves the connection, and the account's campaignRights() decide
      * what it may do. "enabled" null turns it on by itself when the MCP
      * server is on, "guard" is session-based with an Eloquent provider whose
-     * model implements HasCampaignRights, and the links' base
-     * (campaigns.url, else APP_URL) is https with no path; false turns it
-     * off (an app keeping its own OAuth server for this). "guard" is the
+     * model implements HasCampaignRights, campaigns.mcp.guards lists
+     * "campaigns", and the links' base (campaigns.url, else APP_URL) is https
+     * with no path; true asks for it, and the overview names whatever is
+     * missing; false turns it off (an app keeping its own OAuth server for
+     * this). "guard" is the
      * guard people are signed in with (default: the app's default guard);
      * "login" is the route name or address of the app's login page (default:
      * the route named "login"). Read when routes are registered, so a cached

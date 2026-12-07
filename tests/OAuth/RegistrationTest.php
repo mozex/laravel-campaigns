@@ -51,10 +51,12 @@ it('registers a client once per name and set of redirects, as Claude registers o
     register($claude)->assertCreated()->assertJsonPath('client_id', $client->client_key);
 
     // The same redirects in another order are the same client; another name isn't.
-    register([...$claude, 'redirect_uris' => ['https://claude.ai/api/mcp/auth_callback']])->assertJsonPath('client_id', $client->client_key);
+    $both = ['https://claude.ai/api/mcp/auth_callback', 'http://localhost/callback'];
+    $second = register([...$claude, 'redirect_uris' => $both])->assertCreated()->json('client_id');
+    register([...$claude, 'redirect_uris' => array_reverse($both)])->assertJsonPath('client_id', $second);
     register([...$claude, 'client_name' => 'Claude Desktop'])->assertCreated();
 
-    expect(OAuthClient::query()->count())->toBe(2)
+    expect(OAuthClient::query()->count())->toBe(3)
         ->and(Clients::registered($client->client_key)?->is($client))->toBeTrue();
 })->with('databases');
 

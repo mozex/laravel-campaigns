@@ -4,13 +4,17 @@ declare(strict_types=1);
 
 use Illuminate\Routing\RouteCollection;
 use Illuminate\Testing\TestResponse;
+use Mozex\Campaigns\CampaignsServiceProvider;
 use Mozex\Campaigns\Mcp\CampaignsServer;
 use Mozex\Campaigns\OAuth\SignIn;
 use Mozex\Campaigns\Reports\Overview;
 use Mozex\Campaigns\Support\Links;
 use Mozex\Campaigns\Tests\Fixtures\OAuth\CallsOAuthRoutes;
+use Mozex\Campaigns\Tests\Fixtures\OAuth\MovesLinksBaseInBoot;
 use Mozex\Campaigns\Tests\Fixtures\OAuth\RegistersLogin;
 use Mozex\Campaigns\Tests\Fixtures\OAuth\RegistersLoginOnceBooted;
+use Mozex\Campaigns\Tests\Fixtures\OAuth\RegistersLoginOnDomain;
+use Mozex\Campaigns\Tests\Fixtures\OAuth\RegistersLoginOnPanelHost;
 use Symfony\Component\HttpFoundation\Response;
 
 const RESOURCE_DOCUMENT = '/.well-known/oauth-protected-resource/mcp/campaigns';
@@ -165,6 +169,8 @@ it('stays off, the server answering as before, while anything it needs is missin
     'a user model without HasCampaignRights' => [['auth.providers.users.model' => 'Illuminate\Foundation\Auth\User'], 'the user model doesn\'t implement HasCampaignRights, which says who may use the campaigns server'],
     'a links\' base on http' => [['campaigns.url' => 'http://app.example.com'], 'the links\' base (campaigns.url, else APP_URL) isn\'t an https address with no path'],
     'a links\' base with a path' => [['campaigns.url' => 'https://example.com/app'], 'the links\' base (campaigns.url, else APP_URL) isn\'t an https address with no path'],
+    'a links\' base with no host' => [['campaigns.url' => 'https://'], 'the links\' base (campaigns.url, else APP_URL) isn\'t an https address with no path'],
+    'guards without the package\'s' => [['campaigns.mcp.guards' => ['api'], 'auth.guards.api' => ['driver' => 'token', 'provider' => 'users']], 'campaigns.mcp.guards doesn\'t list campaigns, the guard that reads the sign-in\'s tokens'],
     'a guard that isn\'t session-based' => [['campaigns.oauth.guard' => 'tokens', 'auth.guards.tokens' => ['driver' => 'token', 'provider' => 'users']], 'its guard (campaigns.oauth.guard) isn\'t session-based, which signing in on a web page needs'],
     'a provider that isn\'t Eloquent' => [['auth.providers.users' => ['driver' => 'database', 'table' => 'members']], 'its guard\'s user provider isn\'t Eloquent'],
     'a guard the app doesn\'t have' => [['campaigns.oauth.guard' => 'staff'], 'its guard (campaigns.oauth.guard) isn\'t one of the app\'s guards'],
@@ -189,15 +195,38 @@ it('takes no route at all while the MCP server is off', function (): void {
 });
 
 it('reads the guard people sign in with from the app\'s default before any request changes it', function (): void {
-    bootSignIn(['auth.defaults.guard' => 'web']);
+    bootSignIn(['auth.guards.staff' => ['driver' => 'session', 'provider' => 'users']]);
 
-    expect(config('campaigns.oauth.guard'))->toBe('web');
+    // Registration reads the app's default, as an app's own config has it
+    // before any provider registers.
+    config(['auth.defaults.guard' => 'staff', 'campaigns.oauth.guard' => null]);
+    app()->getProvider(CampaignsServiceProvider::class)?->packageRegistered();
+
+    expect(config('campaigns.oauth.guard'))->toBe('staff');
 
     // A request the package's token guard signs in rewrites the default
     // guard; the sign-in keeps reading the app's.
     config(['auth.defaults.guard' => 'campaigns']);
 
-    expect(SignIn::missing())->toBeNull();
+    expect(SignIn::missing())->toBeNull()
+        ->and(config('campaigns.oauth.guard'))->toBe('staff');
+
+    // An app's own choice stands.
+    config(['auth.defaults.guard' => 'web', 'campaigns.oauth.guard' => 'staff']);
+    app()->getProvider(CampaignsServiceProvider::class)?->packageRegistered();
+
+    expect(config('campaigns.oauth.guard'))->toBe('staff');
+});
+
+it('keeps the 401 with the documents when a provider changes the config after they were registered', function (): void {
+    bootSignIn(before: [MovesLinksBaseInBoot::class]);
+
+    expect(SignIn::missing())->not->toBeNull()
+        ->and(SignIn::registered())->toBeTrue();
+
+    callServer()
+        ->assertUnauthorized()
+        ->assertHeader('WWW-Authenticate', 'Bearer resource_metadata="'.SignIn::resourceDocument().'", scope="campaigns"');
 });
 
 it('finds the login page when a request arrives, wherever the app registers it', function (array $after, array $config, string $login): void {
@@ -212,6 +241,8 @@ it('finds the login page when a request arrives, wherever the app registers it',
     'a route name in the config' => [[RegistersLoginOnceBooted::class], ['campaigns.oauth.login' => 'login'], 'https://app.example.com/account/sign-in'],
     'a path in the config' => [[], ['campaigns.oauth.login' => '/admin/login'], 'https://app.example.com/admin/login'],
     'an address in the config' => [[], ['campaigns.oauth.login' => 'https://accounts.example.com/login'], 'https://accounts.example.com/login'],
+    'a panel\'s route on a host of its own' => [[RegistersLoginOnDomain::class], ['campaigns.oauth.login' => 'filament.admin.auth.login'], 'https://admin.example.com/login'],
+    'a panel\'s route on a host its provider fills' => [[RegistersLoginOnPanelHost::class], ['campaigns.oauth.login' => 'filament.panel.auth.login'], 'https://admin.example.com/login'],
 ]);
 
 it('offers nothing to sign in to while the app has no login page', function (array $config): void {

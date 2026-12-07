@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Routing\RouteCollection;
 use Illuminate\Support\Facades\Route;
 use Laravel\Mcp\Facades\Mcp;
 use Laravel\Mcp\Server\Middleware\AddWwwAuthenticateHeader;
@@ -31,8 +32,17 @@ $server = Mcp::web($path, CampaignsServer::class)
 
 // While the package's own sign-in is on, its 401 names the package's
 // documents itself, so laravel/mcp's header, which would name the app's
-// root issuer or none, stays off this route.
-if (SignIn::missing() === null) {
+// root issuer or none, stays off this route. Decided by the documents'
+// route, registered before any provider booted, so the 401 always follows
+// the documents; a name given after a route was added is found only once
+// the lookups are refreshed.
+$routes = app('router')->getRoutes();
+
+if ($routes instanceof RouteCollection) {
+    $routes->refreshNameLookups();
+}
+
+if (SignIn::registered()) {
     $server->withoutMiddleware(AddWwwAuthenticateHeader::class);
 }
 

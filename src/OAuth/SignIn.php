@@ -58,6 +58,10 @@ class SignIn
             return 'it is switched off (campaigns.oauth.enabled)';
         }
 
+        if (! in_array('campaigns', AuthenticateAgent::guards(), true)) {
+            return 'campaigns.mcp.guards doesn\'t list campaigns, the guard that reads the sign-in\'s tokens';
+        }
+
         $guard = (string) config('campaigns.oauth.guard');
 
         /** @var array<string, mixed> $guards */
@@ -88,7 +92,7 @@ class SignIn
 
         $base = parse_url(Links::canonicalBase());
 
-        if ($base === false || ($base['scheme'] ?? null) !== 'https' || ($base['path'] ?? '') !== '') {
+        if ($base === false || ($base['scheme'] ?? null) !== 'https' || ! isset($base['host']) || ($base['path'] ?? '') !== '') {
             return 'the links\' base (campaigns.url, else APP_URL) isn\'t an https address with no path';
         }
 
@@ -110,17 +114,28 @@ class SignIn
     }
 
     /**
+     * Whether the sign-in's routes were registered: what the 401 and the
+     * server's route follow, so they never disagree with the documents.
+     */
+    public static function registered(): bool
+    {
+        return Route::has(static::RESOURCE_ROUTE);
+    }
+
+    /**
      * Whether the sign-in answers now: its routes were registered and the
      * app's login page resolves.
      */
     public static function available(): bool
     {
-        return Route::has(static::RESOURCE_ROUTE) && static::login() !== null;
+        return static::registered() && static::login() !== null;
     }
 
     /**
      * The app's login page (campaigns.oauth.login: a route name or an
-     * address; else the route named login), or null when there is none.
+     * address; else the route named login), or null when there is none. A
+     * route bound to a host of its own (a panel on its own subdomain) keeps
+     * that host.
      */
     public static function login(): ?string
     {
@@ -138,7 +153,15 @@ class SignIn
         $name = $login ?? 'login';
 
         try {
-            return Route::has($name) ? Links::canonicalBase().route($name, [], false) : null;
+            if (! Route::has($name)) {
+                return null;
+            }
+
+            // A host of its own as the route's address fills it, its
+            // placeholders from URL::defaults() included.
+            $host = Route::getRoutes()->getByName($name)?->getDomain() ? parse_url(route($name), PHP_URL_HOST) : null;
+
+            return (is_string($host) && $host !== '' ? 'https://'.$host : Links::canonicalBase()).route($name, [], false);
         } catch (Throwable) {
             // A route that needs parameters can't be the login page.
             return null;
@@ -155,7 +178,7 @@ class SignIn
     {
         $apps = 'Chat apps (claude.ai, Claude\'s apps, ChatGPT, Claude Code)';
 
-        if (Route::has(static::RESOURCE_ROUTE)) {
+        if (static::registered()) {
             return static::login() === null
                 ? "{$apps} find no sign-in here: the app has no login page to send a person to. Set campaigns.oauth.login (CAMPAIGNS_OAUTH_LOGIN) to its route name or address.".Docs::see(Docs::AGENTS)
                 : "{$apps} connect at ".static::resource().': a person signs in with their account of this app, whose campaignRights() decide what the connection may do.';
@@ -225,7 +248,7 @@ class SignIn
      */
     public static function challenge(bool $tokenSent): ?string
     {
-        if (! Route::has(static::RESOURCE_ROUTE)) {
+        if (! static::registered()) {
             return null;
         }
 

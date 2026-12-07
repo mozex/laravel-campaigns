@@ -266,6 +266,19 @@ describe('metadata documents', function (): void {
 
         expect(resolveRefusal('https://chatgpt.com/oauth/x/client.json', 'https://chatgpt.com/connector/oauth/x')->getMessage())->toContain('tried moments ago')
             ->and(resolveRefusal('https://chatgpt.com/oauth/x/client.json', 'https://chatgpt.com/connector/oauth/x', 'another person', '198.51.100.2')->getMessage())->toContain('couldn\'t be read: it answered 500');
+
+        // Many people, one address.
+        for ($n = 1; $n <= ClientDocuments::PER_ADDRESS; $n++) {
+            resolveRefusal("https://chatgpt.com/oauth/a{$n}/client.json", 'https://chatgpt.com/connector/oauth/x', "person {$n}", '198.51.100.3');
+        }
+
+        expect(resolveRefusal('https://chatgpt.com/oauth/y/client.json', 'https://chatgpt.com/connector/oauth/x', 'one more person', '198.51.100.3')->getMessage())->toContain('tried moments ago')
+            ->and(resolveRefusal('https://chatgpt.com/oauth/y/client.json', 'https://chatgpt.com/connector/oauth/x', 'one more person', '198.51.100.4')->getMessage())->toContain('couldn\'t be read: it answered 500');
+
+        // A minute on, each may try again.
+        $this->travel(61)->seconds();
+
+        expect(resolveRefusal('https://chatgpt.com/oauth/z/client.json', 'https://chatgpt.com/connector/oauth/x', 'one more person', '198.51.100.3')->getMessage())->toContain('couldn\'t be read: it answered 500');
     });
 
     it('takes only an https address with a path, and no query or fragment, as a document\'s client id', function (string $clientId, bool $document): void {
