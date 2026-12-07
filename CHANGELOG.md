@@ -2,6 +2,47 @@
 
 All notable changes to `laravel-campaigns` will be documented in this file.
 
+## 0.6.0 - 2026-12-07
+
+### What's Changed
+
+* Chat apps sign in to the campaigns server with the package's own OAuth sign-in: claude.ai, Claude's desktop app, ChatGPT, and Claude Code without a token. No Passport is needed. It turns on by itself when the user model of your session guard implements `HasCampaignRights`, `campaigns.mcp.guards` lists `campaigns` and `CAMPAIGNS_URL` is https. People sign in on your login page and approve the app on the package's page. `CAMPAIGNS_OAUTH=false` turns it off.
+* `campaigns:connections` lists the chat apps people connected and revokes them. Deleting a person ends theirs, and `campaigns:prune` clears the sign-in's expired codes, tokens and unused clients.
+* With Mailgun or Amazon SES, the package writes the `campaigns` mailer itself from `CAMPAIGNS_MAILGUN_DOMAIN`, `_SECRET` and `_ENDPOINT`, or `CAMPAIGNS_SES_KEY`, `_SECRET`, `_REGION` and `_CONFIGURATION_SET`, while `config/mail.php` defines no mailer of that name. A mailer you define still wins.
+* With Laravel Horizon on Redis and a `retry_after` of 360 or more, the package adds a `campaigns` supervisor (2 processes, a 330-second timeout, one try) unless one of yours already works the queue. `campaigns.queue.horizon` set to `false` turns this off.
+* Under your test runner the package uses the fake driver and clears the credentials that read a real account. `CAMPAIGNS_TESTING_DEFAULTS=false` keeps them.
+* Everything under `/campaigns/` keeps answering during `php artisan down`, so one-click unsubscribes, the open pixel, tracked links and webhooks work through a deploy.
+* The MCP server allows each token and each signed-in person 120 calls a minute (`campaigns.mcp.middleware`).
+* `campaigns:install` publishes a short config file, finds your migrations wherever you keep them (`--path` names the folder on a first install), adds the package's settings to `.env.example`, and adds the package to Laravel Boost.
+* `Mozex\Campaigns\Lists\AccountList` turns your accounts into a dynamic list: it joins an account once its address is confirmed and keeps the confirmed address while a change waits.
+* A sign-up's consent is kept until the account can join a list, so wrapping account creation in `withCampaignConsent()` is enough for an account that confirms its address later.
+* Signing in to your app counts as activity (`campaigns.activity.sign_ins`). A list source may implement `KnowsLastActivity`, which `campaigns:sync-list` records, and `LeavesStaticLists`, which takes an account that becomes ineligible off your static lists. `campaigns:sync-list --keep-orphans` is safe to schedule.
+* `campaigns:check` reads the setup on the server (the driver and its mailer, the queue and Horizon, the cache store, the scheduler, the migrations, the routes through your app's kernel) and exits non-zero when something a campaign needs is missing. `--network` also fetches the public routes and names a CDN challenge or cache in the way.
+* `campaigns:webhooks` lists the sending service's webhooks for your app, and `--create` adds the missing ones with an admin key typed at a hidden prompt (Mailgun).
+* `campaigns:import <file> --list=<key>` imports a CSV of any size on the server: a dry run unless `--force`, `--row` for one row first, and `--create-list` for a new static list.
+* `campaigns:import-provider-suppressions` exits non-zero when the database refuses an address and the run stops there.
+* The alert address is mailed when the campaigns queue's oldest job has waited 15 minutes (`campaigns.alerts.queue_minutes`), whether sending is on or off, and `get_overview` shows that job's time as `sending.oldest_job_at`.
+* `Mozex\Campaigns\Support\SensitiveData` describes what an error tracker must never see, and `Support\Flare\CensorSensitiveData` is a Flare report middleware and span function that censors it. Nothing registers itself.
+* `CAMPAIGNS_PAGES_LOGO`, `_STYLESHEET`, `_ACCENT` and `_HOME_URL` give the unsubscribe, confirmation and approval pages your app's look without publishing a view.
+* The docs gain Apple's private relay, a brand guide resource kept in Markdown, UTM tags for sibling sites, a preferences switch for your account settings, why to turn the spam score check on, and why delivered links and webhooks must never be redirected.
+
+### Upgrading
+
+Change your constraint to `^0.6.0` in `composer.json` (`^0.5.0` stops below 0.6), then `composer update mozex/laravel-campaigns`. Run `php artisan campaigns:install` and `php artisan migrate` in the same deploy: the new migration holds the sign-in's tables and the kept sign-up contexts, and a sign-up or a dynamic list's first join fails until it has run.
+
+Check these:
+
+- An app whose user model implements `HasCampaignRights` gets the sign-in. If you run your own OAuth server (Passport) for the campaigns server, its clients sign in again once, or set `CAMPAIGNS_OAUTH=false` and list your guard after `campaigns`.
+- An app that runs a plain `queue:work` worker for the campaigns queue beside Horizon sets `campaigns.queue.horizon` to `false`, or two sets of workers take its jobs.
+- A published `campaigns.mcp.middleware` list stays as written, so it gets no throttle unless it names one.
+- An app that confirms sign-ups through its own middleware keeps it until no account made before this update is still unconfirmed: those accounts have no kept sign-up.
+
+What you may delete if you built it yourself: a `campaigns` mailer in `config/mail.php` (set the env names above first, and `CAMPAIGNS_MAILGUN_ENDPOINT=api.eu.mailgun.net` for an EU domain); the package's lines in your `phpunit.xml` except the queue's; your own throttle for the MCP server; a listener recording sign-ins as activity; an activity backfill command (as `lastActiveAt()` on your list source); a listener taking banned accounts off static lists (as `leavesStaticLists()`); your own redaction of the package's paths and fields; a command that splits large CSV files.
+
+`ImportContactsAction::execute()` takes a closure as its list too and a new last parameter, `firstRow`, and `ImportResult` has a new last one, `stoppedAt`; existing calls keep working.
+
+**Full Changelog**: https://github.com/mozex/laravel-campaigns/compare/0.5.0...0.6.0
+
 ## 0.5.0 - 2026-12-06
 
 ### What's Changed
