@@ -14,7 +14,6 @@ use Mozex\Campaigns\Http\Controllers\PageController;
 use Mozex\Campaigns\Http\Middleware\OAuthEndpoint;
 use Mozex\Campaigns\Http\Middleware\PageHeaders;
 use Mozex\Campaigns\Mcp\Principal;
-use Mozex\Campaigns\Models\OAuthClient;
 use Mozex\Campaigns\OAuth\AuthorizationRequest;
 use Mozex\Campaigns\OAuth\Clients;
 use Mozex\Campaigns\OAuth\Connections;
@@ -34,18 +33,22 @@ use Mozex\Campaigns\Support\Token;
  * redirect are known to be each other's: before that, a refusal is a page.
  * A client metadata document is read only for a person signed in with
  * rights. The page is shown on every sign-in. Approving and denying post a
- * one-time value, under which the session holds what the page checked and
- * who it was shown to; the post uses that, never its own fields, so a used
- * value, an ended session or another person signed in since gets a page
- * saying to start again, and no code.
+ * one-time value, whose hash the session holds and under which the
+ * package's cache holds, for PENDING_SECONDS, what the page checked and who
+ * it was shown to; the post uses that, never its own fields, so a used or
+ * old value, an ended session or another person signed in since gets a
+ * page saying to start again, and no code.
  */
 class AuthorizationController extends PageController
 {
-    /** Where the session keeps the requests the page was shown for. */
+    /** Where the session keeps the hashes of the pages' one-time values, and the cache their requests. */
     public const PENDING = 'campaigns_oauth_pending';
 
     /** The most a session holds at once; the oldest goes first. */
     public const MAX_PENDING = 5;
+
+    /** How long a shown page can still be approved. */
+    public const PENDING_SECONDS = 1800;
 
     public function show(Request $request, Clients $clients): Response|RedirectResponse
     {
@@ -80,10 +83,14 @@ class AuthorizationController extends PageController
             return redirect()->away($ask->answer(['error' => $problem[0], 'error_description' => $problem[1]]));
         }
 
+        // The session holds only the value's hash, since a cookie session
+        // can't hold more than a few hundred bytes; the request and the
+        // person wait in the package's cache.
         $nonce = Token::generate();
-        $pending = (array) $request->session()->get(static::PENDING, []);
-        $pending[Token::hash($nonce)] = ['request' => $ask->toArray(), 'person' => People::key($person)];
-        $request->session()->put(static::PENDING, array_slice($pending, -static::MAX_PENDING, preserve_keys: true));
+        $hash = Token::hash($nonce);
+        $pending = array_values(array_filter((array) $request->session()->get(static::PENDING, []), 'is_string'));
+        $request->session()->put(static::PENDING, array_slice([...$pending, $hash], -static::MAX_PENDING));
+        SignIn::cache()->put(static::PENDING.':'.$hash, ['request' => $ask->toArray(), 'person' => People::key($person)], static::PENDING_SECONDS);
 
         $request->attributes->set(OAuthEndpoint::POLICY, static::policy($ask->redirect()));
 
@@ -93,7 +100,7 @@ class AuthorizationController extends PageController
             'full' => $rights === Rights::Full,
             'returns' => static::host($ask->redirect()),
             'document' => $client->document_url === null ? null : static::host($client->document_url),
-            'loopback' => static::onlyLoopback($client),
+            'loopback' => Redirects::isLoopback($ask->redirect()),
             'action' => SignIn::endpoint('authorize'),
             'nonce' => $nonce,
         ]);
@@ -102,12 +109,14 @@ class AuthorizationController extends PageController
     public function decide(Request $request, Clients $clients, Connections $connections): Response|RedirectResponse
     {
         $nonce = $request->input('nonce');
-        $pending = (array) $request->session()->get(static::PENDING, []);
-        $entry = is_string($nonce) ? ($pending[Token::hash($nonce)] ?? null) : null;
+        $hash = is_string($nonce) ? Token::hash($nonce) : null;
+        $pending = array_values(array_filter((array) $request->session()->get(static::PENDING, []), 'is_string'));
+        $entry = null;
 
-        if (is_string($nonce)) {
-            unset($pending[Token::hash($nonce)]);
-            $request->session()->put(static::PENDING, $pending);
+        // Only a value this session was shown, and only once.
+        if ($hash !== null && in_array($hash, $pending, true)) {
+            $request->session()->put(static::PENDING, array_values(array_diff($pending, [$hash])));
+            $entry = SignIn::cache()->pull(static::PENDING.':'.$hash);
         }
 
         $person = SignIn::user();
@@ -189,20 +198,5 @@ class AuthorizationController extends PageController
     protected static function host(string $url): string
     {
         return substr(Redirects::origin($url), strlen((string) parse_url($url, PHP_URL_SCHEME)) + 3);
-    }
-
-    /**
-     * Whether every redirect the client may use is on the person's own
-     * machine, where any program could be waiting for the code.
-     */
-    protected static function onlyLoopback(OAuthClient $client): bool
-    {
-        foreach ($client->redirect_uris as $redirect) {
-            if (! Redirects::isLoopback($redirect)) {
-                return false;
-            }
-        }
-
-        return true;
     }
 }

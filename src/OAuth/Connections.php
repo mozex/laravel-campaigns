@@ -223,11 +223,12 @@ class Connections
 
     /**
      * The person an access token signs in, for the campaigns guard: only on
-     * the campaigns server's own route, so the token opens nothing else.
+     * the campaigns server's own route, so the token opens nothing else, and
+     * only while the sign-in is on, so switching it off ends its tokens.
      */
     public function user(#[SensitiveParameter] string $token, Request $request): ?Authenticatable
     {
-        if ($request->route()?->getName() !== 'campaigns.mcp') {
+        if ($request->route()?->getName() !== 'campaigns.mcp' || ! SignIn::registered()) {
             return null;
         }
 

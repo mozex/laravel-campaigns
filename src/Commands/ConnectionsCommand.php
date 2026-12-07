@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Mozex\Campaigns\Commands;
 
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder;
+use Mozex\Campaigns\Enums\OAuthTokenKind;
 use Mozex\Campaigns\Models\OAuthConnection;
 use Mozex\Campaigns\OAuth\Connections;
 
@@ -33,7 +35,17 @@ class ConnectionsCommand extends Command
 
     protected function list(): int
     {
-        $rows = OAuthConnection::query()->with('client')->whereNull('revoked_at')->orderBy('id')->get();
+        // Live connections only: one whose refresh token ran out is over,
+        // though its row waits for campaigns:prune.
+        $rows = OAuthConnection::query()
+            ->with('client')
+            ->whereNull('revoked_at')
+            ->whereHas('tokens', fn (Builder $tokens): Builder => $tokens
+                ->where('kind', OAuthTokenKind::Refresh)
+                ->whereNull('consumed_at')
+                ->where('expires_at', '>', now()))
+            ->orderBy('id')
+            ->get();
 
         if ($rows->isEmpty()) {
             $this->info('No chat app is connected.');

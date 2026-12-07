@@ -13,10 +13,11 @@ use Mozex\Campaigns\Support\PageLocale;
 use Mozex\Campaigns\Support\Token;
 
 /**
- * The pages an email's links open. They run outside the app's web
- * middleware (no session, no CSRF token, nothing to sign in to), since mail
- * apps post to them with no cookies, and render in the subscriber's language
- * on the package's own layout.
+ * The package's pages, on its own layout. Those an email's links open run
+ * outside the app's web middleware (no session, no CSRF token, nothing to
+ * sign in to), since mail apps post to them with no cookies, and render in
+ * the subscriber's language. The sign-in's consent page is the one under
+ * web.
  */
 abstract class PageController
 {

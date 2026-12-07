@@ -148,7 +148,9 @@ class AuthorizationRequest
      */
     public function answer(array $answer): string
     {
-        $query = http_build_query([...$answer, ...array_filter(['state' => $this->state()]), 'iss' => SignIn::issuer()], '', '&', PHP_QUERY_RFC3986);
+        // A state of "0" goes back too: array_filter() would drop it.
+        $state = $this->state() === null ? [] : ['state' => $this->state()];
+        $query = http_build_query([...$answer, ...$state, 'iss' => SignIn::issuer()], '', '&', PHP_QUERY_RFC3986);
 
         return $this->redirect().(str_contains($this->redirect(), '?') ? '&' : '?').$query;
     }

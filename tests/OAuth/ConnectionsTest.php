@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Routing\RouteCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
@@ -16,6 +17,7 @@ use Mozex\Campaigns\Models\OAuthConnection;
 use Mozex\Campaigns\Models\OAuthToken;
 use Mozex\Campaigns\Tests\Fixtures\OAuth\Reader;
 use Mozex\Campaigns\Tests\Fixtures\OAuth\Staff;
+use Mozex\Campaigns\Tests\Fixtures\OAuth\StaffByEmail;
 
 const CONNECTION_CALLBACK = 'https://chat.example.com/oauth/callback';
 
@@ -54,6 +56,24 @@ describe('the campaigns guard', function (): void {
 
         $this->artisan('campaigns:connections', ['action' => 'revoke', 'id' => OAuthConnection::query()->sole()->id])->assertSuccessful();
         bearerCall($fresh['access_token'])->assertUnauthorized();
+    });
+
+    it('takes no access token once the sign-in is off', function (): void {
+        $tokens = connectThroughSignIn($this->staff, $this->client->client_key, CONNECTION_CALLBACK);
+        bearerCall($tokens['access_token'])->assertOk();
+
+        // The routes as an app registers or caches them with the sign-in off.
+        $routes = new RouteCollection;
+
+        foreach (app('router')->getRoutes() as $route) {
+            if (! str_starts_with((string) $route->getName(), 'campaigns.oauth.')) {
+                $routes->add($route);
+            }
+        }
+
+        app('router')->setRoutes($routes);
+
+        bearerCall($tokens['access_token'])->assertUnauthorized();
     });
 
     it('opens nothing but the campaigns server', function (): void {
@@ -121,7 +141,9 @@ describe('a person the app deletes', function (): void {
         bearerCall($kept['access_token'])->assertOk();
     });
 
-    it('is deleted even when revoking fails, inside the app\'s transaction or not, and the failure is reported', function (bool $inTransaction): void {
+    it('is deleted even when revoking fails, inside the app\'s transaction or not, and the failure is reported', function (string $driver, bool $inTransaction): void {
+        useDatabase($driver);
+        $staff = Staff::query()->create(['email' => 'ana@example.com']);
         $reported = [];
         app(ExceptionHandler::class)->reportable(function (Throwable $exception) use (&$reported): void {
             $reported[] = $exception;
@@ -131,12 +153,26 @@ describe('a person the app deletes', function (): void {
         Schema::drop('campaign_oauth_codes');
         Schema::drop('campaign_oauth_connections');
 
-        $delete = fn () => $this->staff->delete();
+        $delete = fn () => $staff->delete();
         $inTransaction ? DB::transaction($delete) : $delete();
 
-        expect(Staff::query()->whereKey($this->staff->id)->exists())->toBeFalse()
+        expect(Staff::query()->whereKey($staff->id)->exists())->toBeFalse()
             ->and($reported)->toHaveCount(1);
-    })->with(['in a transaction' => true, 'alone' => false]);
+    })->with('databases')->with(['in a transaction' => true, 'alone' => false]);
+
+    it('loses them by the identifier they signed in with, which may be another column than the key', function (): void {
+        bootSignIn(['auth.providers.users.model' => StaffByEmail::class]);
+        $client = OAuthClient::factory()->create(['redirect_uris' => [CONNECTION_CALLBACK]]);
+        $staff = StaffByEmail::query()->create(['email' => 'ana@example.com']);
+        $tokens = connectThroughSignIn($staff, $client->client_key, CONNECTION_CALLBACK);
+
+        expect(OAuthConnection::query()->sole()->user_id)->toBe('ana@example.com');
+        bearerCall($tokens['access_token'])->assertOk();
+
+        $staff->delete();
+
+        expect(OAuthConnection::query()->sole()->revoked_at)->not->toBeNull();
+    });
 });
 
 describe('campaigns:connections', function (): void {
@@ -166,6 +202,16 @@ describe('campaigns:connections', function (): void {
         $this->artisan('campaigns:connections', ['action' => 'forget'])->expectsOutput('The action is list or revoke.')->assertFailed();
 
         expect([$first, $second])->each->toBeInt();
+    });
+
+    it('lists a connection only while its refresh token lasts', function (): void {
+        connectThroughSignIn($this->staff, $this->client->client_key, CONNECTION_CALLBACK);
+
+        $this->travel(29)->days();
+        $this->artisan('campaigns:connections')->doesntExpectOutput('No chat app is connected.')->assertSuccessful();
+
+        $this->travel(2)->days();
+        $this->artisan('campaigns:connections')->expectsOutput('No chat app is connected.')->assertSuccessful();
     });
 });
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Listeners;
 
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\DeadlockException;
 use Illuminate\Database\Eloquent\Model;
 use Mozex\Campaigns\Models\OAuthConnection;
@@ -23,7 +24,9 @@ class RevokeDeletedPersonConnections
 
     public function handle(Model $person): void
     {
-        $key = $person->getKey();
+        // The identifier connections store (People::key()), which a model
+        // may take from a column other than its key.
+        $key = $person instanceof Authenticatable ? $person->getAuthIdentifier() : $person->getKey();
 
         if (! is_scalar($key)) {
             return;

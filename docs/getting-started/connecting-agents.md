@@ -58,7 +58,7 @@ In each app, enter the server's address exactly as `get_overview` gives it, such
 - **ChatGPT:** add it as a custom connector in developer mode. ChatGPT offers write tools to custom connectors on its Business and Enterprise plans; Pro reads only.
 - **Claude Code:** `claude mcp add --transport http campaigns https://your-app.example.com/mcp/campaigns`, then `/mcp` to sign in. A project's committed `.mcp.json` can hold the same entry with no header, so everyone on the project signs in as themselves.
 
-The chat app opens the approval page in a browser. If the person isn't signed in to your app, they go to your login page first and come back to it. The page names the app asking, where approving sends them back to, the account and its rights, and warns when the app runs on the person's own computer. It's shown on every sign-in.
+The chat app opens the approval page in a browser. If the person isn't signed in to your app, they go to your login page first and come back to it. The page names the app asking, where approving sends them back to, the account and its rights, and warns when the code goes to a program on the person's own computer. It's shown on every sign-in.
 
 It's the package's one page that runs under your app's `web` middleware, since it needs the person's session, and it sets its own Content-Security-Policy. A policy your app adds to every answer from outside the route's middleware must let the page's form go on to the chat app's address (its `form-action`), or the browser stops the person on their way back.
 

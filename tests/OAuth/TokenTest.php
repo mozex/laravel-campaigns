@@ -86,6 +86,19 @@ it('ignores a client secret, and takes no redirect or resource the client didn\'
         ->assertOk();
 });
 
+it('refuses a code whose person lost their rights or left before it was traded', function (Closure $change): void {
+    [$code, $verifier] = approvedCode($this->client->client_key);
+
+    $change($this->staff);
+
+    tokenRequest(codeForm($code, $verifier, $this->client->client_key))->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+
+    expect(OAuthConnection::query()->count())->toBe(0);
+})->with([
+    'banned' => [fn (Staff $staff) => Staff::query()->whereKey($staff->id)->update(['banned_at' => now()])],
+    'deleted' => [fn (Staff $staff) => Staff::query()->whereKey($staff->id)->delete()],
+]);
+
 it('refuses a code past its five minutes', function (): void {
     [$code, $verifier] = approvedCode($this->client->client_key);
 

@@ -10,10 +10,12 @@ use Mozex\Campaigns\Http\Controllers\OAuth\AuthorizationController;
 use Mozex\Campaigns\Http\Middleware\PageHeaders;
 use Mozex\Campaigns\Models\OAuthClient;
 use Mozex\Campaigns\Models\OAuthCode;
+use Mozex\Campaigns\OAuth\AuthorizationRequest;
 use Mozex\Campaigns\Tests\Fixtures\OAuth\Reader;
 use Mozex\Campaigns\Tests\Fixtures\OAuth\SetsNarrowPolicy;
 use Mozex\Campaigns\Tests\Fixtures\OAuth\Staff;
 use Mozex\Campaigns\Tests\Http\CsrfCheckedEvenInTests;
+use Symfony\Component\HttpFoundation\Cookie;
 
 const CLAUDE_CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
 
@@ -220,6 +222,54 @@ it('gives a code only once per page, only to the person it was shown to, and onl
 
     expect(OAuthCode::query()->count())->toBe(1);
 });
+
+it('fits a cookie session, holding only the pages\' one-time values there', function (): void {
+    bootSignIn(['session.driver' => 'cookie']);
+    resolveHosts(['claude.ai' => '160.79.104.10']);
+    Http::fake([CLAUDE_DOCUMENT => Http::response(clientDocument())]);
+    $staff = Staff::query()->create(['email' => 'ana@example.com']);
+    $url = authorizeUrl(CLAUDE_DOCUMENT, CLAUDE_CALLBACK, pkce()[1], ['state' => str_repeat('s', AuthorizationRequest::MAX_STATE)]);
+
+    $this->actingAs($staff, 'web');
+
+    foreach (range(1, AuthorizationController::MAX_PENDING) as $ignored) {
+        $page = $this->get($url)->assertOk();
+        $cookies = $page->headers->getCookies();
+
+        // The cookie driver writes the session under its id's name. Browsers
+        // ignore a cookie over 4,096 bytes, name and value.
+        expect($cookies)->not->toBeEmpty()
+            ->and(collect($cookies)->map(fn (Cookie $cookie): int => strlen($cookie->getName()) + strlen((string) $cookie->getValue()))->max())->toBeLessThan(4096);
+    }
+
+    expect(redirectAnswer(decide(consentNonce($page))->assertRedirect()))->toHaveKey('code');
+});
+
+it('takes an approval within half an hour of the page', function (): void {
+    $staff = Staff::query()->create(['email' => 'ana@example.com']);
+    $url = authorizeUrl(CLAUDE_DOCUMENT, CLAUDE_CALLBACK, pkce()[1]);
+
+    $nonce = consentNonce($this->actingAs($staff, 'web')->get($url));
+    $this->travel(AuthorizationController::PENDING_SECONDS + 1)->seconds();
+
+    decide($nonce)->assertStatus(400)->assertSee('This page has expired');
+});
+
+it('gives a state of "0" back', function (): void {
+    $staff = Staff::query()->create(['email' => 'ana@example.com']);
+
+    expect(approveSignIn($staff, authorizeUrl(CLAUDE_DOCUMENT, CLAUDE_CALLBACK, pkce()[1], ['state' => '0'])))->toMatchArray(['state' => '0']);
+});
+
+it('warns when the code goes to the person\'s own machine, whatever else the client may use', function (string $redirect, bool $warned): void {
+    $client = OAuthClient::factory()->create(['name' => 'Cursor', 'redirect_uris' => ['https://www.cursor.com/agents/mcp/oauth/callback', 'http://localhost/callback']]);
+    $page = $this->actingAs(Staff::query()->create(['email' => 'ana@example.com']), 'web')->get(authorizeUrl($client->client_key, $redirect, pkce()[1]))->assertOk();
+
+    expect(str_contains((string) $page->getContent(), 'runs on your own computer'))->toBe($warned);
+})->with([
+    'its https redirect' => ['https://www.cursor.com/agents/mcp/oauth/callback', false],
+    'its loopback redirect' => ['http://localhost:61000/callback', true],
+]);
 
 it('keeps the last few pages a session opened', function (): void {
     $staff = Staff::query()->create(['email' => 'ana@example.com']);
