@@ -101,7 +101,7 @@ it('refuses to list without the reading key, naming it, unless a key is given', 
         ->and($requests[0]->header('Authorization'))->toBe(['Basic '.base64_encode('api:key-admin')]);
 });
 
-it('adds the address with the key given alone: a webhook with none is created, and one with others gets them back as Mailgun gave them', function (): void {
+it('adds the address with the key given alone: a webhook Mailgun leaves unlisted is created, and one it lists gets its addresses back as Mailgun gave them, none included', function (): void {
     config()->set('campaigns.drivers.mailgun.api_key', null);
     mailgunWebhooks(['webhooks' => [
         'delivered' => ['urls' => ['https://APP.example.com/campaigns/webhooks/mailgun/']],
@@ -115,7 +115,7 @@ it('adds the address with the key given alone: a webhook with none is created, a
         ->and(array_map(fn (ClientRequest $request): string => $request->method().' '.$request->url(), $requests))->toBe([
             'GET '.MAILGUN_WEBHOOKS_LISTED,
             'PUT '.MAILGUN_WEBHOOKS_LISTED.'/permanent_fail',
-            'POST '.MAILGUN_WEBHOOKS_LISTED,
+            'PUT '.MAILGUN_WEBHOOKS_LISTED.'/temporary_fail',
             'POST '.MAILGUN_WEBHOOKS_LISTED,
             'POST '.MAILGUN_WEBHOOKS_LISTED,
         ])
@@ -126,7 +126,9 @@ it('adds the address with the key given alone: a webhook with none is created, a
         ])
         ->and($requests[1]->header('Content-Type')[0] ?? '')->toStartWith('multipart/form-data; boundary=')
         ->and($requests[2]->header('Content-Type')[0] ?? '')->toStartWith('multipart/form-data; boundary=')
-        ->and(multipartFields($requests[2]))->toBe([['id', 'temporary_fail'], ['url', MAILGUN_APP_WEBHOOK]])
+        ->and(multipartFields($requests[2]))->toBe([['url', MAILGUN_APP_WEBHOOK]])
+        ->and($requests[3]->header('Content-Type')[0] ?? '')->toStartWith('multipart/form-data; boundary=')
+        ->and(multipartFields($requests[3]))->toBe([['id', 'complained'], ['url', MAILGUN_APP_WEBHOOK]])
         ->and(multipartFields($requests[4]))->toBe([['id', 'unsubscribed'], ['url', MAILGUN_APP_WEBHOOK]]);
 
     foreach ($requests as $request) {

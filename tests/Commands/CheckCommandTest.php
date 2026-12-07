@@ -11,7 +11,9 @@ use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 use Laravel\Horizon\HorizonServiceProvider;
 use Laravel\Horizon\ProvisioningPlan;
 use Mozex\Campaigns\Actions\PumpCampaignsAction;
@@ -45,8 +47,17 @@ class CheckCommandAnswers
 
     public static bool $changes = false;
 
+    public static ?string $policy = null;
+
     public function handle(Request $request, Closure $next): Response
     {
+        if (static::$policy !== null) {
+            $response = $next($request);
+            $response->headers->set('Content-Security-Policy', static::$policy);
+
+            return $response;
+        }
+
         if (static::$changes) {
             Auth::shouldUse('campaigns');
             app()->setLocale('de');
@@ -176,6 +187,7 @@ function publicApp(array $answers = []): void
     config(['campaigns.url' => 'https://app.example.com']);
     resolveHosts(['app.example.com' => ['93.184.216.34']]);
     Http::preventStrayRequests();
+    Sleep::fake();
 
     $policy = ['Content-Security-Policy' => PageHeaders::POLICY];
 
@@ -213,6 +225,7 @@ afterEach(function (): void {
     CheckCommandAnswers::$path = '*';
     CheckCommandAnswers::$status = 200;
     CheckCommandAnswers::$changes = false;
+    CheckCommandAnswers::$policy = null;
 });
 
 it('passes an app set up as the package needs, every check ok', function (): void {
@@ -229,10 +242,11 @@ it('passes an app set up as the package needs, every check ok', function (): voi
         ->toContain('ok    scheduler: the pump ran 60 seconds ago.')
         ->toContain('ok    migrations: every one has run.')
         ->toContain('ok    pages: a mail app\'s one-click unsubscribe reaches the package\'s pages.')
+        ->toContain('ok    page policy: the pages answer under their own Content-Security-Policy.')
         ->toContain('ok    page look: every setting given is used.')
         ->toContain('ok    MCP server: /mcp/campaigns answers 401 to a request without a token.')
         ->toContain('skip  sign-in: off:')
-        ->toContain('0 failed, 0 warnings, 10 ok, 1 skipped. Nothing a campaign needs is missing.')
+        ->toContain('0 failed, 0 warnings, 11 ok, 1 skipped. Nothing a campaign needs is missing.')
         ->not->toContain('open pixel');
 });
 
@@ -365,6 +379,22 @@ describe('Horizon', function (): void {
         'only another environment works it' => [['production' => ['default' => ['connection' => 'campaigns-redis', 'queue' => ['default']]], '*' => ['campaigns' => ['connection' => 'campaigns-redis', 'queue' => ['campaigns']]]], 'Horizon\'s "production" environment starts no supervisor'],
     ]);
 
+    it('judges a failover connection by its first connection', function (): void {
+        horizonApp(['horizon.environments' => ['production' => ['campaigns' => ['connection' => 'campaigns-redis', 'queue' => ['campaigns'], 'timeout' => 400]]]]);
+        config([
+            'campaigns.queue.connection' => 'failover',
+            'queue.connections.failover' => ['driver' => 'failover', 'connections' => ['campaigns-redis', 'database']],
+            'queue.connections.campaigns-redis.retry_after' => 90,
+        ]);
+
+        [$status, $output] = checkSetup();
+
+        expect($status)->toBe(1)
+            ->and($output)->toContain('ok    queue: jobs go to "campaigns" on "failover", through "campaigns-redis" (redis) while it works.')
+            ->toContain('fail  retry_after: "campaigns-redis" hands a job to another worker after 90 seconds')
+            ->toContain('fail  horizon: the supervisor "campaigns" works "campaigns" with a 400-second timeout, at or past the connection\'s retry_after (90)');
+    });
+
     it('reads the supervisors Horizon itself would start', function (): void {
         horizonApp([
             'horizon.defaults' => ['campaigns' => ['connection' => 'campaigns-redis', 'queue' => ['campaigns'], 'maxProcesses' => 2, 'timeout' => 330]],
@@ -410,11 +440,32 @@ describe('the cache store and the scheduler', function (): void {
 
         expect($status)->toBe(1)
             ->and($output)->toContain("fail  cache store: campaigns.cache_store names \"{$store}\", {$words}")
-            ->toContain('skip  scheduler: not read, since campaigns.cache_store can\'t hold the pump\'s mark.');
+            ->toContain('skip  scheduler: not read, since campaigns.cache_store can\'t hold or give back the pump\'s mark.');
     })->with([
         ['state', 'which isn\'t one of config/cache.php\'s stores.'],
         ['array', 'whose array driver keeps nothing another process reads'],
     ]);
+
+    it('fails a store that can\'t be read, reporting nothing', function (): void {
+        healthySetup();
+        Exceptions::fake();
+        Cache::extend('down', fn (): Repository => Cache::repository(new class extends ArrayStore
+        {
+            public function get($key): mixed
+            {
+                throw new RuntimeException('Connection refused.');
+            }
+        }));
+        config(['cache.stores.down' => ['driver' => 'down'], 'campaigns.cache_store' => 'down']);
+
+        [$status, $output] = checkSetup();
+
+        expect($status)->toBe(1)
+            ->and($output)->toContain('fail  cache store: campaigns.cache_store can\'t be read (RuntimeException).')
+            ->toContain('skip  scheduler: not read');
+
+        Exceptions::assertNothingReported();
+    });
 
     it('fails a pump that left no mark, or one older than five minutes', function (?int $minutes, string $words): void {
         healthySetup();
@@ -465,6 +516,18 @@ describe('the migrations and the pages', function (): void {
         'another 404' => [404, 'is answered by a 404 that isn\'t the package\'s'],
         'an error' => [500, 'is answered 500 rather than the package\'s 404.'],
     ]);
+
+    it('tells a policy the app\'s own middleware set apart from a route not reached', function (): void {
+        healthySetup();
+        CheckCommandAnswers::$policy = "default-src 'self'";
+        app(Kernel::class)->prependMiddleware(CheckCommandAnswers::class);
+
+        [$status, $output] = checkSetup();
+
+        expect($status)->toBe(0)
+            ->and($output)->toContain('ok    pages: a mail app\'s one-click unsubscribe reaches the package\'s pages.')
+            ->toContain('warn  page policy: the app replaced the pages\' Content-Security-Policy (a global middleware of its own setting another), so scripts may run on pages whose address carries a person\'s token');
+    });
 
     it('names a 419 as the app\'s CSRF check outside the test runner', function (): void {
         healthySetup();
@@ -645,13 +708,36 @@ describe('--network', function (): void {
         ],
         'a challenged webhook route' => [
             fn (): array => ['app.example.com/campaigns/webhooks/*' => Http::response('<html>', 403, ['cf-mitigated' => 'challenge'])],
-            'warn  webhook route: an empty post to https://app.example.com/campaigns/webhooks/fake answered 403 (cf-mitigated: challenge), not the package\'s 406 or 500',
+            'warn  webhook route: an empty post to https://app.example.com/campaigns/webhooks/fake answered 403 (cf-mitigated: challenge), not the package\'s 406',
+        ],
+        'a webhook route the web server can\'t verify' => [
+            fn (): array => ['app.example.com/campaigns/webhooks/*' => Http::response('', 500, ['Content-Security-Policy' => PageHeaders::POLICY])],
+            'warn  webhook route: https://app.example.com/campaigns/webhooks/fake: the app answered 500 to an empty post: the web server can\'t verify the driver\'s webhooks (its key unset there, or the driver failing); compare its config with this one\'s.',
+        ],
+        'a webhook route under another policy' => [
+            fn (): array => ['app.example.com/campaigns/webhooks/*' => Http::response('', 406, ['Content-Security-Policy' => "default-src 'self'"])],
+            'warn  webhook route: an empty post to https://app.example.com/campaigns/webhooks/fake answered 406 but carries another Content-Security-Policy than the package\'s pages send, which may be the app\'s own middleware replacing it.',
+        ],
+        'a pixel under another policy' => [
+            fn (): array => ['app.example.com/campaigns/o/*' => Http::response('GIF', 200, ['Content-Security-Policy' => "default-src 'self'", 'Content-Type' => 'image/gif', 'Cache-Control' => 'no-store'])],
+            'carries another Content-Security-Policy than the package\'s pages send, which may be the app\'s own middleware replacing it: let /campaigns/*',
         ],
         'a challenged server' => [
             fn (): array => ['app.example.com/mcp/campaigns' => Http::response('<html>', 403, ['cf-mitigated' => 'challenge'])],
             'warn  public MCP server: https://app.example.com/mcp/campaigns answered 403 (cf-mitigated: challenge) to a request without a token, rather than 401',
         ],
     ]);
+
+    it('waits a second between the pixel\'s fetches, and reads an Age of 0 as no cache', function (): void {
+        healthySetup();
+        publicApp(['app.example.com/campaigns/o/*' => Http::sequence()
+            ->push('GIF', 200, ['Content-Security-Policy' => PageHeaders::POLICY, 'Content-Type' => 'image/gif', 'Cache-Control' => 'no-store', 'Age' => '0'])
+            ->push('GIF', 200, ['Content-Security-Policy' => PageHeaders::POLICY, 'Content-Type' => 'image/gif', 'Cache-Control' => 'no-store', 'Age' => '0'])]);
+
+        expect(checkSetup(['--network' => true])[1])->toContain('ok    open pixel: fetched twice from outside, uncached both times.');
+
+        Sleep::assertSequence([Sleep::for(1)->second()]);
+    });
 
     it('warns of a route it couldn\'t reach', function (): void {
         healthySetup();

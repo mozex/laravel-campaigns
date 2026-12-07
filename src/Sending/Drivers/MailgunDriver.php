@@ -657,9 +657,11 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsE
 
     /**
      * Lists the domain's webhooks with the key given, then adds $url to each
-     * needed one that lacks it: a webhook with no addresses is created
-     * (POST), and one with some gets them back with $url added (PUT, which
-     * replaces the whole list, so each goes back as Mailgun gave it). Every
+     * needed one that lacks it: a webhook the listing leaves out is created
+     * (POST), and one it lists, even with no addresses, since Mailgun may
+     * refuse to create a webhook that exists, gets its addresses back with
+     * $url added (PUT, which replaces the whole list, so each goes back as
+     * Mailgun gave it). Every
      * webhook's cap is checked before the first write, so a refusal changes
      * nothing; a write that fails names those added before it, which a run
      * again leaves alone.
@@ -682,7 +684,8 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsE
             if (count($addresses) >= static::WEBHOOK_ADDRESSES) {
                 $full[] = $webhook;
             } else {
-                $missing[$webhook] = $addresses;
+                // Null for a webhook Mailgun doesn't list, which is created.
+                $missing[$webhook] = array_key_exists($webhook, $held) ? $addresses : null;
             }
         }
 
@@ -694,10 +697,10 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsE
         $added = [];
 
         foreach ($missing as $webhook => $addresses) {
-            $fields = array_map(fn (string $address): array => ['name' => 'url', 'contents' => $address], [...$addresses, $url]);
+            $fields = array_map(fn (string $address): array => ['name' => 'url', 'contents' => $address], [...$addresses ?? [], $url]);
 
             try {
-                if ($addresses === []) {
+                if ($addresses === null) {
                     $this->webhooksRequest('POST', $base, $key, false, $domain, [['name' => 'id', 'contents' => $webhook], ...$fields]);
                 } else {
                     $this->webhooksRequest('PUT', $base.'/'.rawurlencode($webhook), $key, false, $domain, $fields);
@@ -911,7 +914,8 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsE
 
     /**
      * The domain's webhooks the package needs, each with the addresses
-     * Mailgun posts it to; one Mailgun has none for is left out. Read
+     * Mailgun posts it to; one the listing leaves out is left out, and one
+     * it lists with no addresses is kept with none. Read
      * strictly, since adding to a webhook replaces its whole list: an answer
      * without its webhooks map, or a needed webhook whose addresses aren't a
      * list of text, is unreadable, never "none".

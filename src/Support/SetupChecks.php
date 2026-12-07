@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Support;
 
+use Carbon\CarbonInterface;
 use Illuminate\Database\Migrations\Migrator;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Mozex\Campaigns\Actions\PumpCampaignsAction;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\CampaignsServiceProvider;
@@ -107,72 +110,100 @@ class SetupChecks
         $driver = $settings['driver'] ?? null;
         $driver = is_string($driver) ? $driver : '';
 
+        // A failover connection's jobs go to its first connection while it
+        // works, so that one's driver, retry_after and workers are judged.
+        $through = $connection;
+
+        if ($driver === 'failover') {
+            $first = ((array) ($settings['connections'] ?? []))[0] ?? null;
+            $through = is_string($first) ? $first : '';
+            $firstSettings = ((array) config('queue.connections', []))[$through] ?? null;
+            $driver = is_array($firstSettings) && is_string($firstSettings['driver'] ?? null) ? $firstSettings['driver'] : '';
+        }
+
         if (in_array($driver, CampaignsQueue::UNQUEUED_DRIVERS, true)) {
-            $text = "\"{$connection}\" uses the {$driver} driver, which keeps no queue: each send, start and feedback job runs inside the request or command that queued it, or not at all. Point campaigns.queue.connection (CAMPAIGNS_QUEUE_CONNECTION) at a redis or database connection with a worker.";
+            $text = "\"{$through}\" uses the {$driver} driver, which keeps no queue: each send, start and feedback job runs inside the request or command that queued it, or not at all. Point campaigns.queue.connection (CAMPAIGNS_QUEUE_CONNECTION) at a redis or database connection with a worker.";
 
             return [app()->isProduction() ? SetupCheck::fail('queue', $text) : SetupCheck::warn('queue', $text.' Fine for a local try.')];
         }
 
-        $lines = [SetupCheck::ok('queue', "jobs go to \"{$queue}\" on \"{$connection}\" ({$driver}).")];
+        $lines = [SetupCheck::ok('queue', "jobs go to \"{$queue}\" on \"{$connection}\"".($through === $connection ? " ({$driver})." : ", through \"{$through}\" ({$driver}) while it works."))];
         $retryAfter = CampaignsQueue::retryAfter();
 
         if ($retryAfter !== null) {
             $lines[] = $retryAfter < CampaignsQueue::RETRY_AFTER
-                ? SetupCheck::fail('retry_after', "\"{$connection}\" hands a job to another worker after {$retryAfter} seconds, under the ".CampaignsQueue::RETRY_AFTER.' a large start or the pre-send checks may need, so a second worker can run a job the first still runs: set its retry_after in config/queue.php to '.CampaignsQueue::RETRY_AFTER.' or more.')
+                ? SetupCheck::fail('retry_after', "\"{$through}\" hands a job to another worker after {$retryAfter} seconds, under the ".CampaignsQueue::RETRY_AFTER.' a large start or the pre-send checks may need, so a second worker can run a job the first still runs: set its retry_after in config/queue.php to '.CampaignsQueue::RETRY_AFTER.' or more.')
                 : SetupCheck::ok('retry_after', "{$retryAfter} seconds.");
         }
 
         if ($driver === 'redis' && class_exists('Laravel\Horizon\HorizonServiceProvider', false)) {
-            $lines = [...$lines, ...static::horizon($connection, $queue, $retryAfter)];
+            $lines = [...$lines, ...static::horizon($through, $queue, $retryAfter)];
         }
 
         return $lines;
     }
 
     /**
-     * The cache store the package keeps its locks and marks in: unset warns,
-     * since the app's default store is often one a deploy flushes; a name
-     * config/cache.php lacks, or a store that keeps nothing between
-     * processes, fails.
+     * The cache store the package keeps its locks and marks in, and the
+     * pump's mark read from it: unset warns, since the app's default store
+     * is often one a deploy flushes; a name config/cache.php lacks, a store
+     * that keeps nothing between processes, or one that can't be read
+     * fails. Read here rather than through PumpCampaignsAction::lastRun(),
+     * which reports a failed read: the check changes nothing, the error
+     * tracker included.
+     *
+     * @return array{0: SetupCheck, 1: ?CarbonInterface}
      */
-    public static function cache(): SetupCheck
+    public static function cache(): array
     {
         $store = config('campaigns.cache_store');
+        $store = is_string($store) && trim($store) !== '' ? $store : null;
 
-        if (! is_string($store) || trim($store) === '') {
+        if ($store !== null) {
+            // By the whole map, since a store's name may hold a dot.
+            $stores = (array) config('cache.stores', []);
+
+            if (! array_key_exists($store, $stores) || ! is_array($stores[$store])) {
+                return [SetupCheck::fail('cache store', "campaigns.cache_store names \"{$store}\", which isn't one of config/cache.php's stores."), null];
+            }
+
+            $driver = $stores[$store]['driver'] ?? null;
+            $driver = is_string($driver) ? $driver : '';
+
+            if (in_array($driver, static::UNKEPT_CACHE_DRIVERS, true)) {
+                return [SetupCheck::fail('cache store', "campaigns.cache_store names \"{$store}\", whose {$driver} driver keeps nothing another process reads: the scheduler's locks and the pump's mark never reach it."), null];
+            }
+        }
+
+        try {
+            $mark = Cache::store($store)->get(PumpCampaignsAction::LAST_RUN);
+        } catch (Throwable $exception) {
+            return [SetupCheck::fail('cache store', ($store === null ? 'the app\'s default store' : 'campaigns.cache_store').' can\'t be read ('.class_basename($exception).').'), null];
+        }
+
+        // Redis keeps a number unserialized and gives it back as a string.
+        $lastRun = is_numeric($mark) ? Carbon::createFromTimestamp((int) $mark) : null;
+
+        if ($store === null) {
             $default = config('cache.default');
 
-            return SetupCheck::warn('cache store', 'campaigns.cache_store is unset, so the app\'s default store'.(is_string($default) ? " (\"{$default}\")" : '').' holds the scheduler\'s locks and the pump\'s mark, and a deploy that clears the cache drops them: point it at a store your deploys keep (CAMPAIGNS_CACHE_STORE).');
+            return [SetupCheck::warn('cache store', 'campaigns.cache_store is unset, so the app\'s default store'.(is_string($default) ? " (\"{$default}\")" : '').' holds the scheduler\'s locks and the pump\'s mark, and a deploy that clears the cache drops them: point it at a store your deploys keep (CAMPAIGNS_CACHE_STORE).'), $lastRun];
         }
 
-        // By the whole map, since a store's name may hold a dot.
-        $stores = (array) config('cache.stores', []);
-
-        if (! array_key_exists($store, $stores) || ! is_array($stores[$store])) {
-            return SetupCheck::fail('cache store', "campaigns.cache_store names \"{$store}\", which isn't one of config/cache.php's stores.");
-        }
-
-        $driver = $stores[$store]['driver'] ?? null;
-        $driver = is_string($driver) ? $driver : '';
-
-        if (in_array($driver, static::UNKEPT_CACHE_DRIVERS, true)) {
-            return SetupCheck::fail('cache store', "campaigns.cache_store names \"{$store}\", whose {$driver} driver keeps nothing another process reads: the scheduler's locks and the pump's mark never reach it.");
-        }
-
-        return SetupCheck::ok('cache store', "\"{$store}\" ({$driver}).");
+        return [SetupCheck::ok('cache store', "\"{$store}\" ({$driver})."), $lastRun];
     }
 
     /**
      * Whether the scheduler runs, by the mark the pump leaves each minute in
-     * the cache store; never read from a store the cache line failed.
+     * the cache store, as the cache line read it; skipped when that line
+     * failed.
      */
-    public static function scheduler(SetupCheck $cache): SetupCheck
+    public static function scheduler(SetupCheck $cache, ?CarbonInterface $last): SetupCheck
     {
         if ($cache->failed()) {
-            return SetupCheck::skip('scheduler', 'not read, since campaigns.cache_store can\'t hold the pump\'s mark.');
+            return SetupCheck::skip('scheduler', 'not read, since campaigns.cache_store can\'t hold or give back the pump\'s mark.');
         }
 
-        $last = PumpCampaignsAction::lastRun();
         $named = $cache->status === SetupCheck::OK;
         $run = 'php artisan schedule:run every minute (or schedule:work)';
 

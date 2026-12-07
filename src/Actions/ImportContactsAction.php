@@ -107,6 +107,7 @@ class ImportContactsAction
         $problems = [];
         $row = $firstRow - 1;
         $rows = $lost = 0;
+        $stoppedAt = null;
 
         // Each address seen, as its first row's number shifted past three
         // flags: one int instead of an array keeps a long import's memory
@@ -221,6 +222,7 @@ class ImportContactsAction
                 $lost += $contact->suppresses() && $unread === [] ? 1 : 0;
                 $problems[] = 'Row '.$row.': the database refused it (SQLSTATE '.DatabaseErrors::sqlState($exception).'), so the import stopped there.'
                     .($contact->suppresses() || $unread !== [] ? static::notRecorded($unread) : '');
+                $stoppedAt = $row;
 
                 break;
             }
@@ -259,7 +261,7 @@ class ImportContactsAction
 
         $neverMailed = count(array_filter($seen, fn (int $entry): bool => ($entry & static::SUPPRESSED) !== 0));
 
-        return new ImportResult($dryRun, $rows, $counts, $neverMailed, $problems, $lost);
+        return new ImportResult($dryRun, $rows, $counts, $neverMailed, $problems, $lost, $stoppedAt);
     }
 
     /**

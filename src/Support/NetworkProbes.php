@@ -8,6 +8,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Contracts\CampaignDriver;
@@ -42,6 +43,12 @@ class NetworkProbes
     public const CONNECT_TIMEOUT = 5;
 
     public const TIMEOUT = 10;
+
+    /**
+     * An answer of the package's but for its pages' policy: from outside,
+     * the route can't be seen, only the header.
+     */
+    protected const OTHER_POLICY = 'carries another Content-Security-Policy than the package\'s pages send, which may be the app\'s own middleware replacing it';
 
     public function __construct(protected Fetcher $fetcher) {}
 
@@ -114,6 +121,12 @@ class NetworkProbes
         $url = $base.'/campaigns/o/'.Str::random(40);
 
         foreach ([1, 2] as $fetch) {
+            // A second apart, so a cache's Age on the second answer counts
+            // whole seconds since it kept the first.
+            if ($fetch === 2) {
+                Sleep::for(1)->second();
+            }
+
             $response = $this->send($target, 'GET', $url);
 
             if ($response === null) {
@@ -121,7 +134,8 @@ class NetworkProbes
             }
 
             $problem = match (true) {
-                ! $this->packages($response) || ! str_starts_with(strtolower($response->header('Content-Type')), 'image/gif') => "answered {$response->status()}, not the package's image",
+                $response->status() !== 200 || ! str_starts_with(strtolower($response->header('Content-Type')), 'image/gif') => "answered {$response->status()}, not the package's image",
+                ! $this->packages($response) => static::OTHER_POLICY,
                 ! str_contains(strtolower($response->header('Cache-Control')), 'no-store') => "lost the package's Cache-Control: no-store",
                 $fetch === 2 && $this->cached($response) !== null => 'came from a cache',
                 default => null,
@@ -161,11 +175,21 @@ class NetworkProbes
             return SetupCheck::warn('webhook route', "{$url} couldn't be reached.");
         }
 
-        if (in_array($response->status(), [406, 500], true) && $this->packages($response)) {
+        $status = $response->status();
+
+        if ($status === 406 && $this->packages($response)) {
             return SetupCheck::ok('webhook route', "{$url} reaches the package, which refused an unsigned post as it should.");
         }
 
-        return SetupCheck::warn('webhook route', "an empty post to {$url} answered {$response->status()}".$this->because($response).", not the package's 406 or 500: let POST /campaigns/webhooks/* through without a browser or bot check.");
+        if ($status === 500 && $this->packages($response)) {
+            return SetupCheck::warn('webhook route', "{$url}: the app answered 500 to an empty post: the web server can't verify the driver's webhooks (its key unset there, or the driver failing); compare its config with this one's.");
+        }
+
+        if ($status === 406) {
+            return SetupCheck::warn('webhook route', "an empty post to {$url} answered 406 but ".static::OTHER_POLICY.'.');
+        }
+
+        return SetupCheck::warn('webhook route', "an empty post to {$url} answered {$response->status()}".$this->because($response).", not the package's 406: let POST /campaigns/webhooks/* through without a browser or bot check.");
     }
 
     /**
@@ -275,9 +299,10 @@ class NetworkProbes
             return 'cf-cache-status: HIT';
         }
 
-        $age = $response->header('Age');
+        // Varnish and Fastly send Age: 0 on a pass or a miss.
+        $age = trim($response->header('Age'));
 
-        return $age !== '' ? 'Age: '.static::shown($age) : null;
+        return preg_match('/\A\d+\z/', $age) === 1 && (int) $age >= 1 ? 'Age: '.static::shown($age) : null;
     }
 
     /**

@@ -36,15 +36,16 @@ class CheckCommand extends Command
         $driver = $driver instanceof CampaignDriver ? $driver : null;
 
         $lines = [...$lines, ...SetupChecks::queue()];
-        $lines[] = $cache = SetupChecks::cache();
-        $lines[] = SetupChecks::scheduler($cache);
+        [$cache, $lastRun] = SetupChecks::cache();
+        $lines[] = $cache;
+        $lines[] = SetupChecks::scheduler($cache, $lastRun);
         $lines[] = $migrations = SetupChecks::migrations();
 
         // The pages read the package's tables, which fail every request
         // until they exist.
-        $lines[] = $migrations->failed()
-            ? SetupCheck::skip('pages', 'not checked until the migrations have run.')
-            : RouteProbes::pages();
+        $lines = [...$lines, ...($migrations->failed()
+            ? [SetupCheck::skip('pages', 'not checked until the migrations have run.')]
+            : RouteProbes::pages())];
         $lines[] = SetupChecks::pageLook();
         $lines = [...$lines, ...RouteProbes::server()];
 

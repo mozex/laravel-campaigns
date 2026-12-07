@@ -230,9 +230,32 @@ it('stops at a row the database refuses, naming the row and never its address', 
     expect($status)->toBe(1)
         ->and($output)
         ->toContain('Row 1: the database refused it (SQLSTATE 23000), so the import stopped there.')
-        ->toContain('The import stopped before the end of the file. The rows before it stay imported; running it again picks up the rest.')
+        ->toContain('The import stopped at row 1. The rows before it stay imported; running it again picks up the rest.')
         ->not->toContain('@');
 });
+
+it('fails when the database refuses the file\'s last row or the one row it was asked for', function (array $options): void {
+    CampaignList::factory()->create(['key' => 'readers']);
+    $path = csvOnDisk("email\nfirst-reader@example.com\nsecond-reader@example.com\n");
+
+    if ($options === []) {
+        importCommand($path, ['--list' => 'readers', '--force' => true, '--row' => '1']);
+    }
+
+    DB::statement("CREATE TRIGGER refuse_import_subscribers BEFORE INSERT ON campaign_subscribers BEGIN SELECT RAISE(ABORT, 'refused'); END");
+
+    [$status, $output] = importCommand($path, ['--list' => 'readers', '--force' => true, ...$options]);
+
+    expect($status)->toBe(1)
+        ->and($output)
+        ->toContain('Row 2: the database refused it (SQLSTATE 23000), so the import stopped there.')
+        ->toContain('The import stopped at row 2.')
+        ->not->toContain('running it again')
+        ->not->toContain('@');
+})->with([
+    'the last row' => [[]],
+    'a --row run' => [['--row' => '2']],
+]);
 
 it('reports a database error that reaches it without the address, and the list\'s too', function (): void {
     Exceptions::fake();

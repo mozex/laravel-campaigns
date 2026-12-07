@@ -22,6 +22,8 @@ The file's first line names its columns: `email` (required), `name`, `first_name
 
 Run it in four steps: a dry run, then `--row` with `--force` on one ordinary row, then `--row` on the hardest row you have (an opted-out contact, or one with custom fields), then the whole file with `--force`. Each run prints the counts and the problems, named by row number and never by address.
 
+The rows themselves are never held, but the run keeps about 120 bytes for each distinct address, to count a repeated address once, and the text of every problem. PHP's common `memory_limit` of 128 MB holds a file of a few hundred thousand addresses; for millions, raise it for the run (`php -d memory_limit=-1 artisan campaigns:import ...`) or split the file.
+
 A run that stops at a database error names the row and exits non-zero. On a forced run the rows before it stay imported, and running the same command again picks up the rest: the rows already imported count as already on the list.
 
 ## Importing from code

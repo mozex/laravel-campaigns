@@ -92,7 +92,17 @@ class CampaignsQueue
      */
     public static function retryAfter(?Repository $config = null): ?int
     {
+        $config ??= config();
         $settings = static::settings($config);
+
+        // A failover connection's jobs go to its first connection while it
+        // works, whose setting is the one that counts.
+        if (($settings['driver'] ?? null) === 'failover') {
+            $first = ((array) ($settings['connections'] ?? []))[0] ?? null;
+            $settings = is_string($first) ? (((array) $config->get('queue.connections', []))[$first] ?? null) : null;
+            $settings = is_array($settings) ? $settings : null;
+        }
+
         $driver = $settings['driver'] ?? null;
 
         if (! in_array($driver, ['redis', 'database'], true)) {

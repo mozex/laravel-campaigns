@@ -18,6 +18,7 @@ readonly class ImportResult
      * @param  int  $suppressed  The imported addresses that end opted out or blocked, so never mailed.
      * @param  list<string>  $problems  The rows that couldn't be imported, and why.
      * @param  int  $suppressionsLost  The rows whose opt-out or block couldn't be recorded: their address, or that value itself, can't be read.
+     * @param  ?int  $stoppedAt  The row the database refused, where the import stopped; null when it read every row it was given.
      */
     public function __construct(
         public bool $dryRun,
@@ -26,6 +27,7 @@ readonly class ImportResult
         public int $suppressed,
         public array $problems,
         public int $suppressionsLost = 0,
+        public ?int $stoppedAt = null,
     ) {}
 
     public function count(ImportChange $change): int

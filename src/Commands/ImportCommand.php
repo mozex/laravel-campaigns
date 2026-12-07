@@ -141,9 +141,11 @@ class ImportCommand extends Command
         }
 
         // The action stops at a row the database refused, naming it among
-        // the problems; the rows after it were never read.
-        if ($only === null && $result->rows < $total) {
-            $this->error('The import stopped before the end of the file.'.($dryRun ? '' : ' The rows before it stay imported; running it again picks up the rest.'));
+        // the problems; the rows after it were never read. That is a
+        // failure even on the file's last row or a --row run, so a script
+        // chaining on the exit code never reads it as done.
+        if ($result->stoppedAt !== null) {
+            $this->error("The import stopped at row {$result->stoppedAt}.".($dryRun || $result->stoppedAt >= $total || $only !== null ? '' : ' The rows before it stay imported; running it again picks up the rest.'));
 
             return self::FAILURE;
         }
