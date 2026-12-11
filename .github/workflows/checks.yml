@@ -12,20 +12,20 @@ permissions:
 jobs:
   lint:
     name: Lint
-    uses: mozex/reusable-workflows/.github/workflows/code-styling.yml@8640f9bcdc457955dec9685bbed8211d97693b26 # main
+    uses: mozex/reusable-workflows/.github/workflows/code-styling.yml@4cf635e61cc6b3bb9a155e4ba64f17bff306ca9a # main
     with:
       php_version: '8.5'
       test_mode: true
 
   types:
     name: Types
-    uses: mozex/reusable-workflows/.github/workflows/code-analysis.yml@8640f9bcdc457955dec9685bbed8211d97693b26 # main
+    uses: mozex/reusable-workflows/.github/workflows/code-analysis.yml@4cf635e61cc6b3bb9a155e4ba64f17bff306ca9a # main
     with:
       php_version: '8.5'
 
   type-coverage:
     name: Type Coverage
-    uses: mozex/reusable-workflows/.github/workflows/type-coverage.yml@8640f9bcdc457955dec9685bbed8211d97693b26 # main
+    uses: mozex/reusable-workflows/.github/workflows/type-coverage.yml@4cf635e61cc6b3bb9a155e4ba64f17bff306ca9a # main
     with:
       php_version: '8.5'
       phpunit_config_file: 'phpunit.xml.dist'
