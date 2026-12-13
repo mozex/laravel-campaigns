@@ -2,6 +2,34 @@
 
 All notable changes to `laravel-campaigns` will be documented in this file.
 
+## 0.7.0 - 2026-12-13
+
+### What's Changed
+
+* A sunset by ignored emails. Set `campaigns.engagement.sunset_emails` (3 is a good start) and a silent person stops getting campaigns once they've ignored that many since their last engagement, beside the 12 months of `sunset_months`, whichever comes first. Engaged and active people are never counted out. It's off until you set it.
+* An email counts as ignored only when it could have shown a sign of reading: it arrived at least 7 days ago, its opens were tracked, no mail app fetched its images ahead (Apple's privacy prefetch, Gmail's at times), and the campaign's open pixel loaded for somebody. [Counting ignored emails](https://github.com/mozex/laravel-campaigns/blob/0.7.0/docs/lists-and-subscribers/engagement.md#counting-ignored-emails) has the whole rule.
+* `preview_audience` answers `sunset_by`, how many were dropped for time and how many for emails they ignored. `get_subscriber` and `list_subscribers` show each person's `sunset_reason` and `ignored_emails`, and `get_overview` shows your windows and limits in `engagement`.
+* `get_campaign_report` takes `custom_field` and breaks the campaign down by what its people hold in it, such as each `plan`: the same counts as by engagement tier, for the 20 largest values, the rest together, people without the field and people who left. It works for a running campaign, a finished one and one whose report is already kept.
+* `campaigns:sync-list` forgets people deleted from a list source on another database connection. It skipped them and reported "Forgotten: 0", so someone deleted there without a model event kept getting campaigns. It also forgets nobody while a record in the table can't be found by its own key.
+* A contact whose address a new record takes over (a newsletter reader who registers) counts as active from the day that record was made, so they aren't kept sunset by what they did before.
+* Both sunset limits are counted up to last midnight in your app's timezone. People used to cross the 12 months by the second, so a recipient count could change between the approval and the start, and the start was refused.
+* A named audience over a model on another database server, or in another PostgreSQL database or schema, is refused with the reason, instead of failing in SQL or matching a table of the same name. Another database on the same MySQL server still works.
+* The audience preview reads its recipients once instead of once per breakdown, which makes it faster on large lists.
+* The import results count `already_suppressed`, the rows whose block or opt-out was on record already, so a second domain's `campaigns:import-provider-suppressions` adds up.
+* The pages fall back to `campaigns.locale`, the language your emails are in, before `app.locale`.
+* A change to the driver's settings, such as `CAMPAIGNS_MAILGUN_MONTHLY_INCLUDED`, shows in the usage reading at once instead of within the hour.
+* The docs cover a list whose records live in another database, testing the chat-app sign-in, leaving the package's commands out of a schedule monitor, and adding Mailgun's webhooks through its API.
+
+### Upgrading
+
+Change your constraint to `^0.7.0` in `composer.json` (`^0.6.0` stops below 0.7), then `composer update mozex/laravel-campaigns`. Run `php artisan campaigns:install` and `php artisan migrate` in the same deploy, then restart your queue workers: the new migration adds three columns to `campaign_messages` and one to `campaigns`. Until it has run, no campaign email goes out (none is lost) and `get_subscriber` and `list_subscribers` fail.
+
+The count starts with the emails sent after the update. To turn it on, add `'sunset_emails' => 3` to `engagement` in `config/campaigns.php`.
+
+If you run `campaigns:sync-list` with `--force` and without `--keep-orphans` for a model on another database connection, it now forgets the people whose record is gone there. Run it without `--force` first and read its "Forgotten" count.
+
+**Full Changelog**: https://github.com/mozex/laravel-campaigns/compare/0.6.1...0.7.0
+
 ## 0.6.1 - 2026-12-07
 
 ### What's Changed
