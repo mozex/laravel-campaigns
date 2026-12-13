@@ -30,6 +30,8 @@ The freeze sorts recipients by engagement tier (engaged, active, then silent), a
 
 A campaign stores only what it was given; the rest follows `campaigns.pace` when read. Day n is the nth 24 hours from the campaign's start, or from a resume after a pause of more than a day.
 
+The pace belongs to the campaign, so the next one starts at `first_day` again, however many emails a day the last one reached: at the defaults, a list of 7,000 takes 15 days every time. That suits a new sending domain. Once a few campaigns have gone out with few bounces and spam reports, give the next one a `first_day` near what the domain has been sending in a day, or raise `campaigns.pace.first_day`.
+
 Every minute, the pump works out what each sending campaign may hand out now, the least of:
 
 - `per_minute` less what it handed out this calendar minute (halved for ten minutes after the service took nothing, such as a rate limit);

@@ -137,7 +137,7 @@ SES has no unsubscribe of its own here: the package's page and the one-click hea
 
 ## Suppressions and daily counts
 
-SES keeps one suppression list for the whole account in each region, holding bounces and complaints, whatever domain sent the mail. `campaigns:import-provider-suppressions` reads all of it, whichever domain you pass, so one run covers your transactional mail's bounces too when it goes through the same account and region. SES compares addresses on that list as they were added, so `unblock_contact` can miss one added in other letter cases.
+SES keeps one suppression list for the whole account in each region, holding bounces and complaints, whatever domain sent the mail. `campaigns:import-provider-suppressions` reads all of it, whichever domain you pass, so one run covers your transactional mail's bounces too when it goes through the same account and region. Schedule it daily with `--force` to keep up with that mail's later bounces, since a block changes nothing for an address that has one already. SES compares addresses on that list as they were added, so `unblock_contact` can miss one added in other letter cases.
 
 It works the other way too: a campaign's hard bounce or spam report puts the address on the list, and SES then holds back your other mail to it from the same account and region, receipts included. Mail sent with a configuration set that has [suppression settings of its own](https://docs.aws.amazon.com/ses/latest/dg/sending-email-suppression-list-config-level.html) uses those and ignores the account's.
 

@@ -121,6 +121,14 @@ The first run is a dry run that prints what would change. `--email=someone@examp
 
 Run it for every domain on the account that has mailed the same people, your transactional domain included: a bounce there is a fact about the address, whichever domain found it. Their unsubscribe lists are left alone, since unsubscribing from receipts isn't unsubscribing from your newsletter. When your campaigns go out from that same domain, its unsubscribe list is the sending domain's and becomes opt-outs, so anyone who unsubscribed from any of its mail stays off your campaigns.
 
+A run reads what Mailgun holds that day. Mail from your transactional domain goes on bouncing, and the webhooks on your sending domain never hear of it, so schedule the import for that domain to keep up:
+
+```php
+Schedule::command('campaigns:import-provider-suppressions', ['example.com', '--force'])->daily();
+```
+
+A run changes nothing for addresses that are blocked already. One you unblocked here is blocked again while Mailgun still lists it, so take it off Mailgun's list first.
+
 Mailgun's lists also hold back the domain's later mail to those addresses. Sharing a domain with transactional mail means a campaign's bounce or spam report stops that person's receipts too, until you remove them at Mailgun.
 
 The package never removes an address from Mailgun's lists. When someone is unblocked, the answer says whether Mailgun still holds them; removing them there is a change you make at Mailgun.

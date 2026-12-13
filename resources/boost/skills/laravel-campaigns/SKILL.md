@@ -129,9 +129,9 @@ Every step here is required where it applies to the app; the docs' installation 
 
 ## Optional extras
 
-Each is off until set up, and a missing one fails nothing: `get_overview`'s `sending.notes` names what it would add.
+Each is off until set up, and a missing one fails nothing: `get_overview` names what it would add, in `sending.notes` or in the missing reading's own note (`domain.gmail.note`, `usage.note`). Tell the person which are unset.
 
-- `CAMPAIGNS_MAILGUN_API_KEY`, an account key (Support role where the plan has roles): Mailgun's logs (missed events, unclear sends), suppression lists (`campaigns:import-provider-suppressions <domain>` before the first campaign, for every domain that mailed the same people), daily counts and usage. `CAMPAIGNS_MAILGUN_LOG_DAYS` matches the plan's log retention (5 by default).
+- `CAMPAIGNS_MAILGUN_API_KEY`, an account key (Support role where the plan has roles): Mailgun's logs (missed events, unclear sends), suppression lists (`campaigns:import-provider-suppressions <domain>` before the first campaign, for every domain that mailed the same people, then daily with `--force` for a transactional domain, whose later bounces reach no campaigns webhook), daily counts and usage. `CAMPAIGNS_MAILGUN_LOG_DAYS` matches the plan's log retention (5 by default).
 - `CAMPAIGNS_MAILGUN_MONTHLY_INCLUDED`: the plan's monthly emails, so a start, resume or speed-up warns when a campaign would pass it (the count is the whole account's, both regions summed).
 - `CAMPAIGNS_SES_VDM=true` with SES's Virtual Deliverability Manager on: SES's daily counts.
 - `CAMPAIGNS_POSTMASTER_CREDENTIALS`: a Google service account's JSON key, base64-encoded or its JSON on one line in single quotes (double quotes turn the key's `\n` into line breaks JSON refuses), whose address is a user of the exact sending domain in Google Postmaster Tools (the Gmail Postmaster Tools API on in its project), so `get_overview` and the start, resume and speed-up answers show Gmail's spam rate. The error tracker censors `Authorization` on outgoing requests, the token request's `assertion` and its response's `access_token`.

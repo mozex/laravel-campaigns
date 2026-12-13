@@ -3,7 +3,7 @@ title: Optional Extras
 weight: 6
 ---
 
-Everything here is off until you set it up, and skipping any of it breaks nothing: no scheduled command, report or alert fails for want of it. While one is missing, `get_overview` says in `sending.notes` what it would add and where its page is, so an agent can tell you what you're going without.
+Everything here is off until you set it up, and skipping any of it breaks nothing: no scheduled command, report or alert fails for want of it. While one is missing, `get_overview` says what it would add and where its page is, so an agent can tell you what you're going without: in `sending.notes`, or for a missing reading in its own note, `domain.gmail.note` for Gmail's spam rate and `usage.note` for your plan's volume.
 
 | Extra | What it adds | Without it |
 |---|---|---|
