@@ -110,6 +110,11 @@ class Engagement
      * Whether the address has been silent too long to be mailed: for the
      * sunset period, or through too many ignored emails, whichever came
      * first.
+     *
+     * Every date behind it is held against today's midnight in the app's
+     * timezone, so who is sunset moves once a day by itself: to the second,
+     * people would cross a limit one by one between the count a person
+     * approves and the start, which is refused when the two differ.
      */
     public static function isSunset(Subscriber $subscriber): bool
     {
@@ -131,8 +136,9 @@ class Engagement
         }
 
         $limit = static::sunsetEmails();
+        $last = static::lastEngagedAt($subscriber);
 
-        if ($limit === null || static::tier($subscriber) !== EngagementTier::Silent) {
+        if ($limit === null || ($last !== null && $last->gte(static::silentCutoff()))) {
             return null;
         }
 
@@ -194,12 +200,12 @@ class Engagement
      * @param  TBuilder  $query
      * @return TBuilder
      */
-    public static function whereTier(Builder $query, EngagementTier $tier, ?CarbonInterface $now = null): Builder
+    public static function whereTier(Builder $query, EngagementTier $tier): Builder
     {
         return match ($tier) {
-            EngagementTier::Engaged => static::whereEngagedSince($query, static::engagedCutoff($now)),
-            EngagementTier::Active => static::whereSilentSince(static::whereEngagedSince($query, static::activeCutoff($now)), static::engagedCutoff($now)),
-            EngagementTier::Silent => static::whereSilentSince($query, static::activeCutoff($now)),
+            EngagementTier::Engaged => static::whereEngagedSince($query, static::engagedCutoff()),
+            EngagementTier::Active => static::whereSilentSince(static::whereEngagedSince($query, static::activeCutoff()), static::engagedCutoff()),
+            EngagementTier::Silent => static::whereSilentSince($query, static::activeCutoff()),
         };
     }
 
@@ -224,7 +230,7 @@ class Engagement
 
         // Not silent, or too few ignored: each side is true or false, never
         // NULL, so nobody falls out of both answers.
-        return $limit === null ? $query : $query->where(fn (Builder $query): Builder => static::whereEngagedSince($query, static::activeCutoff())
+        return $limit === null ? $query : $query->where(fn (Builder $query): Builder => static::whereEngagedSince($query, static::silentCutoff())
             ->orWhereHas('messages', static::whereIgnored(...), '<', $limit));
     }
 
@@ -301,11 +307,6 @@ class Engagement
      * CDN's challenge would keep every open out), the person has had
      * IGNORED_AFTER_DAYS days, and nothing they did came after it.
      *
-     * The days end at midnight in the app's timezone, so the count moves
-     * once a day: to the second, one campaign's emails would pass them one
-     * by one while the next one starts, and a start is refused when the
-     * count differs from the one approved.
-     *
      * @param  Builder<CampaignMessage>  $messages
      */
     protected static function whereIgnored(Builder $messages): void
@@ -318,13 +319,15 @@ class Engagement
             ->whereNull('campaign_messages.reading_unknown_at')
             ->whereNull('campaign_messages.opened_at')
             ->whereNull('campaign_messages.clicked_at')
-            ->whereIn('campaign_messages.campaign_id', Campaign::query()->select('id')->whereNotNull('pixel_seen_at'))
+            // Read apart: as a subquery inside the count, PostgreSQL runs it
+            // again for every person, twice the whole query's time.
+            ->whereIntegerInRaw('campaign_messages.campaign_id', Campaign::query()->whereNotNull('pixel_seen_at')->pluck('id')->all())
             ->where(fn (Builder $query): Builder => $query
                 ->where('campaign_messages.status', MessageStatus::Delivered)
                 ->orWhere(fn (Builder $query): Builder => $query
                     ->where('campaign_messages.status', MessageStatus::Sent)
                     ->where('campaign_messages.reads_back', false)))
-            ->whereRaw("{$arrived} < ?", [now()->startOfDay()->subDays(static::IGNORED_AFTER_DAYS)]);
+            ->whereRaw("{$arrived} < ?", [static::today()->subDays(static::IGNORED_AFTER_DAYS)]);
 
         foreach (static::SIGNALS as $signal) {
             $signal = $column("campaign_subscribers.{$signal}");
@@ -380,7 +383,7 @@ class Engagement
 
         return $limit === null
             ? $query->whereRaw('1 = 0')
-            : static::whereSilentSince($query, static::activeCutoff())->whereHas('messages', static::whereIgnored(...), '>=', $limit);
+            : static::whereSilentSince($query, static::silentCutoff())->whereHas('messages', static::whereIgnored(...), '>=', $limit);
     }
 
     /**
@@ -413,24 +416,39 @@ class Engagement
         return $query;
     }
 
-    protected static function engagedCutoff(?CarbonInterface $now = null): CarbonInterface
+    /**
+     * Stored timestamps have whole seconds, so the tiers' cutoffs drop their
+     * fraction too, or the database and PHP would disagree at the boundary.
+     */
+    protected static function engagedCutoff(): CarbonInterface
     {
-        return ($now?->copy() ?? now())->startOfSecond()->subDays((int) config('campaigns.engagement.engaged_days', 90));
+        return now()->startOfSecond()->subDays((int) config('campaigns.engagement.engaged_days', 90));
     }
 
-    protected static function activeCutoff(?CarbonInterface $now = null): CarbonInterface
+    protected static function activeCutoff(): CarbonInterface
     {
-        return ($now?->copy() ?? now())->startOfSecond()->subDays((int) config('campaigns.engagement.active_days', 365));
+        return now()->startOfSecond()->subDays((int) config('campaigns.engagement.active_days', 365));
     }
 
     /**
-     * Stored timestamps have whole seconds, so the cutoffs drop their
-     * fraction too, or the database and PHP would disagree at the boundary.
+     * Since when someone must have been silent for their ignored emails to
+     * count them out: the silent tier's cutoff as the day began, so never
+     * someone still active.
      */
+    protected static function silentCutoff(): CarbonInterface
+    {
+        return static::today()->subDays((int) config('campaigns.engagement.active_days', 365));
+    }
+
     protected static function sunsetCutoff(): ?CarbonInterface
     {
         $months = config('campaigns.engagement.sunset_months', 12);
 
-        return $months === null ? null : now()->startOfSecond()->subMonthsNoOverflow((int) $months);
+        return $months === null ? null : static::today()->subMonthsNoOverflow((int) $months);
+    }
+
+    protected static function today(): CarbonInterface
+    {
+        return now()->startOfDay();
     }
 }

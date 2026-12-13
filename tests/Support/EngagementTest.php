@@ -33,7 +33,8 @@ it('puts every subscriber in one tier and decides the sunset alike in PHP and in
     useDatabase($driver);
     $this->freezeSecond();
 
-    $year = fn (int $extraSeconds = 0) => now()->subMonthsNoOverflow(12)->subSeconds($extraSeconds);
+    // The year is counted from this morning's midnight.
+    $year = fn (int $extraSeconds = 0) => now()->startOfDay()->subMonthsNoOverflow(12)->subSeconds($extraSeconds);
 
     $cases = [
         'never engaged, never mailed' => [[], EngagementTier::Silent, false],

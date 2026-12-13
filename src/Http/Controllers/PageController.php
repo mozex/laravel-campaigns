@@ -29,7 +29,7 @@ abstract class PageController
 
     /**
      * @param  array<string, mixed>  $data
-     * @param  list<?string>  $locales  The first the package's strings exist in wins, else the app's (PageLocale::pick()).
+     * @param  list<?string>  $locales  The first the package's strings exist in wins, then campaigns.locale, else the app's (PageLocale::pick()).
      */
     protected function render(string $view, array $data, array $locales = [], int $status = 200): Response
     {

@@ -235,9 +235,9 @@ class CampaignsException extends RuntimeException
         return new self("The pace's {$setting} can't be used: {$reason}.");
     }
 
-    public static function audienceInAnotherDatabase(string $key): self
+    public static function audienceOutOfReach(string $key): self
     {
-        return new self("The named audience \"{$key}\" reads a model in another database, and a campaign's audience is one query in the package's own: keep what it picks people by in custom fields, which the filters read.");
+        return new self("The named audience \"{$key}\" reads a model the package's own database can't (on another server, or in another database or schema), and a campaign's audience is one query there: keep what it picks people by in custom fields, which the filters read.");
     }
 
     public static function invalidAudience(string $part, string $reason): self

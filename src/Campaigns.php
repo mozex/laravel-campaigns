@@ -204,7 +204,7 @@ class Campaigns
      * @return Builder<Subscriber>
      *
      * @throws ValidationException for parameters its rules refuse
-     * @throws CampaignsException for an audience over a model in another database
+     * @throws CampaignsException for an audience over a model the package's database can't read
      */
     public function audienceSubscribers(string $key, array $parameters = []): Builder
     {
@@ -216,11 +216,23 @@ class Campaigns
             return Subscriber::query()->whereIn('id', $query->select($model->getQualifiedKeyName()));
         }
 
-        // The audience runs as a subquery beside the subscribers: in another
-        // database it would find no such table, or one of the same name
-        // holding other people.
-        if (! static::sharesDatabase($model->getConnection(), (new Subscriber)->getConnection())) {
-            throw CampaignsException::audienceInAnotherDatabase($key);
+        // The audience runs as a subquery beside the subscribers: out of
+        // their server's reach it would find no such table, or one of the
+        // same name holding other people.
+        $ours = (new Subscriber)->getConnection();
+        $theirs = $model->getConnection();
+
+        if (! static::reaches($ours, $theirs)) {
+            throw CampaignsException::audienceOutOfReach($key);
+        }
+
+        // Named here, since Laravel names another database before a
+        // subquery's table only when the table's own name doesn't start with
+        // it (shop_customers in shop).
+        $table = $query->getQuery()->from;
+
+        if ($theirs->getDatabaseName() !== $ours->getDatabaseName() && is_string($table) && ! str_contains($table, '.')) {
+            $query->getQuery()->from($theirs->getDatabaseName().'.'.$table);
         }
 
         return Subscriber::query()
@@ -229,14 +241,36 @@ class Campaigns
     }
 
     /**
-     * Whether two connections read the same database, under one name or two
-     * (an app may name a connection for reporting, say).
+     * Whether a query on one connection can read another's tables: the same
+     * connection, a second one to the same database and schema (one an app
+     * names for reporting, say), or another database on the same MySQL or
+     * MariaDB server.
      */
-    protected static function sharesDatabase(Connection $one, Connection $other): bool
+    protected static function reaches(Connection $from, Connection $to): bool
     {
-        $database = fn (Connection $connection): array => [$connection->getDriverName(), $connection->getConfig('host'), $connection->getConfig('port'), $connection->getDatabaseName()];
+        if ($from->getName() === $to->getName()) {
+            return true;
+        }
 
-        return $one->getName() === $other->getName() || $database($one) === $database($other);
+        $mysql = ['mysql', 'mariadb'];
+        $server = function (Connection $connection) use ($mysql): array {
+            $host = $connection->getConfig('host');
+
+            return [
+                in_array($connection->getDriverName(), $mysql, true) ? 'mysql' : $connection->getDriverName(),
+                $host === 'localhost' ? '127.0.0.1' : $host,
+                (string) $connection->getConfig('port'),
+                (string) $connection->getConfig('unix_socket'),
+            ];
+        };
+        $tables = function (Connection $connection): array {
+            $path = $connection->getConfig('search_path') ?? $connection->getConfig('schema') ?? 'public';
+
+            return [$connection->getDatabaseName(), is_array($path) ? array_values($path) : preg_split('/[\s,"\']+/', (string) $path, flags: PREG_SPLIT_NO_EMPTY)];
+        };
+
+        return $server($from) === $server($to)
+            && (in_array($from->getDriverName(), $mysql, true) || $tables($from) === $tables($to));
     }
 
     /**

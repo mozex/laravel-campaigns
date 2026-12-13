@@ -121,11 +121,19 @@ class SendMessageJob implements ShouldQueue
 
         // Before the service has it, so an unclear answer, a job that dies or
         // an event that lands first finds them there (Engagement::ignoredEmails()).
-        $this->ours(MessageStatus::Sending)->update([
-            'opens_tracked' => $outgoing->trackOpens,
-            'reads_back' => $drivers->readsBack($name),
-            'updated_at' => now(),
-        ]);
+        try {
+            $this->ours(MessageStatus::Sending)->update([
+                'opens_tracked' => $outgoing->trackOpens,
+                'reads_back' => $drivers->readsBack($name),
+                'updated_at' => now(),
+            ]);
+        } catch (Throwable $exception) {
+            // Nothing went: without this the failed job would leave it
+            // unknown, never sent.
+            $this->backToPending(MessageStatus::Sending);
+
+            throw $exception;
+        }
 
         try {
             $receipt = $driver->send($outgoing);

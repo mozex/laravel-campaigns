@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
@@ -320,6 +321,27 @@ it('sends nothing and loses nothing while the migration the send needs hasn\'t r
         ->and(fn () => $job->failed())->toThrow(QueryException::class)
         ->and(fakeDriver()->sent())->toBe([])
         ->and(CampaignMessage::query()->sole()->status)->toBe(MessageStatus::Queued);
+});
+
+it('puts a message back when noting what it carried fails, since nothing went', function (): void {
+    sendingCampaign(1);
+    [$job] = claimedJobs();
+    $failing = true;
+    DB::beforeExecuting(function (string $query) use (&$failing): void {
+        if ($failing && str_starts_with($query, 'update "campaign_messages" set "opens_tracked"')) {
+            $failing = false;
+
+            throw new RuntimeException('The connection was lost.');
+        }
+    });
+
+    expect(fn () => runJob($job))->toThrow(RuntimeException::class);
+    $job->failed();
+
+    expect(fakeDriver()->sent())->toBe([])
+        ->and(CampaignMessage::query()->sole())
+        ->status->toBe(MessageStatus::Pending)
+        ->claim_id->toBeNull();
 });
 
 it('keeps the provider\'s id on a message its events moved on before its send job finished', function (): void {

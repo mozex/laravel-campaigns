@@ -28,7 +28,7 @@ Mailing people who never read hurts a domain's reputation: mailbox providers wat
 | `sunset_months` | `12` | it's been silent that long since the later of its last engagement and the first campaign email it got: your app's, or another service's when an import said when that was |
 | `sunset_emails` | `null` | it has ignored that many campaign emails since its last engagement, or that many in all if it never engaged |
 
-`null` turns either one off.
+`null` turns either one off. Both are counted up to last midnight in your app's timezone, so people cross them once a day, and a recipient count approved in the morning still holds in the afternoon.
 
 Any engagement ends a sunset at once, `recordActivity()` included, and starts both counts again. So does the person's own choice: subscribing with the box ticked, confirming a double opt-in, or subscribing again from the unsubscribe page counts as activity, and a contact whose address one of your records takes over (a newsletter reader who registers) counts as active from the day the record was made. An address with no first email on record is never sunset, however old its imported engagement dates: your app hasn't mailed it yet, unless an import said when another service first did.
 
@@ -49,7 +49,7 @@ Three is a good number to start with. Only silent people are ever counted out, s
 
 An email counts as ignored only when it could have shown a sign of reading:
 
-- It arrived at least 7 days ago: delivered, or sent through a driver that reported no deliveries at the time, such as SMTP. The seventh day ends at midnight in your app's timezone, so the count moves once a day and a recipient count approved in the morning still holds in the afternoon.
+- It arrived at least 7 days ago: delivered, or sent through a driver that reported no deliveries at the time, such as SMTP.
 - Its opens were tracked. A campaign with `track_opens` off, and a person in a country in `no_open_tracking_countries`, never add to it.
 - Nothing leaves its reading unknown. Apple Mail's privacy prefetch fetches the images for everyone who turned it on, Gmail sometimes does as an email arrives and then shows the person its own copy, and some webmail fetches them through its server under a crawler's name. A browser opening the email's web version or its unsubscribe page counts as unknown too.
 - The campaign's open pixel loaded for somebody. If it never did, something in front of your app (a CDN's challenge, say) may be keeping every open out, so nobody is judged by that campaign.

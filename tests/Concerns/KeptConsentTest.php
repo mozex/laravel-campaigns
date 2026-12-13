@@ -16,6 +16,8 @@ use Mozex\Campaigns\Models\Subscription;
 use Mozex\Campaigns\Support\ConsentContext;
 use Mozex\Campaigns\Tests\Fixtures\Member;
 use Mozex\Campaigns\Tests\Fixtures\MemberList;
+use Mozex\Campaigns\Tests\Fixtures\ShopCustomer;
+use Mozex\Campaigns\Tests\Fixtures\ShopCustomerList;
 
 /**
  * Every member, banned or not: a second list a record can join at once.
@@ -193,6 +195,26 @@ it('drops the context of records gone without a model event in the sync and the 
 
     expect($left)->toBe($command === 'prune' ? [(string) $kept->id, (string) $trashed->id] : [(string) $kept->id]);
 })->with(['sync-list', 'prune'])->with('databases');
+
+it('leaves the context of a record in another database until its own transaction there must be over', function (): void {
+    ShopCustomer::connectShop();
+    config()->set('campaigns.list_sources.customers', ShopCustomerList::class);
+    $signUp = fn (string $email): ShopCustomer => ShopCustomer::withCampaignConsent(
+        new ConsentContext('registration', ConsentBasis::SoftOptIn, 'v3'),
+        fn (): ShopCustomer => ShopCustomer::query()->create(['email' => $email, 'banned_at' => now()]),
+    );
+    $kept = $signUp('kept@example.com');
+    $gone = $signUp('gone@example.com');
+    DB::connection('shop')->table('customers')->where('id', $gone->id)->delete();
+
+    Artisan::call('campaigns:prune');
+    $atOnce = KeptConsent::query()->count();
+    $this->travel(11)->minutes();
+    Artisan::call('campaigns:prune');
+
+    expect($atOnce)->toBe(2)
+        ->and(KeptConsent::query()->sole()->subscribable_id)->toEqual($kept->id);
+});
 
 it('prunes the context kept on a list no longer configured once its record is gone', function (): void {
     $kept = keptSignUp('kept@example.com');

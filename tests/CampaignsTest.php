@@ -94,7 +94,7 @@ it('turns a named audience into its subscribers, from the app\'s records or from
         ->and(array_keys(Campaigns::audience('in-country')->parameters(new JsonSchemaTypeFactory)))->toBe(['country']);
 })->with('databases');
 
-it('refuses a named audience over a model in another database, and takes another connection to the same one', function (): void {
+it('refuses a named audience over a model its queries can\'t reach, and takes another connection to the same database', function (): void {
     config()->set('campaigns.audiences', ['in-country' => MembersInCountry::class]);
     config()->set('database.connections.reporting', ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']);
     config()->set('database.connections.shop', ['driver' => 'sqlite', 'database' => 'file:shop?mode=memory', 'prefix' => '']);
@@ -113,8 +113,45 @@ it('refuses a named audience over a model in another database, and takes another
     expect(Campaigns::audienceSubscribers('in-country', ['country' => 'ES'])->pluck('subscribable_id')->all())->toEqual([$member->id]);
 
     app()->instance(MembersInCountry::class, $through('shop'));
-    expect(fn () => Campaigns::audienceSubscribers('in-country', ['country' => 'ES']))->toThrow(CampaignsException::class, 'reads a model in another database');
+    expect(fn () => Campaigns::audienceSubscribers('in-country', ['country' => 'ES']))->toThrow(CampaignsException::class, 'reads a model the package\'s own database can\'t');
 });
+
+it('tells the connections one query can read from the ones it can\'t', function (string $driver, array $ours, array $theirs, bool|string $reaches): void {
+    config()->set('campaigns.audiences', ['in-country' => MembersInCountry::class]);
+    $base = ['driver' => $driver, 'host' => '127.0.0.1', 'port' => 3306, 'database' => 'app', 'username' => 'app', 'password' => '', 'prefix' => ''];
+    config()->set('database.connections.ours', [...$base, ...$ours]);
+    config()->set('database.connections.theirs', [...$base, ...$theirs]);
+    config()->set('database.default', 'ours');
+    app()->instance(MembersInCountry::class, new class extends MembersInCountry
+    {
+        public function query(array $parameters): Builder
+        {
+            return Member::on('theirs')->where('country', 'ES');
+        }
+    });
+
+    // Built, never run: neither server exists.
+    $build = fn (): string => Campaigns::audienceSubscribers('in-country', ['country' => 'ES'])->toSql();
+
+    $reaches !== false
+        ? expect($build())->toContain(is_string($reaches) ? $reaches : ($driver === 'pgsql' ? 'from "members"' : 'from `members`'))
+        : expect($build)->toThrow(CampaignsException::class, 'reads a model the package\'s own database can\'t');
+})->with([
+    'the same MySQL database' => ['mysql', [], ['host' => 'localhost'], true],
+    'another on the same MySQL server' => ['mysql', [], ['database' => 'shop'], 'from `shop`.`members`'],
+    'one whose name the table\'s starts with' => ['mysql', [], ['database' => 'mem'], 'from `mem`.`members`'],
+    'MariaDB and MySQL names for one server' => ['mysql', [], ['driver' => 'mariadb', 'database' => 'shop'], 'from `shop`.`members`'],
+    'another server on the same machine' => ['mysql', ['unix_socket' => '/run/one.sock'], ['unix_socket' => '/run/two.sock'], false],
+    'another MySQL server' => ['mysql', [], ['host' => '10.0.0.6'], false],
+    'another port' => ['mysql', [], ['port' => 3307], false],
+    'the same PostgreSQL database' => ['pgsql', ['search_path' => 'public'], ['search_path' => 'public'], true],
+    'the same, its schema left out' => ['pgsql', ['search_path' => 'public'], [], true],
+    'the same, its schema in a list' => ['pgsql', ['search_path' => 'public'], ['search_path' => ['public']], true],
+    'the same, its schemas quoted' => ['pgsql', ['search_path' => 'shop, public'], ['search_path' => '"shop","public"'], true],
+    'another schema of it' => ['pgsql', ['search_path' => 'public'], ['search_path' => 'shop'], false],
+    'another on the same PostgreSQL server' => ['pgsql', [], ['database' => 'shop'], false],
+    'another kind of server' => ['mysql', [], ['driver' => 'pgsql'], false],
+]);
 
 it('reads an app\'s resource a page at a time', function (): void {
     config()->set('campaigns.resources', ['members' => MemberDirectory::class]);

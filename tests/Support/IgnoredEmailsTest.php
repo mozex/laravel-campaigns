@@ -140,6 +140,35 @@ it('moves the count at midnight in the app\'s timezone, so a count approved duri
         ->and($countAt('2026-06-18 23:59:59'))->toBe(3);
 });
 
+it('keeps a count approved in the morning until midnight, whoever crosses a limit during the day', function (string $driver): void {
+    useDatabase($driver);
+    $this->travelTo(Carbon::parse('2026-06-15 09:00:00'));
+    sendFromExample();
+    $list = CampaignList::factory()->create(['key' => 'news']);
+    $on = fn (Subscriber $subscriber) => Subscription::factory()->for($list, 'list')->for($subscriber)->create();
+    $three = [[], [], []];
+
+    // Silent for active_days, for the sunset's months, and a third email's
+    // days over, each from 14:00 on.
+    $on(personWhoGot(['last_opened_at' => now()->subDays(365)->setTime(14, 0)], $three));
+    $on(personWhoGot(['first_mailed_at' => now()->subMonthsNoOverflow(12)->setTime(14, 0)], []));
+    $on(personWhoGot([], [[], [], ['delivered_at' => now()->subDays(7)->setTime(14, 0)]]));
+    $on(personWhoGot([], []));
+
+    $audience = new CampaignAudience([$list->id], AudienceDefinition::fromStored(null));
+    $counted = function (string $at) use ($audience): array {
+        $this->travelTo(Carbon::parse($at));
+        $frozen = $audience->each(fn () => null);
+
+        return [$audience->preview()->recipients, $frozen, Subscriber::query()->get()->filter->isMailable()->count()];
+    };
+
+    expect($counted('2026-06-15 09:00:00'))->toBe([4, 4, 4])
+        ->and($counted('2026-06-15 15:00:00'))->toBe([4, 4, 4])
+        ->and($counted('2026-06-15 23:59:59'))->toBe([4, 4, 4])
+        ->and($counted('2026-06-16 00:00:00'))->toBe([1, 1, 1]);
+})->with('databases');
+
 it('counts nobody out unless the setting is a whole number above 0', function (mixed $setting, ?int $limit): void {
     config()->set('campaigns.engagement.sunset_emails', $setting);
     $subscriber = personWhoGot([], [[], [], [], []]);

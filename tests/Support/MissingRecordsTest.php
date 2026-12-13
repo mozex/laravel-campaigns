@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\AsArrayObject;
 use Illuminate\Database\Eloquent\Casts\AsBinary;
+use Illuminate\Database\Eloquent\Casts\AsStringable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
@@ -55,7 +57,7 @@ it('finds a UUID another database writes in capitals', function (): void {
         ->and(MissingRecords::unreadable($person))->toBeNull();
 });
 
-it('asks nothing of a table whose keys are stored otherwise than the model shows them', function (): void {
+it('asks nothing of a table whose keys are stored otherwise than the model shows them', function (string $cast, bool $readable): void {
     Schema::create('people', fn (Blueprint $table) => $table->binary('id')->primary());
     $person = new class extends Model
     {
@@ -63,14 +65,22 @@ it('asks nothing of a table whose keys are stored otherwise than the model shows
 
         protected $keyType = 'string';
 
+        public static string $cast = '';
+
         public $incrementing = false;
 
         protected function casts(): array
         {
-            return ['id' => AsBinary::uuid()];
+            return ['id' => self::$cast];
         }
     };
+    $person::$cast = $cast;
+    $person = new $person;
     DB::table('people')->insert(['id' => Str::uuid()->getBytes()]);
 
-    expect(MissingRecords::unreadable($person))->toBe("The people table's records can't be looked up by their key");
-});
+    expect(MissingRecords::unreadable($person))->toBe($readable ? null : "The people table's records can't be looked up by their key");
+})->with([
+    'shown as text' => [fn () => AsBinary::uuid(), false],
+    'shown as no key at all' => [fn () => AsArrayObject::class, false],
+    'an object that reads as the key' => [fn () => AsStringable::class, true],
+]);

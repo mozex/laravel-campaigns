@@ -6,8 +6,10 @@ use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
 use Mozex\Campaigns\Actions\ForgetSubscriberAction;
 use Mozex\Campaigns\Enums\BlockReason;
 use Mozex\Campaigns\Enums\ConsentAction;
@@ -333,6 +335,16 @@ it('notes a look at an email\'s page, which leaves its reading unknown, and chan
     'a browser' => ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', true],
     'a link scanner' => ['curl/8.4.0', false],
 ]);
+
+it('shows the page all the same when the look can\'t be noted', function (): void {
+    Exceptions::fake();
+    [, $token] = sentMessage();
+    Schema::dropColumns('campaign_messages', ['reading_unknown_at']);
+
+    $this->get("/campaigns/u/{$token}", ['User-Agent' => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'])->assertOk();
+
+    Exceptions::assertReportedCount(1);
+});
 
 it('shows a page that knows no language in the one every email is in, before the app\'s', function (?string $emails, string $html): void {
     app('translator')->addLines(['pages.subscribed.heading' => 'إلغاء الاشتراك من :app؟'], 'ar', 'campaigns');

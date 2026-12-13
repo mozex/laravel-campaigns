@@ -7,6 +7,7 @@ namespace Mozex\Campaigns\Support;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Mozex\Campaigns\Models\Subscriber;
+use Stringable;
 
 /**
  * Which app records are gone, by key: what the sync's orphan pass and the
@@ -43,11 +44,16 @@ class MissingRecords
     {
         $one = $model->newQueryWithoutScopes()->useWritePdo()->select($model->getQualifiedKeyName())->first();
 
-        return match (true) {
-            $one === null => "The {$model->getTable()} table holds no records",
-            static::among($model, [$one->getKey()], trashedAreGone: false) !== [] => "The {$model->getTable()} table's records can't be looked up by their key",
-            default => null,
-        };
+        if ($one === null) {
+            return "The {$model->getTable()} table holds no records";
+        }
+
+        $key = $one->getKey();
+        $key = $key instanceof Stringable ? (string) $key : $key;
+
+        return (is_int($key) || is_string($key)) && static::among($model, [$key], trashedAreGone: false) === []
+            ? null
+            : "The {$model->getTable()} table's records can't be looked up by their key";
     }
 
     /**
