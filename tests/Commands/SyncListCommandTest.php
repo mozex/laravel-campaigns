@@ -142,7 +142,7 @@ it('forgets the people gone from a source on another database, and nobody while 
     [$kept, $gone] = array_map(fn (string $name): ShopCustomer => ShopCustomer::query()->create(['email' => "{$name}@example.com"]), ['kept', 'gone']);
     // A member of the app's own with the same key as the customer who stays,
     // and none with the key of the one who goes.
-    $member = Member::query()->create(['email' => 'member@example.com']);
+    $member = Member::query()->create(['id' => $kept->id, 'email' => 'member@example.com']);
 
     ShopCustomer::query()->whereKey($gone->id)->toBase()->delete();
     // Changed a moment ago: its account may still be being made there, in a
@@ -159,8 +159,7 @@ it('forgets the people gone from a source on another database, and nobody while 
     expect($output)->not->toContain('so they were left')->toMatch('/Forgotten: their record is gone\s*\|\s*1\s/')
         ->and(Subscriber::findByEmail('gone@example.com'))->toBeNull()
         ->and(Subscriber::findFor($kept))->not->toBeNull()
-        ->and(Subscriber::findFor($member))->not->toBeNull()
-        ->and($member->id)->toBe($kept->id);
+        ->and(Subscriber::findFor($member))->not->toBeNull();
 
     DB::connection('shop')->table('customers')->delete();
 

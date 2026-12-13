@@ -46,6 +46,7 @@
         "larastan/larastan": "^3.0",
         "laravel/horizon": "^5.52",
         "laravel/pint": "^1.14",
+        "mozex/laravel-test-lanes": "^1.2.1",
         "opis/json-schema": "^2.6.2",
         "orchestra/testbench": "^10.0|^11.0",
         "pestphp/pest": "^3.8.2|^4.0.0|^5.0.0",
@@ -77,7 +78,7 @@
         "test:lint": "pint --test",
         "test:types": "phpstan analyse --ansi",
         "test:type-coverage": "pest --type-coverage --min=100",
-        "test:unit": "pest --colors=always",
+        "test:unit": "pest --parallel --colors=always",
         "test": [
             "@test:lint",
             "@test:types",

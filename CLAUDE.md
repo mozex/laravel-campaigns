@@ -10,13 +10,13 @@ composer lint                  # fix code style (Pint)
 composer test:lint             # check code style without fixing
 composer test:types            # PHPStan
 composer test:type-coverage    # Pest type coverage (minimum 100%)
-composer test:unit             # Pest
+composer test:unit             # Pest, in parallel
 
 vendor/bin/pest tests/SomeTest.php          # one file
 vendor/bin/pest --filter="test name here"   # one test
 ```
 
-With the MySQL and PostgreSQL tests running, the suite can outlast Composer's 300-second process timeout, which stops it partway: run the gate as `COMPOSER_PROCESS_TIMEOUT=0 composer test`.
+The suite runs in parallel, and beside another run of it: a test shares nothing on disk or on a server with another process. A file it writes outside `storage_path()` carries the process id in its name.
 
 ## Architecture
 
@@ -204,7 +204,7 @@ Each class's docblock gives the reasons for its own behaviour; read it before ch
 ## Testing
 
 - `TestCase` runs the stubs on in-memory SQLite with foreign keys on and strict models, sets an `app.key`, and lists laravel/mcp's provider in `testbench.yaml` (without it a tool's `Request` holds no arguments).
-- `useDatabase($driver)` with the `databases` dataset moves a test onto MySQL or PostgreSQL (`campaigns_testing`; skipped locally without a server, failing on CI). Anything database-specific runs on all three. `CAMPAIGNS_TEST_MYSQL_*` and `CAMPAIGNS_TEST_PGSQL_*` point elsewhere.
+- `useDatabase($driver)` with the `databases` dataset moves a test onto MySQL or PostgreSQL (skipped locally when no server listens, failing on CI), through `tests/Support/TestServer`: each process claims a lane by Laravel Test Lanes' advisory locks and works in its own `campaigns_testing_<lane>` database, whose tables are built once and emptied between tests, so no test may count on an id. A test may change the tables (they are built again after it). Anything database-specific runs on all three. `CAMPAIGNS_TEST_MYSQL_*` and `CAMPAIGNS_TEST_PGSQL_*` point elsewhere.
 - Helpers in `tests/Pest.php`: `sentMessage()`, `sendFromExample()`, `subscriberOn()`, `campaignEmail()`, `sendingCampaign()`, `fakeDriver()`, `sends()`, `outgoing()`, `sendFailure()`, `scriptedSmtp()`, `mailgunEvent()`, `mailgunWebhook()`, `mailgunLogItem()`, `mailgunLogs()`, `mailgunMetricsDay()`, `sesEvent()`, `googleKey()`, `googleCredentials()`, `postmasterStats()`, `fakeGoogle()`, `testImage()`, `zipOf()`, `resolveHosts()`, `structuredContent()`, `agent($rights, person:)`, `mcpServer()`, `toolClasses()`, `contactsUpload()`, `emailUpload()`, `bootSignIn()`, `cacheRoutes()`, `clientDocument()`, `pkce()`, `authorizeUrl()`, `consentApproval()`, `redirectAnswer()`, `approveSignIn()`, `tokenRequest()`, `connectThroughSignIn()`, `bearerCall()`, `bootWithConfig()`, and the `costly characters` dataset. A test needing config or providers before the app boots (the sign-in's routes) uses `bootSignIn()` or `$this->rebootWith()`, which boots the app again around the package's provider under strict models and the short string length; Testbench applies `defineEnvironment()` after providers register, so a test of what the package reads while registering (the mailer, the test runner's defaults) uses `bootWithConfig()`, which sets config through `tests/Fixtures/LoadsConfig` ahead of the package's provider.
 - `TestCase` sets the `fake` driver. Fake only `SendMessageJob`, so a started campaign still freezes, unless the test runs each faked job itself as a worker would (`AnswerSchemaTest`'s `workQueued()`, to read the states in between); travel to UTC instants. Run `ProcessFeedbackJob` through `app()->call([$job, 'handle'])`.
 - `tests/Fixtures/Mailgun/` holds Mailgun's documented payloads; reads run under `Http::preventStrayRequests()`. The driver's tests swap a `MailgunApiTransport` over `MockHttpClient`; never test a refused transport against a real one. The SMTP driver talks to a real `EsmtpTransport` over `tests/Fixtures/Smtp/ScriptedStream` (Symfony's `SocketStream` is final, so it extends `AbstractStream` over memory streams, keeping Symfony's own reads, writes and debug log), never a server; it answers NOOP, RSET and QUIT unless a step names them. `tests/Fixtures/Ses/` holds SES's documented event records in EventBridge's envelope; the SES driver's tests give the campaigns mailer's client the SDK's `MockHandler` (its `handler` setting), never a real call, and skip with a reason when the SDK isn't installed. No dataset may build an SDK class at load time, since the suite must run without the SDK. The Gmail reading's tests make their RSA key at run time (`googleKey()`, with `tests/Fixtures/Google/openssl.cnf`, since some systems have no OpenSSL configuration), never a committed key, which would read as a leaked secret; Google's answers are faked under `Http::preventStrayRequests()`.
@@ -213,7 +213,7 @@ Each class's docblock gives the reasons for its own behaviour; read it before ch
 - `tests/Fixtures/Member`, `MemberList`, `MembersInCountry`, `RecentContacts` and `MemberDirectory` stand in for an app's accounts, list source, audiences and a resource; `ShopCustomer` and `ShopCustomerList` for a source in another database (`ShopCustomer::connectShop()`); `Person` for a user model signed in through an app's guard, counting how often its rights are read.
 - Compare stored JSON maps with `toEqual()`. Fake the asset disk with an https `url`.
 - Laravel skips its CSRF check under unit tests, so the one-click and consent page tests bind the kernel's CSRF class (`ValidateCsrfToken` on 12, `PreventRequestForgery` on 13) to `tests/Http/CsrfCheckedEvenInTests`, which checks anyway (outside `tests/Fixtures`, which PHPStan reads, since it extends the class 13 deprecates); add middleware to `web` in a test through the kernel's `appendMiddlewareToGroup()`, since `Route::middlewareGroup()` changes nothing: the kernel puts its groups back on every request. `Exceptions::fake()` records an exception whose `report()` opts out (`OAuthException`), so prove one isn't reported with a `reportable()` callback.
-- The install tests delete what they publish into Testbench's app, before and after each test.
+- Each test process boots its own copy of Testbench's app (`tests/Support/Skeleton`), so an install test's published config never reaches a test beside it; the install tests still delete what they publish, before and after each test, since tests share their process's copy.
 
 ## Development notes
 

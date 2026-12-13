@@ -7,7 +7,6 @@ use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
@@ -52,6 +51,7 @@ use Mozex\Campaigns\Tests\Fixtures\OAuth\RegistersLogin;
 use Mozex\Campaigns\Tests\Fixtures\OAuth\Staff;
 use Mozex\Campaigns\Tests\Fixtures\Person;
 use Mozex\Campaigns\Tests\Fixtures\Smtp\ScriptedStream;
+use Mozex\Campaigns\Tests\Support\TestServer;
 use Mozex\Campaigns\Tests\TestCase;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
@@ -591,11 +591,11 @@ function resolveHosts(array $hosts): void
 }
 
 /**
- * Moves the running test from the in-memory SQLite database to a scratch
- * database on a real MySQL or PostgreSQL server, with the package's tables
- * freshly migrated, or skips the test when no server answers. The defaults
- * match the CI service containers; the CAMPAIGNS_TEST_* variables point at a
- * server with other credentials.
+ * Moves the running test from the in-memory SQLite database to a real MySQL
+ * or PostgreSQL server, in this process's own database there with the
+ * package's tables empty (TestServer), or skips the test when no server
+ * listens. The defaults match the CI service containers; the
+ * CAMPAIGNS_TEST_* variables point at a server with other credentials.
  */
 function useDatabase(string $driver): void
 {
@@ -603,49 +603,14 @@ function useDatabase(string $driver): void
         return;
     }
 
-    $prefix = 'CAMPAIGNS_TEST_'.strtoupper($driver).'_';
-    $database = 'campaigns_testing';
-
-    $server = [
-        'host' => env($prefix.'HOST', '127.0.0.1'),
-        'port' => (int) env($prefix.'PORT', $driver === 'pgsql' ? 5432 : 3306),
-        'username' => env($prefix.'USERNAME', $driver === 'pgsql' ? 'postgres' : 'root'),
-        'password' => env($prefix.'PASSWORD', $driver === 'pgsql' ? 'postgres' : ''),
-    ];
-
-    try {
-        $pdo = $driver === 'pgsql'
-            ? new PDO("pgsql:host={$server['host']};port={$server['port']};dbname=postgres", $server['username'], $server['password'])
-            : new PDO("mysql:host={$server['host']};port={$server['port']}", $server['username'], $server['password']);
-    } catch (PDOException $exception) {
-        // CI starts both servers, so a missing one there is a broken run,
-        // not a reason to skip.
-        if (env('GITHUB_ACTIONS')) {
-            throw $exception;
-        }
-
-        test()->markTestSkipped("No {$driver} server answered: {$exception->getMessage()}");
+    // CI starts both servers, so a missing one there is a broken run, not a
+    // reason to skip. A server that listens and refuses (its connections all
+    // taken, a wrong password) is an error anywhere.
+    if (! env('GITHUB_ACTIONS') && ! TestServer::listens($driver)) {
+        test()->markTestSkipped("No {$driver} server listens.");
     }
 
-    if ($driver === 'mysql') {
-        $pdo->exec("CREATE DATABASE IF NOT EXISTS {$database}");
-    } elseif ($pdo->query("SELECT 1 FROM pg_database WHERE datname = '{$database}'")->fetchColumn() === false) {
-        $pdo->exec("CREATE DATABASE {$database}");
-    }
-
-    config()->set("database.connections.{$driver}", [
-        ...config("database.connections.{$driver}"),
-        ...$server,
-        'database' => $database,
-        // A DB_URL in the environment would otherwise win over the host and
-        // database above, and every table there would be dropped.
-        'url' => null,
-    ]);
-    config()->set('database.default', $driver);
-    DB::purge($driver);
-
-    Schema::dropAllTables();
-    TestCase::runMigrations();
+    TestServer::use($driver);
 }
 
 /**

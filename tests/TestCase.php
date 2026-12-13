@@ -14,6 +14,7 @@ use Mozex\Campaigns\CampaignsServiceProvider;
 use Mozex\Campaigns\Tests\Fixtures\LoadsConfig;
 use Mozex\Campaigns\Tests\Fixtures\Mcp\SchemaCheckedServer;
 use Mozex\Campaigns\Tests\Fixtures\MemberList;
+use Mozex\Campaigns\Tests\Support\Skeleton;
 use Orchestra\Testbench\Concerns\WithWorkbench;
 use Orchestra\Testbench\TestCase as Orchestra;
 
@@ -82,6 +83,11 @@ class TestCase extends Orchestra
         Model::shouldBeStrict();
         Builder::defaultStringLength(125);
         $this->setUpTheTestEnvironment();
+    }
+
+    public static function applicationBasePath(): string
+    {
+        return Skeleton::path();
     }
 
     /**

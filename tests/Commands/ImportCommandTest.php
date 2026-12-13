@@ -21,7 +21,7 @@ use Mozex\Campaigns\Models\Subscription;
  */
 function csvOnDisk(string $contents): string
 {
-    $path = sys_get_temp_dir().DIRECTORY_SEPARATOR.'campaigns-import-'.Str::random(16).'.csv';
+    $path = sys_get_temp_dir().DIRECTORY_SEPARATOR.'campaigns-import-'.getmypid().'-'.Str::random(16).'.csv';
     file_put_contents($path, $contents);
 
     return $path;
@@ -53,7 +53,7 @@ function importReport(string $output): array
 }
 
 afterEach(function (): void {
-    foreach (glob(sys_get_temp_dir().DIRECTORY_SEPARATOR.'campaigns-import-*.csv') ?: [] as $file) {
+    foreach (glob(sys_get_temp_dir().DIRECTORY_SEPARATOR.'campaigns-import-'.getmypid().'-*.csv') ?: [] as $file) {
         unlink($file);
     }
 });
