@@ -14,7 +14,7 @@ use function Orchestra\Testbench\default_skeleton_path;
  * services and compiled views, and an install test's published config would
  * be loaded by tests running beside it. The copy goes when the process ends.
  */
-final class Skeleton
+final class TestbenchApp
 {
     /**
      * What the app writes as it runs, left behind by earlier runs, and the

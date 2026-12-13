@@ -138,6 +138,7 @@ it('tells the connections one query can read from the ones it can\'t', function 
         : expect($build)->toThrow(CampaignsException::class, 'reads a model the package\'s own database can\'t');
 })->with([
     'the same MySQL database' => ['mysql', [], ['host' => 'localhost'], true],
+    'the same, its host in a list' => ['mysql', [], ['write' => ['host' => ['127.0.0.1']], 'read' => ['host' => ['127.0.0.1']]], true],
     'another on the same MySQL server' => ['mysql', [], ['database' => 'shop'], 'from `shop`.`members`'],
     'one whose name the table\'s starts with' => ['mysql', [], ['database' => 'mem'], 'from `mem`.`members`'],
     'MariaDB and MySQL names for one server' => ['mysql', [], ['driver' => 'mariadb', 'database' => 'shop'], 'from `shop`.`members`'],
@@ -148,6 +149,7 @@ it('tells the connections one query can read from the ones it can\'t', function 
     'the same, its schema left out' => ['pgsql', ['search_path' => 'public'], [], true],
     'the same, its schema in a list' => ['pgsql', ['search_path' => 'public'], ['search_path' => ['public']], true],
     'the same, its schemas quoted' => ['pgsql', ['search_path' => 'shop, public'], ['search_path' => '"shop","public"'], true],
+    'the same, with the user\'s own schema first' => ['pgsql', ['search_path' => 'public'], ['search_path' => '"$user", public'], true],
     'another schema of it' => ['pgsql', ['search_path' => 'public'], ['search_path' => 'shop'], false],
     'another on the same PostgreSQL server' => ['pgsql', [], ['database' => 'shop'], false],
     'another kind of server' => ['mysql', [], ['driver' => 'pgsql'], false],

@@ -254,7 +254,9 @@ class Campaigns
 
         $mysql = ['mysql', 'mariadb'];
         $server = function (Connection $connection) use ($mysql): array {
+            // A read/write connection may list its hosts.
             $host = $connection->getConfig('host');
+            $host = is_array($host) && count($host) === 1 ? reset($host) : $host;
 
             return [
                 in_array($connection->getDriverName(), $mysql, true) ? 'mysql' : $connection->getDriverName(),
@@ -266,7 +268,10 @@ class Campaigns
         $tables = function (Connection $connection): array {
             $path = $connection->getConfig('search_path') ?? $connection->getConfig('schema') ?? 'public';
 
-            return [$connection->getDatabaseName(), is_array($path) ? array_values($path) : preg_split('/[\s,"\']+/', (string) $path, flags: PREG_SPLIT_NO_EMPTY)];
+            // "$user" is the connection's own schema, which rarely exists.
+            $path = is_array($path) ? $path : preg_split('/[\s,"\']+/', (string) $path, flags: PREG_SPLIT_NO_EMPTY);
+
+            return [$connection->getDatabaseName(), array_values(array_diff($path ?: [], ['$user']))];
         };
 
         return $server($from) === $server($to)
