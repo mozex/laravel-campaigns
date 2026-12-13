@@ -2,6 +2,18 @@
 
 All notable changes to `laravel-campaigns` will be documented in this file.
 
+## 0.7.1 - 2026-12-13
+
+### What's Changed
+
+* The docs and the agents' guide say that each campaign starts again at its own `first_day`, whatever the last one reached, and when to raise it. At the defaults, a list of 7,000 takes 15 days every time.
+* The docs say to schedule `campaigns:import-provider-suppressions <domain> --force` daily for a transactional domain, since its later bounces never reach your campaigns' webhooks. For a list whose records live in another database, they say to fill it by hand before you schedule its sync.
+* The docs, the Boost skill and the guide name where `get_overview` says Gmail's spam rate or your plan's volume isn't set up (`domain.gmail.note` and `usage.note`), and tell the agent to pass it on.
+* The installation page says what the page behind `CAMPAIGNS_PRIVACY_URL` should tell your readers.
+* A named audience is no longer refused when its model's connection lists its one write host in an array, or has PostgreSQL's `"$user"` in its search path.
+
+**Full Changelog**: https://github.com/mozex/laravel-campaigns/compare/0.7.0...0.7.1
+
 ## 0.7.0 - 2026-12-13
 
 ### What's Changed
