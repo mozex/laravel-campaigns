@@ -229,6 +229,7 @@ afterEach(function (): void {
 });
 
 it('passes an app set up as the package needs, every check ok', function (): void {
+    $this->freezeSecond();
     healthySetup();
 
     [$status, $output] = checkSetup();
