@@ -93,6 +93,11 @@ jobs:
           extensions: dom, mbstring, zip, pdo_mysql, pdo_pgsql, pdo_sqlite
           coverage: none
 
+      # The lint job has Pint; its releases without a known vulnerability,
+      # the only ones Composer installs, need a newer PHP than the floor.
+      - name: Leave out Pint
+        run: composer remove laravel/pint --dev --no-interaction --no-update
+
       - name: Require dependencies
         run: composer require "laravel/framework:${{ matrix.laravel }}" "orchestra/testbench:${{ matrix.testbench }}" "nesbot/carbon:${{ matrix.carbon }}" --no-interaction --no-update
 
