@@ -114,7 +114,7 @@ it('stores templates, revisions, the asset library, uploads and saved audiences,
 
     $template = Template::factory()->create();
     $first = Revision::factory()->of($template)->withContent('en', ['html' => $html])->create();
-    $second = Revision::factory()->of($template)->withContent('en')->withContent('fa')->create();
+    $second = Revision::factory()->of($template)->withContent('en')->withContent('fr')->create();
     $source = Campaign::factory()->create();
     $campaign = Campaign::factory()->create([
         'status' => CampaignStatus::Scheduled,
@@ -134,7 +134,7 @@ it('stores templates, revisions, the asset library, uploads and saved audiences,
         ->and($template->currentRevision()->sole()->is($second))->toBeTrue()
         ->and($second->fresh()->revisable->is($template))->toBeTrue()
         ->and($second->revisable_type)->toBe('campaigns.template')
-        ->and($second->fresh()->locales())->toBe(['en', 'fa'])
+        ->and($second->fresh()->locales())->toBe(['en', 'fr'])
         ->and($campaign->status)->toBe(CampaignStatus::Scheduled)
         ->and($campaign->template->is($template))->toBeTrue()
         ->and($campaign->frozenRevision->is($second))->toBeTrue()

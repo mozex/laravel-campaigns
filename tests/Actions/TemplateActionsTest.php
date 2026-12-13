@@ -37,7 +37,7 @@ describe('creating a template', function (): void {
         $template = app(CreateTemplateAction::class)->execute(
             key: 'monthly',
             name: '  Monthly news ',
-            contents: [email(), email('fa', 'Salam', "Salam\n{{footer}}")],
+            contents: [email(), email('fr', 'Bonjour', "Bonjour\n{{footer}}")],
             description: 'Sent on the first of the month.',
             isDefault: true,
             note: 'First draft',
@@ -59,8 +59,8 @@ describe('creating a template', function (): void {
             ->subject->toBe('Subject Hello')
             ->text->toBe("Hello\n\n{{footer}}")
             ->text_generated->toBeTrue()
-            ->and($revision->contentFor('fa'))
-            ->text->toBe("Salam\n{{footer}}")
+            ->and($revision->contentFor('fr'))
+            ->text->toBe("Bonjour\n{{footer}}")
             ->text_generated->toBeFalse()
             ->and($revision->contentFor('de')->locale)->toBe('en');
     });

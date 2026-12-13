@@ -375,5 +375,5 @@ it('shows the page in the subscriber\'s language and direction', function (?stri
     'the email\'s, when the subscriber has none' => [null, 'pt_BR', '<html lang="pt-BR" dir="ltr">'],
     'the app\'s, for one that isn\'t a locale' => ['../../etc', null, '<html lang="en" dir="ltr">'],
     // English text laid out right to left would be worse than English.
-    'the app\'s, for a language with no strings' => ['fa', 'fa', '<html lang="en" dir="ltr">'],
+    'the app\'s, for a language with no strings' => ['he', 'he', '<html lang="en" dir="ltr">'],
 ]);

@@ -31,9 +31,9 @@ function validContent(string $locale = 'en', string $html = '<p>Hi {{first_name|
 }
 
 it('prepares a valid email, generating its plain text when none was given', function (): void {
-    [$english, $persian] = app(ContentRules::class)->prepare([
+    [$english, $french] = app(ContentRules::class)->prepare([
         validContent(subject: '  Spaced subject  ', preheader: '   '),
-        validContent('fa', text: "Salam\n{{footer}}"),
+        validContent('fr', text: "Bonjour\n{{footer}}"),
     ]);
 
     expect($english)
@@ -41,8 +41,8 @@ it('prepares a valid email, generating its plain text when none was given', func
         ->preheader->toBeNull()
         ->text->toBe("Hi {{first_name|there}}\n\nUnsubscribe ({{unsubscribe_url}})")
         ->textGenerated->toBeTrue()
-        ->and($persian)
-        ->text->toBe("Salam\n{{footer}}")
+        ->and($french)
+        ->text->toBe("Bonjour\n{{footer}}")
         ->textGenerated->toBeFalse();
 });
 
@@ -70,7 +70,7 @@ it('refuses what breaks the rules, every problem at once', function (array $cont
     }
 })->with([
     'no content' => [[], ['There is no content.']],
-    'no default language' => [[validContent('fa')], ['There is no en version']],
+    'no default language' => [[validContent('fr')], ['There is no en version']],
     'a language twice' => [[validContent(), validContent()], ['en: given twice.']],
     'too many languages' => [[validContent(), ...array_map(fn (int $number): EmailContent => validContent('x'.chr(96 + $number)), range(1, 20))], ['There are 21 languages; an email holds at most 20.']],
     'not a locale' => [[validContent(), validContent('../../etc')], ['"../../etc" is not a locale']],
@@ -164,11 +164,11 @@ it('reads an email nested to the limit whole once its footer is filled in', func
 });
 
 it('keeps the app\'s default language whatever language a request switches to', function (): void {
-    app()->setLocale('fa');
+    app()->setLocale('fr');
 
     expect(contentProblems([validContent()]))->toBe('')
         ->and(contentProblems([validContent('EN')]))->toBe('')
-        ->and(contentProblems([validContent('fa')]))->toContain('There is no en version');
+        ->and(contentProblems([validContent('fr')]))->toContain('There is no en version');
 });
 
 it('measures the 90 KB limit on the email as a recipient gets it', function (): void {
@@ -204,4 +204,4 @@ it('lets every starter template through, whatever the default language', functio
     foreach (StarterTemplates::all() as $starter) {
         expect(contentProblems($starter->contents))->toBe('');
     }
-})->with(['en', 'fa']);
+})->with(['en', 'fr']);

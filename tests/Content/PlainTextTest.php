@@ -49,5 +49,5 @@ it('turns an email\'s HTML into readable text', function (): void {
 });
 
 it('reads multibyte text as UTF-8', function (): void {
-    expect(PlainText::fromHtml('<p>سلام دنیا — café</p>'))->toBe('سلام دنیا — café');
+    expect(PlainText::fromHtml('<p>مرحبا بالعالم — café</p>'))->toBe('مرحبا بالعالم — café');
 });
