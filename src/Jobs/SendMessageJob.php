@@ -119,6 +119,14 @@ class SendMessageJob implements ShouldQueue
             return;
         }
 
+        // Before the service has it, so an unclear answer, a job that dies or
+        // an event that lands first finds them there (Engagement::ignoredEmails()).
+        $this->ours(MessageStatus::Sending)->update([
+            'opens_tracked' => $outgoing->trackOpens,
+            'reads_back' => $drivers->readsBack($name),
+            'updated_at' => now(),
+        ]);
+
         try {
             $receipt = $driver->send($outgoing);
         } catch (SendFailed $failed) {
@@ -159,6 +167,11 @@ class SendMessageJob implements ShouldQueue
                 'sending_at' => $now,
                 'token_hash' => Token::hash($token),
                 'tracking_token_hash' => Token::hash($trackingToken),
+                // Named here too, so an app that updated without migrating
+                // fails before the message is taken, with nothing sent or
+                // lost, rather than between the claim and the send.
+                'opens_tracked' => null,
+                'reads_back' => null,
                 'driver' => $driver,
                 'updated_at' => $now,
             ]) === 1;

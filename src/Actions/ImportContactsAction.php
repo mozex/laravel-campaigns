@@ -332,6 +332,10 @@ class ImportContactsAction
             $changes[] = ImportChange::OptedOut;
         }
 
+        if ($contact->suppresses() && array_intersect([ImportChange::Blocked->name, ImportChange::OptedOut->name], array_column($changes, 'name')) === []) {
+            $changes[] = ImportChange::AlreadySuppressed;
+        }
+
         return [$changes, $subscriber->isSuppressed()];
     }
 

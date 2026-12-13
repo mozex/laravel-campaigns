@@ -54,9 +54,10 @@ class SubscriberSummary
     {
         $subscribers = collect($subscribers)->values();
         $keys = static::listKeys($subscribers->flatMap(fn (Subscriber $subscriber): Collection => $subscriber->subscriptions->pluck('list_id'))->all());
+        $ignored = Engagement::ignoredEmails($subscribers);
 
         return $subscribers->map(fn (Subscriber $subscriber): array => [
-            ...static::basics($subscriber, static::NAME_LENGTH),
+            ...static::basics($subscriber, $ignored[$subscriber->id] ?? 0, static::NAME_LENGTH),
             'lists' => $subscriber->subscriptions
                 ->sortBy('list_id')
                 ->take(static::ROW_LISTS)
@@ -85,7 +86,7 @@ class SubscriberSummary
         $keys = static::listKeys([...$subscriptions->pluck('list_id')->all(), ...$records->pluck('list_id')->filter()->all()]);
 
         return [
-            ...static::basics($subscriber),
+            ...static::basics($subscriber, Engagement::ignoredEmails([$subscriber])[$subscriber->id] ?? 0),
             'timezone' => ShownText::of($subscriber->timezone),
             'soft_bounces' => $subscriber->soft_bounces,
             'last_opened_at' => static::date($subscriber->last_opened_at),
@@ -150,10 +151,13 @@ class SubscriberSummary
     }
 
     /**
+     * @param  int  $ignored  the person's ignored emails, read once for a whole page of them
      * @return array<string, mixed>
      */
-    protected static function basics(Subscriber $subscriber, ?int $nameLength = null): array
+    protected static function basics(Subscriber $subscriber, int $ignored, ?int $nameLength = null): array
     {
+        $sunset = Engagement::sunsetReason($subscriber, $ignored);
+
         return [
             'email' => $subscriber->email,
             'name' => ShownText::of($subscriber->name, $nameLength),
@@ -162,8 +166,10 @@ class SubscriberSummary
             'country' => $subscriber->country,
             'linked' => $subscriber->subscribable_type !== null,
             'tier' => $subscriber->tier()->value,
-            'sunset' => $subscriber->isSunset(),
-            'mailable' => $subscriber->isMailable(),
+            'sunset' => $sunset !== null,
+            'sunset_reason' => $sunset?->value,
+            'ignored_emails' => $ignored,
+            'mailable' => ! $subscriber->isSuppressed() && $sunset === null,
             'opted_out_at' => static::date($subscriber->opted_out_at),
             'blocked_at' => static::date($subscriber->blocked_at),
             'blocked_reason' => $subscriber->blocked_reason?->value,

@@ -360,6 +360,53 @@ describe('opens and clicks', function (): void {
             ->and(iso($other->fresh()?->opened_at))->toBe(iso(now()->subSeconds(600)));
     })->with('databases');
 
+    it('notes an email whose opening may never show, fetched by a mail app or a webmail\'s server, never by a scanner as it arrived', function (string $driver): void {
+        useDatabase($driver);
+        $arrived = ['status' => MessageStatus::Delivered, 'sent_at' => secondsAgo(700), 'delivered_at' => secondsAgo(600)];
+        $opened = function (array ...$opens) use (&$arrived): array {
+            $message = messageTo(Subscriber::factory()->create(), $arrived);
+
+            foreach ($opens as $open) {
+                says($message, 'opened', $open);
+            }
+
+            return [iso($message->fresh()?->reading_unknown_at), iso($message->fresh()?->opened_at)];
+        };
+
+        expect($opened(['occurredAt' => secondsAgo(300), 'bot' => 'apple'], ['occurredAt' => secondsAgo(200), 'bot' => 'apple']))->toBe([iso(secondsAgo(300)), null])
+            ->and($opened(['occurredAt' => secondsAgo(300), 'bot' => 'prefetch']))->toBe([iso(secondsAgo(300)), null])
+            // Gmail's proxy, or an app that names no machine, as the email
+            // arrived: Google shows a later open from its own copy.
+            ->and($opened(['occurredAt' => secondsAgo(598), 'bot' => 'gmail']))->toBe([iso(secondsAgo(598)), null])
+            ->and($opened(['occurredAt' => secondsAgo(598)]))->toBe([iso(secondsAgo(598)), null])
+            // A scanner checking it on its way in hides nothing; a webmail
+            // fetches the images from its server as the person reads.
+            ->and($opened(['occurredAt' => secondsAgo(598), 'bot' => 'generic'], ['occurredAt' => secondsAgo(300), 'bot' => 'generic']))->toBe([null, null])
+            ->and($opened(['occurredAt' => secondsAgo(0), 'bot' => 'generic']))->toBe([null, null])
+            ->and($opened(['occurredAt' => secondsAgo(300), 'bot' => 'gmail']))->toBe([null, iso(secondsAgo(300))]);
+
+        $arrived = ['status' => MessageStatus::Delivered, 'sent_at' => secondsAgo(700), 'delivered_at' => secondsAgo(601)];
+
+        expect($opened(['occurredAt' => secondsAgo(0), 'bot' => 'generic']))->toBe([iso(now()), null]);
+    })->with('databases');
+
+    it('notes the first time a campaign\'s pixel loaded for a reader or a mail app, never for a scanner', function (string $driver): void {
+        useDatabase($driver);
+        $seen = function (string $bot, int ...$ago): ?string {
+            $message = messageTo(Subscriber::factory()->create(), ['sent_at' => secondsAgo(500)]);
+
+            foreach ($ago as $seconds) {
+                says($message, 'opened', ['occurredAt' => secondsAgo($seconds), 'bot' => $bot === '' ? null : $bot]);
+            }
+
+            return iso($message->campaign->fresh()?->pixel_seen_at);
+        };
+
+        expect($seen('', 300, 100))->toBe(iso(secondsAgo(300)))
+            ->and($seen('apple', 300))->toBe(iso(secondsAgo(300)))
+            ->and($seen('generic', 300))->toBeNull();
+    })->with('databases');
+
     it('counts a person\'s click, never a scanner\'s or one on the package\'s own pages', function (string $driver): void {
         useDatabase($driver);
         $subscriber = Subscriber::factory()->create();

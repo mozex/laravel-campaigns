@@ -25,7 +25,7 @@ Change subscribers only through the actions in `Mozex\Campaigns\Actions`. Each o
 | `ConfirmSubscriptionAction` | confirms a pending double opt-in |
 | `RemoveFromListAction` | takes someone off a static list |
 | `OptOutAction`, `OptInAction` | opts the person out of everything, or back in |
-| `BlockAction`, `UnblockAction` | blocks or unblocks the address |
+| `BlockAction`, `UnblockAction` | blocks or unblocks the address; a block also takes a `BlockReason`: `execute($subscriber, BlockReason::Complaint, $context)` |
 | `ChangeEmailAction` | moves the person to a new address |
 | `SetCustomFieldsAction` | sets a subscriber's custom fields, `null` removing one (no ledger record: fields aren't consent) |
 | `ForgetSubscriberAction` | forgets the person ([Privacy and Security](../reference/privacy-and-security.md#forgetting-someone)) |
@@ -140,12 +140,14 @@ CAMPAIGNS_PAGES_HOME_URL=https://example.com
 
 The logo takes the place of your app's name at the top, linked to the home page when one is set, and the accent colours the buttons, with dark or white text by how light it is. The stylesheet loads after the pages' own styles, so its rules win. The logo and stylesheet must be https addresses or paths on your app starting with `/`, the accent `#rgb` or `#rrggbb`, and the home link http or https; a value that isn't is left out, and `campaigns:check` names it. The same look reaches the sign-in's approval page.
 
-The pages speak the subscriber's language when the package has strings for it, and otherwise your app's. Publish the views and strings to restyle them further and add languages; the strings cover the pages, the double opt-in confirmation email and the footer `{{footer}}` puts in an email:
+The pages speak the subscriber's language when the package has strings for it, then `campaigns.locale`, the language every email is in, and otherwise your app's. Publish the views and strings to restyle them further and add languages; the strings cover the pages, the double opt-in confirmation email and the footer `{{footer}}` puts in an email:
 
 ```bash
 php artisan vendor:publish --tag=campaigns-views
 php artisan vendor:publish --tag=campaigns-translations
 ```
+
+The views share one layout, the [sign-in's approval page](../getting-started/connecting-agents.md#signing-people-in-from-chat-apps) included. If you publish the layout and drop the package's styles from it, publish `authorize` too or style its buttons, which are plain otherwise.
 
 `campaigns.name` (default `APP_NAME`) is what they call your app.
 

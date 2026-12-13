@@ -189,7 +189,7 @@ The Gmail reading calls only Google's own two hosts, `oauth2.googleapis.com` and
 
 ## Pages and links
 
-- Opening a link changes nothing; only a button press (a POST) does, since link scanners open every link in an email. That holds for the double opt-in confirmation too.
+- Opening a link changes nothing about the person; only a button press (a POST) does, since link scanners open every link in an email. That holds for the double opt-in confirmation too. A browser opening the web version or the unsubscribe page is noted on that email alone, so it [isn't counted as ignored](../lists-and-subscribers/engagement.md#counting-ignored-emails).
 - The one-click unsubscribe (RFC 8058) answers a plain 200 to a POST with no cookies and no CSRF token, as mail apps send it. The pages set no cookie and use no session.
 - The approval page for chat apps is the one exception: it runs under your app's `web` middleware, with its session and CSRF check, since the person approves as themselves. Approving uses what the page checked and showed, sealed into the page with your app's key for half an hour, never fields the form could change; the session holds only the approval's one-time id.
 - The pages are throttled per visitor through your app's `throttle` middleware, and their buttons per link, since mail apps post many people's one-clicks from a few servers.

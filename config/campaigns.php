@@ -379,14 +379,19 @@ return [
     /*
      * How recently someone must have opened or clicked an email, or done
      * something in your app (Campaigns::recordActivity()), to count as
-     * engaged or active; anyone else is silent. An address that stays
-     * silent for sunset_months after the later of its last engagement and
-     * its first campaign email is no longer mailed; null never stops one.
+     * engaged or active; anyone else is silent. A silent address is no
+     * longer mailed once either of these is reached, and null never stops
+     * one: sunset_months since the later of its last engagement and its
+     * first campaign email, or sunset_emails campaign emails ignored since
+     * its last engagement (3 is a good number; a whole number above 0). An
+     * email counts as ignored a week after it arrived, and only when its
+     * opens were tracked and no mail app fetched its images ahead.
      */
     'engagement' => [
         'engaged_days' => 90,
         'active_days' => 365,
         'sunset_months' => 12,
+        'sunset_emails' => null,
     ],
 
     /*

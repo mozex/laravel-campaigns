@@ -7,11 +7,13 @@ namespace Mozex\Campaigns\Audiences;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Collection;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Content\Locales;
 use Mozex\Campaigns\Enums\EngagementTier;
 use Mozex\Campaigns\Enums\MailboxProvider;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
+use Mozex\Campaigns\Enums\SunsetReason;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\Subscriber;
@@ -33,9 +35,9 @@ class CampaignAudience
     protected const COLUMNS = ['id', 'email', 'locale', ...Engagement::SIGNALS];
 
     /**
-     * Addresses the preview reads at a time.
+     * Recipients the preview reads at a time.
      */
-    protected const ADDRESS_CHUNK = 5000;
+    protected const ROW_CHUNK = 5000;
 
     /**
      * @param  list<int>  $listIds  the target lists
@@ -119,44 +121,55 @@ class CampaignAudience
 
     /**
      * How many the campaign would reach and who they are, in counts only.
-     * The database counts each breakdown, and only the addresses are read,
-     * for their mailbox providers: reading every recipient as a model, as
-     * the freeze does, outlasts a request's time limit once an audience
-     * reaches hundreds of thousands.
+     * The recipients are read once, as plain rows, and every breakdown is
+     * counted from that pass: reading each as a model, as the freeze does,
+     * or asking the database for each breakdown apart, which works out who
+     * may be mailed again every time, outlasts a request's time limit once an
+     * audience reaches hundreds of thousands.
      */
     public function preview(): AudiencePreview
     {
-        $lists = [];
-
-        foreach (CampaignList::query()->whereIn('id', $this->listIds)->pluck('key', 'id') as $id => $key) {
-            $lists[(string) $key] = $this->recipients()->whereHas('subscriptions', fn (Builder $query): Builder => $query
-                ->where('list_id', $id)
-                ->where('status', SubscriptionStatus::Subscribed))->count();
-        }
-
-        // One moment for every tier's count, so a person at a cutoff falls in
-        // exactly one of them however long the counts take.
-        $now = now();
-        $tiers = [];
-
-        foreach (EngagementTier::cases() as $tier) {
-            $tiers[$tier->value] = Engagement::whereTier($this->recipients(), $tier, $now)->count();
-        }
+        $keys = CampaignList::query()->whereIn('id', $this->listIds)->pluck('key', 'id')->map(fn (mixed $key): string => (string) $key)->all();
+        $lists = array_fill_keys($keys, 0);
 
         // Languages are counted here rather than grouped in the database,
         // whose case-insensitive collation on MySQL would merge pt_BR and
         // pt_br, which the report keeps apart.
         $locales = [];
         $providers = array_fill_keys(array_column(MailboxProvider::cases(), 'value'), 0);
+        $tiers = array_fill_keys(array_column(EngagementTier::cases(), 'value'), 0);
+        $tierOf = Engagement::rowTiers();
 
-        foreach ($this->recipients()->toBase()->select(['id', 'email', 'locale'])->lazyById(static::ADDRESS_CHUNK, 'id') as $row) {
-            $locale = $row->locale ?? 'none';
-            $locales[$locale] = ($locales[$locale] ?? 0) + 1;
-            $providers[MailboxProvider::fromEmail((string) $row->email)->value]++;
-        }
+        $this->recipients()->toBase()->select(static::COLUMNS)->chunkById(static::ROW_CHUNK, function (Collection $rows) use ($keys, &$lists, &$locales, &$providers, &$tiers, $tierOf): void {
+            foreach ($rows as $row) {
+                $locale = $row->locale ?? 'none';
+                $locales[$locale] = ($locales[$locale] ?? 0) + 1;
+                $providers[MailboxProvider::fromEmail((string) $row->email)->value]++;
+                $tiers[$tierOf($row)->value]++;
+            }
+
+            $onEach = Subscription::query()
+                ->whereIn('list_id', array_keys($keys))
+                ->where('status', SubscriptionStatus::Subscribed)
+                ->whereIntegerInRaw('subscriber_id', $rows->pluck('id')->all())
+                ->groupBy('list_id')
+                ->selectRaw('list_id, count(*) as total')
+                ->toBase()
+                ->pluck('total', 'list_id');
+
+            foreach ($onEach as $id => $total) {
+                $lists[$keys[$id]] += (int) $total;
+            }
+        }, 'id');
 
         ksort($lists);
         ksort($locales);
+
+        $sunset = fn (SunsetReason $reason): int => Engagement::whereSunsetFor($this->targeted()->whereNull('blocked_at')->whereNull('opted_out_at'), $reason)->count();
+        $sunsetBy = [
+            'time' => $sunset(SunsetReason::Time),
+            'ignored_emails' => Engagement::sunsetEmails() === null ? 0 : $sunset(SunsetReason::IgnoredEmails),
+        ];
 
         return new AudiencePreview(
             recipients: array_sum($providers),
@@ -164,13 +177,14 @@ class CampaignAudience
             dropped: [
                 'blocked' => $this->targeted()->whereNotNull('blocked_at')->count(),
                 'opted_out' => $this->targeted()->whereNull('blocked_at')->whereNotNull('opted_out_at')->count(),
-                'sunset' => Engagement::whereSunset($this->targeted()->whereNull('blocked_at')->whereNull('opted_out_at'), true)->count(),
+                'sunset' => array_sum($sunsetBy),
             ],
             byList: $lists,
             byLocale: $locales,
             byTier: $tiers,
             byProvider: $providers,
             unmatchedEmails: $this->definition->unmatchedEmails,
+            sunsetBy: $sunsetBy,
         );
     }
 

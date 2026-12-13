@@ -438,7 +438,7 @@ it('answers every tool within its output schema, through a template\'s checks an
     app(FreezeReportAction::class)->execute(Campaign::query()->where('key', 'march')->firstOrFail());
     answered(GetCampaignTool::class, ['key' => 'march']);
     answered(GetCampaignStatusTool::class, ['key' => 'march']);
-    answered(GetCampaignReportTool::class, ['key' => 'march']);
+    answered(GetCampaignReportTool::class, ['key' => 'march', 'custom_field' => 'plan']);
 
     // Another scheduled, then canceled; a list archived.
     answered(StartCampaignTool::class, ['key' => 'april', 'recipients' => answered(PreviewAudienceTool::class, ['campaign' => 'april'])['recipients'], 'at' => now()->addDay()->toIso8601String()]);
@@ -451,9 +451,15 @@ it('answers every tool within its output schema, through a template\'s checks an
     answered(ArchiveListTool::class, ['key' => 'events']);
     answered(ListListsTool::class, ['include_archived' => true]);
 
-    // Sending switched off, which the overview notes.
-    config(['campaigns.enabled' => false]);
+    // Sending switched off, which the overview notes, and the sunset by
+    // ignored emails on.
+    config(['campaigns.enabled' => false, 'campaigns.engagement.sunset_emails' => 3]);
     answered(OverviewTool::class);
+
+    // Silent since, until the sunset.
+    $this->travel(400)->days();
+    expect(answered(GetSubscriberTool::class, ['email' => 'reader-2@example.org'])['sunset_reason'])->toBe('time');
+    answered(ListSubscribersTool::class, ['filters' => ['sunset' => true]]);
 
     expect(Campaign::query()->pluck('status', 'key')->map->value->all())
         ->toMatchArray(['march' => 'completed', 'april' => 'canceled', 'may' => 'draft']);

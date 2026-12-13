@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Models;
 
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -31,6 +32,8 @@ use Mozex\Campaigns\Enums\MessageStatus;
  * @property ?string $token_hash
  * @property ?string $tracking_token_hash
  * @property ?string $driver
+ * @property ?bool $opens_tracked
+ * @property ?bool $reads_back
  * @property ?string $provider_message_id
  * @property ?Carbon $claimed_at
  * @property ?Carbon $sending_at
@@ -38,6 +41,7 @@ use Mozex\Campaigns\Enums\MessageStatus;
  * @property ?Carbon $delivered_at
  * @property ?Carbon $opened_at
  * @property ?Carbon $clicked_at
+ * @property ?Carbon $reading_unknown_at
  * @property ?Carbon $unsubscribed_at
  * @property ?Carbon $complained_at
  * @property ?Carbon $failed_at
@@ -57,10 +61,10 @@ class CampaignMessage extends Model
 
     /**
      * What a message going back to pending clears (its claim, the claim's
-     * time, when its job took it and its links' tokens), so the pace counts
-     * it as never sent, its next claim starts afresh, and a hit on a pixel of
-     * an email that never went out records nothing. The send job and the
-     * reconciler both write it.
+     * time, when its job took it, its links' tokens and what the send
+     * decided), so the pace counts it as never sent, its next claim starts
+     * afresh, and a hit on a pixel of an email that never went out records
+     * nothing. The send job and the reconciler both write it.
      */
     public const UNCLAIMED = [
         'claim_id' => null,
@@ -68,6 +72,8 @@ class CampaignMessage extends Model
         'sending_at' => null,
         'token_hash' => null,
         'tracking_token_hash' => null,
+        'opens_tracked' => null,
+        'reads_back' => null,
     ];
 
     protected $table = 'campaign_messages';
@@ -83,6 +89,8 @@ class CampaignMessage extends Model
         'claim_id',
         'token_hash',
         'tracking_token_hash',
+        'opens_tracked',
+        'reads_back',
         'driver',
         'provider_message_id',
         'claimed_at',
@@ -91,6 +99,7 @@ class CampaignMessage extends Model
         'delivered_at',
         'opened_at',
         'clicked_at',
+        'reading_unknown_at',
         'unsubscribed_at',
         'complained_at',
         'failed_at',
@@ -111,7 +120,7 @@ class CampaignMessage extends Model
     }
 
     /**
-     * @return array{list_ids: 'array', position: 'integer', status: class-string<MessageStatus>, claimed_at: 'datetime', sending_at: 'datetime', sent_at: 'datetime', delivered_at: 'datetime', opened_at: 'datetime', clicked_at: 'datetime', unsubscribed_at: 'datetime', complained_at: 'datetime', failed_at: 'datetime', failure_code: 'integer'}
+     * @return array{list_ids: 'array', position: 'integer', status: class-string<MessageStatus>, opens_tracked: 'boolean', reads_back: 'boolean', claimed_at: 'datetime', sending_at: 'datetime', sent_at: 'datetime', delivered_at: 'datetime', opened_at: 'datetime', clicked_at: 'datetime', reading_unknown_at: 'datetime', unsubscribed_at: 'datetime', complained_at: 'datetime', failed_at: 'datetime', failure_code: 'integer'}
      */
     protected function casts(): array
     {
@@ -119,17 +128,32 @@ class CampaignMessage extends Model
             'list_ids' => 'array',
             'position' => 'integer',
             'status' => MessageStatus::class,
+            'opens_tracked' => 'boolean',
+            'reads_back' => 'boolean',
             'claimed_at' => 'datetime',
             'sending_at' => 'datetime',
             'sent_at' => 'datetime',
             'delivered_at' => 'datetime',
             'opened_at' => 'datetime',
             'clicked_at' => 'datetime',
+            'reading_unknown_at' => 'datetime',
             'unsubscribed_at' => 'datetime',
             'complained_at' => 'datetime',
             'failed_at' => 'datetime',
             'failure_code' => 'integer',
         ];
+    }
+
+    /**
+     * Notes that whether the person read the email can't be told any more,
+     * from its first such moment: not a sign of reading, but reason enough
+     * not to count it as ignored.
+     */
+    public function readingUnknown(CarbonInterface $at): void
+    {
+        if ($this->reading_unknown_at === null) {
+            static::query()->whereKey($this->id)->whereNull('reading_unknown_at')->update(['reading_unknown_at' => $at, 'updated_at' => now()]);
+        }
     }
 
     /** @return BelongsTo<Campaign, $this> */

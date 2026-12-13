@@ -12,6 +12,7 @@ Everything here is off until you set it up, and skipping any of it breaks nothin
 | [Amazon SES's daily counts](#amazon-sess-daily-counts) | SES's own sends, bounces and complaints by day in the overview | the overview shows the app's own numbers only |
 | [Gmail's spam rate](#gmails-spam-rate) | the sending domain's Gmail spam rate and Google's sender checks, before and after every start | Gmail's spam reports stay unseen, since Gmail sends them to nobody |
 | [The alert address](#the-alert-address) | an email when a campaign pauses itself, gets its first spam report, or its queue stalls | nobody is told; agents still see each in the campaign's status |
+| [A sunset by ignored emails](#a-sunset-by-ignored-emails) | people who never read stop getting campaigns after a few, instead of after a year | only the 12 months stop them |
 | [The spam score check](#the-spam-score-check) | a SpamAssassin score among the pre-send checks | the other checks still run |
 | [Sign-in for chat apps](#sign-in-for-chat-apps) | claude.ai, ChatGPT, Claude's desktop app and Claude Code connect as a signed-in person | only clients that send a token's header connect |
 
@@ -38,6 +39,17 @@ CAMPAIGNS_ALERT_ADDRESS=ops@example.com
 ```
 
 The package mails it when the stop-loss pauses a campaign or a whole sending domain, when a campaign gets its first spam report, and when a campaign's queue stalls or the campaigns queue's oldest job has waited more than 15 minutes (at most once every six hours), through your app's default mailer rather than the campaigns mailer, since the sending domain may be what just failed. When your default mailer goes through the same domain or provider account, a failure there stops the alert too: listen to the events instead and send a message to a chat channel. [Events](../reference/events.md#the-alert-mail) has the details and the events behind it.
+
+## A sunset by ignored emails
+
+```php
+// config/campaigns.php
+'engagement' => [
+    'sunset_emails' => 3,
+],
+```
+
+A silent person, someone with no open, click or activity in your app for a year, then stops getting campaigns once they've ignored three. It's off by default because turning it on takes people out of your next campaign: run `preview_audience` before and after to see how many. [Engagement and the Sunset](../lists-and-subscribers/engagement.md#counting-ignored-emails) says what counts as ignored.
 
 ## The spam score check
 

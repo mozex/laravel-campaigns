@@ -14,6 +14,7 @@ use Mozex\Campaigns\Enums\ImportChange;
 use Mozex\Campaigns\Enums\ListKind;
 use Mozex\Campaigns\Enums\MessageStatus;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
+use Mozex\Campaigns\Enums\SunsetReason;
 use Mozex\Campaigns\Reports\AssetSummary;
 use Mozex\Campaigns\Reports\CampaignSummary;
 use Mozex\Campaigns\Reports\ListActivity;
@@ -22,6 +23,7 @@ use Mozex\Campaigns\Reports\PauseHistory;
 use Mozex\Campaigns\Reports\ProviderUsage;
 use Mozex\Campaigns\Reports\SubscriberSummary;
 use Mozex\Campaigns\Sending\Usage;
+use Mozex\Campaigns\Support\Engagement;
 
 /**
  * The shapes several tools answer with, declared once.
@@ -141,7 +143,9 @@ class Schemas
             'country' => $schema->string()->nullable(),
             'linked' => $schema->boolean()->description('Whether an app record (an account) stands behind the address.'),
             'tier' => $schema->string()->enum(array_column(EngagementTier::cases(), 'value')),
-            'sunset' => $schema->boolean()->description('Silent so long it is no longer mailed.'),
+            'sunset' => $schema->boolean()->description('Silent for so long, or through so many ignored emails, that it is no longer mailed.'),
+            'sunset_reason' => $schema->string()->enum([...array_column(SunsetReason::cases(), 'value'), null])->nullable()->description('Why it is sunset: time (the app\'s sunset_months) or ignored_emails (its sunset_emails); null while it isn\'t.'),
+            'ignored_emails' => $schema->integer()->description('Campaign emails it got and ignored since its last engagement: each arrived at least '.Engagement::IGNORED_AFTER_DAYS.' days ago with its opens tracked, and no mail app fetched its images ahead, which hides whether it was read.'),
             'mailable' => $schema->boolean()->description('Not opted out, blocked or sunset.'),
             'opted_out_at' => $schema->string()->nullable(),
             'blocked_at' => $schema->string()->nullable(),

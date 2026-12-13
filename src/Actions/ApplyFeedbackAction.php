@@ -10,11 +10,13 @@ use Mozex\Campaigns\Enums\BlockReason;
 use Mozex\Campaigns\Enums\DeliveryFailure;
 use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\MessageStatus;
+use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\ProviderEvent;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Sending\AppliedFeedback;
 use Mozex\Campaigns\Support\ConsentContext;
+use Mozex\Campaigns\Support\HitClassifier;
 use Mozex\Campaigns\Support\Rows;
 
 /**
@@ -54,6 +56,14 @@ class ApplyFeedbackAction
      * scanner loading its images, since no person opens an email that fast.
      */
     public const PREFETCH_SECONDS = 5;
+
+    /**
+     * A scanner's or a library's load of the pixel this close to the email's
+     * delivery, in seconds, is the email being checked on its way in. One
+     * that comes later may be a webmail fetching the images as the person
+     * reads, through its own server.
+     */
+    public const CHECKED_SECONDS = 600;
 
     /**
      * A click this close to a click on another link of the same email, in
@@ -287,7 +297,11 @@ class ApplyFeedbackAction
     /**
      * A person's open: the email's first, and the person's latest. Machines
      * (Apple's privacy prefetch, scanners, and anything that opened it as it
-     * arrived, Gmail's proxy included) count for nothing.
+     * arrived, Gmail's proxy included) count for nothing, but any that may
+     * be the person's mail app fetching the images is noted: it can show
+     * them that copy without loading the pixel again, so the email left
+     * unopened isn't an ignored one (Engagement::ignoredEmails()). A scanner
+     * checking the email as it arrived hides nothing.
      */
     protected function opened(CampaignMessage $message, ProviderEvent $event, CarbonInterface $at): AppliedFeedback
     {
@@ -297,6 +311,19 @@ class ApplyFeedbackAction
 
         if (! $event->is_bot) {
             $this->engaged($message, 'opened_at', 'last_opened_at', $at);
+        } elseif (($event->payload['bot'] ?? null) !== HitClassifier::GENERIC || ! $this->withinSecondsOfArrival($message, $event, static::CHECKED_SECONDS)) {
+            $message->readingUnknown($at);
+        } else {
+            return new AppliedFeedback($message->campaign_id);
+        }
+
+        $unseen = Campaign::query()->whereKey($message->campaign_id)->whereNull('pixel_seen_at')->toBase();
+
+        // Read first: on MySQL the update would lock the campaign's row
+        // before its check, for every open after the first. Its updated_at
+        // stays: nothing about the campaign changed.
+        if ((clone $unseen)->exists()) {
+            $unseen->update(['pixel_seen_at' => $at]);
         }
 
         return new AppliedFeedback($message->campaign_id);

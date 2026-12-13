@@ -18,16 +18,22 @@ use Mozex\Campaigns\Support\DatabaseErrors;
 /**
  * The page behind an email's unsubscribe and preferences links, and the
  * mail apps' one-click unsubscribe (RFC 8058). Opening the page changes
- * nothing, since link scanners open every link in an email; only a POST
- * does. A test email's link opens the same page and changes nothing.
+ * nothing about the person (looked()), since link scanners open every link
+ * in an email; only a POST does. A test email's link opens the same page and changes nothing.
  */
 class UnsubscribeController extends PageController
 {
-    public function show(string $token): Response
+    public function show(Request $request, string $token): Response
     {
         $email = $this->email($token);
 
-        return $email === null ? $this->invalid() : $this->page($token, $email);
+        if ($email === null) {
+            return $this->invalid();
+        }
+
+        $this->looked($request, $email);
+
+        return $this->page($token, $email);
     }
 
     public function unsubscribe(Request $request, string $token, UnsubscribeAction $unsubscribe): Response

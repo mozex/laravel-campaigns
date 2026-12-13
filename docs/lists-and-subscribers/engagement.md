@@ -11,7 +11,7 @@ Every subscriber has an engagement tier, worked out from the latest of their las
 | active | within `active_days` | 365 days |
 | silent | anything older, or never | |
 
-Tiers order a campaign's sends (engaged people first), filter audiences, and break down the overview's counts and every report. They're worked out when read, never stored, so a new open moves someone at once.
+Tiers order a campaign's sends (engaged people first), filter audiences, and break down the overview's counts and every report. They're worked out when read, never stored, so a new open moves someone at once. `get_overview` shows the windows your app uses in `engagement`, with the sunset's two limits.
 
 ## Activity in your app
 
@@ -21,13 +21,42 @@ Anything else (an order, a lesson finished) you record with `Campaigns::recordAc
 
 ## The sunset
 
-Mailing people who never read hurts a domain's reputation: mailbox providers watch how many recipients ignore it. An address stays mailable until it's been silent for `sunset_months` (12 by default) since the later of its last engagement and the first campaign email it got: your app's, or another service's when an import said when that was. After that, campaigns skip it.
+Mailing people who never read hurts a domain's reputation: mailbox providers watch how many recipients ignore it. Campaigns stop mailing a silent address at whichever of two limits it reaches first:
 
-- Any engagement ends a sunset at once, `recordActivity()` included. So does the person's own choice: subscribing with the box ticked, confirming a double opt-in, or subscribing again from the unsubscribe page counts as activity.
-- An address with no first email on record is never sunset, however old its imported engagement dates. That's an address your app hasn't mailed yet, unless an import said when another service first mailed it.
-- `'sunset_months' => null` turns the sunset off.
+| Setting | Default | An address is sunset once |
+|---|---|---|
+| `sunset_months` | `12` | it's been silent that long since the later of its last engagement and the first campaign email it got: your app's, or another service's when an import said when that was |
+| `sunset_emails` | `null` | it has ignored that many campaign emails since its last engagement, or that many in all if it never engaged |
 
-A sunset person stays on their lists; `preview_audience` counts them among those dropped, and a filter can find them.
+`null` turns either one off.
+
+Any engagement ends a sunset at once, `recordActivity()` included, and starts both counts again. So does the person's own choice: subscribing with the box ticked, confirming a double opt-in, or subscribing again from the unsubscribe page counts as activity, and a contact whose address one of your records takes over (a newsletter reader who registers) counts as active from the day the record was made. An address with no first email on record is never sunset, however old its imported engagement dates: your app hasn't mailed it yet, unless an import said when another service first did.
+
+A sunset person stays on their lists. `preview_audience` counts them among those dropped and splits them by reason (`sunset_by`), a filter can find them, and `get_subscriber` shows one person's `sunset_reason` and `ignored_emails`.
+
+### Counting ignored emails
+
+Twelve months is a long time to keep mailing someone who never opens: at a campaign a week, that's 52 emails. Set `sunset_emails` and a silent person gets a fair number of tries instead:
+
+```php
+// config/campaigns.php
+'engagement' => [
+    'sunset_emails' => 3,
+],
+```
+
+Three is a good number to start with. Only silent people are ever counted out, so a customer who was active within `active_days` keeps getting campaigns however many they leave unopened. The setting is also the way to bring in an old list you don't trust: everyone gets the same three chances, and your own results decide.
+
+An email counts as ignored only when it could have shown a sign of reading:
+
+- It arrived at least 7 days ago: delivered, or sent through a driver that reported no deliveries at the time, such as SMTP. The seventh day ends at midnight in your app's timezone, so the count moves once a day and a recipient count approved in the morning still holds in the afternoon.
+- Its opens were tracked. A campaign with `track_opens` off, and a person in a country in `no_open_tracking_countries`, never add to it.
+- Nothing leaves its reading unknown. Apple Mail's privacy prefetch fetches the images for everyone who turned it on, Gmail sometimes does as an email arrives and then shows the person its own copy, and some webmail fetches them through its server under a crawler's name. A browser opening the email's web version or its unsubscribe page counts as unknown too.
+- The campaign's open pixel loaded for somebody. If it never did, something in front of your app (a CDN's challenge, say) may be keeping every open out, so nobody is judged by that campaign.
+
+Test emails, double opt-in emails and emails that failed, were skipped or ended unclear never count. Neither does anything sent before version 0.7, which didn't record what the rule needs, so after an update the count starts with your next campaign.
+
+A person who reads with images off shows no open, and counts as ignoring until they click a link, open the web version or do something in your app. Sign-ins count on their own; record purchases and the like too, so a customer is never judged by their inbox alone.
 
 ## Imported engagement
 

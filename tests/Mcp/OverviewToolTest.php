@@ -34,6 +34,7 @@ use Mozex\Campaigns\Sending\Drivers\FakeDriver;
 use Mozex\Campaigns\Sending\Drivers\FakeSendOnlyDriver;
 use Mozex\Campaigns\Sending\Drivers\FakeWebhookDriver;
 use Mozex\Campaigns\Sending\Usage;
+use Mozex\Campaigns\Support\Docs;
 
 it('reads every list\'s counts, the open campaigns and the placeholders with the app\'s values', function (string $driver): void {
     useDatabase($driver);
@@ -77,6 +78,7 @@ it('reads every list\'s counts, the open campaigns and the placeholders with the
     // Every optional extra set up, so no note says one is missing.
     config()->set('campaigns.drivers.mailgun.webhook_signing_key', 'webhook-signing-key');
     config()->set('campaigns.alert_address', 'alerts@acme.example');
+    config()->set('campaigns.engagement.sunset_emails', 3);
     config()->set('campaigns.mcp.guards', ['campaigns', 'api']);
 
     $overview = mcpServer()->actingAs(ApiToken::factory()->readOnly()->create(), 'campaigns')
@@ -149,6 +151,7 @@ it('reads every list\'s counts, the open campaigns and the placeholders with the
             ],
         ])
         ->and($content['lists_total'])->toBe(2)
+        ->and($content['engagement'])->toBe(['engaged_days' => 90, 'active_days' => 365, 'sunset_months' => 12, 'sunset_emails' => 3])
         ->and(array_column($content['campaigns'], 'key'))->toBe(['november', 'october'])
         ->and($content['campaigns'][1])->toMatchArray([
             'uuid' => $sending->uuid,
@@ -247,9 +250,9 @@ it('stays under the answer limit with every column at its longest', function (st
         ->assertOk()
         ->assertHasNoErrors());
 
-    expect($content['sending']['notes'])->toHaveCount(6)
+    expect($content['sending']['notes'])->toHaveCount(7)
         ->and($content['sending']['notes'][0])->toContain('reached its webhook route')
-        ->and($content['sending']['notes'][4])->toContain('can\'t say how long its jobs wait')
+        ->and($content['sending']['notes'][5])->toContain('can\'t say how long its jobs wait')
         ->and($content['sending']['test_addresses'])->toHaveCount(AddTestAddressAction::MAX)
         ->and($content['domain']['provider']['days'])->toHaveCount(DomainSummary::DAYS)
         ->and($content['domain']['gmail']['warning'])->toContain('stop line')
@@ -286,9 +289,9 @@ it('says what is switched off or missing, and what a driver without each ability
     expect($sending['enabled'])->toBeFalse()
         ->and($sending['driver'])->toBe(['name' => 'fake', 'abilities' => []])
         ->and($sending['domain'])->toBeNull()
-        ->and($sending['notes'])->toHaveCount(8)
+        ->and($sending['notes'])->toHaveCount(9)
         ->and($sending['notes'][0])->toStartWith('No sending domain is configured')
-        // One warning for neither webhooks nor logs (decision 53's words).
+        // One warning for neither webhooks nor logs.
         ->and($sending['notes'][1])->toStartWith('The campaigns driver "fake" reads nothing back from its service (no webhooks, no logs), so')
         ->and($sending['notes'][1])->toContain('the stop-loss sees only what is refused while sending, only a refusal naming a bad mailbox blocks an address')
         ->and($sending['notes'][2])->toStartWith('The campaigns driver "fake" reads no suppression lists')
@@ -299,7 +302,8 @@ it('says what is switched off or missing, and what a driver without each ability
         ->and($sending['notes'][5])->toEndWith('/docs/reference/events.md.')
         ->and($sending['notes'][6])->toStartWith('The spam score check is off')
         ->and($sending['notes'][6])->toEndWith('/docs/campaigns/emails.md.')
-        ->and($sending['notes'][7])->toBe('Chat apps (claude.ai, Claude\'s apps, ChatGPT, Claude Code) can\'t sign in here: the user model doesn\'t implement HasCampaignRights, which says who may use the campaigns server, so only the package\'s tokens sign in. See https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/connecting-agents.md.');
+        ->and($sending['notes'][7])->toBe('Nobody is dropped for the emails they ignore (campaigns.engagement.sunset_emails isn\'t set): with it, 3 say, a silent person who ignored that many campaign emails is no longer mailed, well before sunset_months. See '.Docs::url(Docs::ENGAGEMENT).'.')
+        ->and($sending['notes'][8])->toBe('Chat apps (claude.ai, Claude\'s apps, ChatGPT, Claude Code) can\'t sign in here: the user model doesn\'t implement HasCampaignRights, which says who may use the campaigns server, so only the package\'s tokens sign in. See https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/connecting-agents.md.');
 
     // Webhooks without logs: each missing ability on its own.
     app(DriverManager::class)->swap('fake', new FakeWebhookDriver);
@@ -321,7 +325,7 @@ it('says what is switched off or missing, and what a driver without each ability
         ->and($noCounts['sending']['notes'])->toContain('The campaigns driver "fake" counts nothing by day, so domain.provider is null.')
         ->and($unknown['sending']['driver'])->toBe(['name' => 'postmark', 'abilities' => []])
         ->and($unknown['domain']['provider'])->toBeNull()
-        ->and($unknown['sending']['notes'])->toHaveCount(4)
+        ->and($unknown['sending']['notes'])->toHaveCount(5)
         ->and($unknown['sending']['notes'][0])->toStartWith('No campaigns driver is called "postmark"')
         ->and($unknown['usage']['read'])->toBeFalse()
         ->and($unknown['usage']['note'])->toStartWith('No campaigns driver is called "postmark"');

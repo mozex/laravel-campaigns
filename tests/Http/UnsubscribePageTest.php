@@ -15,9 +15,11 @@ use Mozex\Campaigns\Enums\ConsentBasis;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Http\Middleware\PageHeaders;
 use Mozex\Campaigns\Jobs\EnforceStopLossJob;
+use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\ConsentRecord;
+use Mozex\Campaigns\Models\Revision;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\Subscription;
 use Mozex\Campaigns\Models\TestSend;
@@ -310,6 +312,38 @@ it('limits each link\'s posts, never the server posting them', function (): void
         ->assertTooManyRequests()
         ->assertHeader('Content-Security-Policy', PageHeaders::POLICY);
 });
+
+it('notes a look at an email\'s page, which leaves its reading unknown, and changes nothing about the person', function (string $page, ?string $agent, bool $noted): void {
+    $this->freezeSecond();
+    $campaign = Campaign::factory()->create();
+    $campaign->update(['frozen_revision_id' => Revision::factory()->of($campaign)->withContent()->create()->id]);
+    [$message, $token] = sentMessage(['campaign_id' => $campaign->id]);
+    $server = $agent === null ? [] : ['HTTP_USER_AGENT' => $agent];
+
+    $this->call('GET', "/campaigns/{$page}/{$token}", server: $server)->assertOk();
+    $first = $message->fresh()?->reading_unknown_at;
+    $this->travel(5)->minutes();
+    $this->call('GET', "/campaigns/{$page}/{$token}", server: $server)->assertOk();
+
+    expect($first)->toEqual($noted ? now()->subMinutes(5) : null)
+        ->and($message->fresh()?->reading_unknown_at)->toEqual($first)
+        ->and($message->fresh())->opened_at->toBeNull()->clicked_at->toBeNull()
+        ->and($message->subscriber?->fresh())->last_opened_at->toBeNull()->last_clicked_at->toBeNull()->last_active_at->toBeNull();
+})->with(['the unsubscribe page' => 'u', 'the web version' => 'v'])->with([
+    'a browser' => ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', true],
+    'a link scanner' => ['curl/8.4.0', false],
+]);
+
+it('shows a page that knows no language in the one every email is in, before the app\'s', function (?string $emails, string $html): void {
+    app('translator')->addLines(['pages.subscribed.heading' => 'إلغاء الاشتراك من :app؟'], 'ar', 'campaigns');
+    config()->set('campaigns.locale', $emails);
+
+    // A link cut off in copying names no email.
+    $this->get('/campaigns/u/'.Token::generate())->assertSee($html, false);
+})->with([
+    'a language with strings' => ['ar', '<html lang="ar" dir="rtl">'],
+    'one without, so the app\'s' => ['fr', '<html lang="en" dir="ltr">'],
+]);
 
 it('shows the page in the subscriber\'s language and direction', function (?string $subscriberLocale, ?string $messageLocale, string $html): void {
     app('translator')->addLines(['pages.subscribed.heading' => 'إلغاء الاشتراك من :app؟'], 'ar', 'campaigns');

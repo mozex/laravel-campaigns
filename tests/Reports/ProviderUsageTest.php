@@ -19,6 +19,34 @@ beforeEach(function (): void {
     ]);
 });
 
+/**
+ * The usage readings a cache store (an array one) holds.
+ *
+ * @return list<mixed>
+ */
+function cachedUsage(?string $store = null): array
+{
+    $kept = [];
+
+    foreach (array_keys(Cache::store($store)->getStore()->all(unserialize: false)) as $key) {
+        if (str_contains((string) $key, 'provider-usage')) {
+            $kept[] = Cache::store($store)->get((string) $key);
+        }
+    }
+
+    return $kept;
+}
+
+it('reads again once the driver\'s settings change, such as the plan\'s volume', function (): void {
+    fakeDriver()->used(120);
+    $before = ProviderUsage::read();
+    fakeDriver()->used(130, 50_000);
+    config()->set('campaigns.drivers.fake.monthly_included', 50_000);
+
+    expect($before)->toMatchArray(['sent' => 120, 'allowance' => null])
+        ->and(ProviderUsage::read())->toMatchArray(['sent' => 130, 'allowance' => 50_000]);
+});
+
 it('keeps a reading an hour in the configured store, and reads again on a new UTC day', function (): void {
     fakeDriver()->used(120, 50_000);
     $first = ProviderUsage::read();
@@ -27,12 +55,11 @@ it('keeps a reading an hour in the configured store, and reads again on a new UT
     $this->travel(40)->minutes();
     $kept = ProviderUsage::read();
 
-    $key = 'campaigns:provider-usage:'.sha1('fake').':2026-11-30';
-
     expect($first)->toMatchArray(['read' => true, 'read_at' => '2026-11-30T23:10:00+00:00', 'period' => 'month', 'from' => '2026-11-01T00:00:00+00:00', 'sent' => 120, 'left' => 49_880])
         ->and($kept)->toBe($first)
-        ->and(Cache::store('campaigns')->get($key))->toBe($first)
-        ->and(Cache::store()->get($key))->toBeNull();
+        // In the configured store alone.
+        ->and(cachedUsage('campaigns'))->toBe([$first])
+        ->and(cachedUsage())->toBe([]);
 
     // The month's first day never shows the month before.
     $this->travel(15)->minutes();

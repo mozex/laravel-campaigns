@@ -14,14 +14,19 @@ namespace Mozex\Campaigns\Support;
  * ApplyFeedbackAction's, applied once the delivery has had time to land.
  *
  * The answers: apple, Apple Mail's privacy prefetch, which sends exactly
- * "Mozilla/5.0" whether or not the person reads; gmail and yahoo, the image
- * proxies Gmail and Yahoo Mail fetch through only when the email is opened,
- * so a person (RecordFeedbackAction::HUMAN_PROXIES); generic, any other
- * machine: a HEAD request (security software checks links that way), no
- * agent, an HTTP library, a mail security gateway or crawler by name, and the
- * Chrome 42 on Edge 12 agent prefetchers use. Null is a person. No desktop
- * browser's agent is matched, and a phone whose model name ends in "bot"
- * isn't a crawler.
+ * "Mozilla/5.0" whether or not the person reads; prefetch, the Chrome 42 on
+ * Edge 12 agent Apple's and Gmail's prefetchers use; gmail and yahoo, the
+ * image proxies Gmail and Yahoo Mail fetch through only when the email is
+ * opened, so a person (RecordFeedbackAction::HUMAN_PROXIES); generic, any
+ * other machine: a HEAD request (security software checks links that way),
+ * no agent, an HTTP library, a mail security gateway or crawler by name.
+ * Null is a person. No desktop browser's agent is matched, and a phone whose
+ * model name ends in "bot" isn't a crawler.
+ *
+ * Generic is apart from the rest because as an email arrives it hides
+ * nothing: the person's own open still loads the pixel after a scanner did,
+ * while a mail app's fetch may be the copy it shows them
+ * (ApplyFeedbackAction::opened()).
  */
 class HitClassifier
 {
@@ -45,16 +50,23 @@ class HitClassifier
      */
     public const PREFETCHER = 'Chrome/42.0.2311.135 Safari/537.36 Edge/12.246';
 
+    /**
+     * The answer for a scanner, a library or a crawler: a machine that isn't
+     * a mail app.
+     */
+    public const GENERIC = 'generic';
+
     public static function machine(string $method, ?string $userAgent): ?string
     {
         $agent = trim((string) $userAgent);
 
         return match (true) {
-            strtoupper($method) === 'HEAD', $agent === '' => 'generic',
+            strtoupper($method) === 'HEAD', $agent === '' => static::GENERIC,
             $agent === 'Mozilla/5.0' => 'apple',
             str_contains($agent, 'GoogleImageProxy') => 'gmail',
             str_contains($agent, 'YahooMailProxy') => 'yahoo',
-            str_contains($agent, static::PREFETCHER), static::namesMachine($agent) => 'generic',
+            str_contains($agent, static::PREFETCHER) => 'prefetch',
+            static::namesMachine($agent) => static::GENERIC,
             default => null,
         };
     }

@@ -214,7 +214,7 @@ class SetupChecks
 
         if ($last === null) {
             return $named
-                ? SetupCheck::fail('scheduler', "the pump has left no mark in campaigns.cache_store: run {$run}.")
+                ? SetupCheck::fail('scheduler', "the pump has left no mark in campaigns.cache_store: run {$run}. After a first deploy, give it two minutes and check again.")
                 : SetupCheck::warn('scheduler', "the pump has left no mark in the app's default store: the scheduler isn't running ({$run}), or a deploy cleared the store.");
         }
 

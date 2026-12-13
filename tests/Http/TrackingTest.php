@@ -116,7 +116,7 @@ it('classifies a hit by its method and user agent alone', function (string $meth
     'a headless browser' => ['GET', 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.0.0 Safari/537.36', 'generic', true],
     'a chat app\'s link preview' => ['GET', 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)', 'generic', true],
     'a messenger\'s link preview' => ['GET', 'WhatsApp/2.23.20.0 A', 'generic', true],
-    'the prefetchers\' Chrome 42' => ['GET', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/42.0.2311.135 Safari/537.36 Edge/12.246 Mozilla/5.0', 'generic', true],
+    'the prefetchers\' Chrome 42' => ['GET', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/42.0.2311.135 Safari/537.36 Edge/12.246 Mozilla/5.0', 'prefetch', true],
 ]);
 
 it('counts what came as the email arrived as a machine\'s, an open within seconds and a click before its delivery', function (): void {

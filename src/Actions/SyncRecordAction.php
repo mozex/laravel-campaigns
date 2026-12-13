@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Actions;
 
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Mozex\Campaigns\Campaigns;
 use Mozex\Campaigns\CampaignsException;
@@ -142,6 +143,12 @@ class SyncRecordAction
             }
 
             $subscriber->save();
+
+            // A contact who became a customer: the emails they ignored before
+            // say nothing about the person who signed up since.
+            if (in_array(SyncChange::Linked, $changes, true) && ($createdAt = static::createdAt($record)) instanceof CarbonInterface) {
+                $this->campaigns->recordActivity($subscriber, $createdAt);
+            }
 
             if (! $eligible && ! $choice) {
                 if ($this->takeOff($subscriber, $list)) {
@@ -288,6 +295,15 @@ class SyncRecordAction
     }
 
     /**
+     * When the record was made, as its class casts it; null without
+     * timestamps.
+     */
+    protected static function createdAt(Model $record): mixed
+    {
+        return RecordTimestamps::declared($record) ? $record->getAttribute($record->getCreatedAtColumn()) : null;
+    }
+
+    /**
      * A record older than its list existed before the app recorded consent,
      * so it was never offered a way to opt out. The list's date is read as a
      * date too: Model::withoutTimestamps() on the base class turns every
@@ -295,7 +311,7 @@ class SyncRecordAction
      */
     protected function predatesList(Model $record, CampaignList $list): bool
     {
-        $createdAt = RecordTimestamps::declared($record) ? $record->getAttribute($record->getCreatedAtColumn()) : null;
+        $createdAt = static::createdAt($record);
         $listCreatedAt = RecordTimestamps::cast($list)->created_at;
 
         return $createdAt === null || $listCreatedAt === null || $createdAt < $listCreatedAt;

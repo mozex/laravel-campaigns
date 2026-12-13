@@ -1,0 +1,40 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+/*
+ * What 0.7 adds to the tables the earlier migrations made. Published
+ * migrations already ran, so each version's changes come as a migration of
+ * their own.
+ */
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::table('campaign_messages', function (Blueprint $table): void {
+            // Whether the email went out with its open pixel: what the send
+            // decided, since a person's country and the campaign's settings
+            // may read differently later. Null for an email that wasn't
+            // composed, or that an earlier version sent.
+            $table->boolean('opens_tracked')->nullable();
+            // Whether the driver that sent it hears back about deliveries,
+            // as it was set up then: sent is the last step of an email
+            // through one that doesn't.
+            $table->boolean('reads_back')->nullable();
+            // Since when whether the person read it can't be told: a mail
+            // app fetched the pixel on its own, or its page was opened.
+            $table->timestamp('reading_unknown_at')->nullable();
+        });
+
+        Schema::table('campaigns', function (Blueprint $table): void {
+            // When the open pixel of one of its emails first loaded for a
+            // reader or a mail app: proof that nothing in front of the app
+            // (a CDN's challenge, say) keeps every open out.
+            $table->timestamp('pixel_seen_at')->nullable();
+        });
+    }
+};

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Models;
 
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -14,6 +15,7 @@ use Illuminate\Support\Carbon;
 use Mozex\Campaigns\Database\Factories\KeptConsentFactory;
 use Mozex\Campaigns\Enums\ConsentBasis;
 use Mozex\Campaigns\Support\ConsentContext;
+use Mozex\Campaigns\Support\MissingRecords;
 
 /**
  * The consent context a record was created under while it couldn't join a
@@ -131,17 +133,12 @@ class KeptConsent extends Model
      * browser leave with the account. The model's table is read without its
      * global scopes; a soft-deleted record counts as gone only when asked,
      * as the sync command's orphan pass reads them, since a soft delete
-     * otherwise keeps what the account can come back to. Nothing goes for a
-     * model on another connection, or while its table holds no rows at all
-     * (a truncate, a restore under way).
-     *
-     * The kept rows are walked and their records looked up by key, never a
-     * delete over a subquery of the records' table, which MySQL would read
-     * under shared locks, holding up the app's own saves.
+     * otherwise keeps what the account can come back to. Nothing goes while
+     * MissingRecords can't tell.
      */
     public static function forgetOrphans(Model $model, ?string $listKey = null, bool $trashedAreGone = true): int
     {
-        if ($model->getConnection()->getName() !== (new self)->getConnection()->getName() || ! $model->newQueryWithoutScopes()->exists()) {
+        if (MissingRecords::unreadable($model) !== null) {
             return 0;
         }
 
@@ -151,16 +148,9 @@ class KeptConsent extends Model
             ->select(['id', 'subscribable_id'])
             ->where('subscribable_type', $model->getMorphClass())
             ->when($listKey !== null, fn (Builder $query): Builder => $query->where('list_key', $listKey))
+            ->when(MissingRecords::unsettledSince($model), fn (Builder $query, CarbonInterface $since): Builder => $query->where('created_at', '<', $since))
             ->chunkById(500, function (Collection $kept) use ($model, $trashedAreGone, &$deleted): void {
-                $records = $model->newQueryWithoutScopes()->whereIn($model->getQualifiedKeyName(), $kept->pluck('subscribable_id')->all());
-
-                // A model using SoftDeletes.
-                if ($trashedAreGone && method_exists($model, 'getQualifiedDeletedAtColumn')) {
-                    $records->whereNull($model->getQualifiedDeletedAtColumn());
-                }
-
-                $present = array_map('strval', $records->pluck($model->getKeyName())->all());
-                $gone = $kept->reject(fn (self $row): bool => in_array((string) $row->subscribable_id, $present, true))->modelKeys();
+                $gone = $kept->whereInStrict('subscribable_id', MissingRecords::among($model, $kept->pluck('subscribable_id')->all(), $trashedAreGone))->modelKeys();
 
                 $deleted += $gone === [] ? 0 : static::query()->whereKey($gone)->delete();
             });

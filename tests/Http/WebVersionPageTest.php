@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Http\Controllers\WebVersionController;
@@ -22,7 +23,8 @@ function everyRow(): array
     $rows = [];
 
     foreach (['campaigns', 'campaign_messages', 'campaign_test_sends', 'campaign_subscribers', 'campaign_consent_records', 'campaign_revisions'] as $table) {
-        $rows[$table] = DB::table($table)->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all();
+        // But for the note that its reading is unknown (looked()).
+        $rows[$table] = DB::table($table)->orderBy('id')->get()->map(fn (object $row): array => Arr::except((array) $row, $table === 'campaign_messages' ? ['reading_unknown_at', 'updated_at'] : []))->all();
     }
 
     return $rows;

@@ -87,6 +87,20 @@ it('blocks another domain\'s bounces and spam reports after a dry run, leaving i
         ->and($record->meta)->toMatchArray(['domain' => 'example.com', 'provider_list' => 'bounce', 'listed_at' => '2025-12-11T01:49:40+00:00']);
 })->with('databases');
 
+it('counts the addresses another domain\'s lists already blocked, so a second domain\'s numbers add up', function (): void {
+    suppressedSubscribers();
+    $first = importSuppressions('example.com', ['--force' => true]);
+    fakeDriver()->suppress(new Suppression('late@example.org', SuppressionType::Bounce));
+    $second = importSuppressions('example.net', ['--force' => true]);
+
+    expect($first)->toMatch('/Blocked or opted out already\s*\|\s*0\s/')
+        ->and($second)
+        ->toMatch('/Read\s*\|\s*5\s/')
+        ->toMatch('/Blocked\s*\|\s*1\s/')
+        ->toMatch('/Blocked or opted out already\s*\|\s*3\s/')
+        ->toMatch('/Problems \(see below\)\s*\|\s*1\s/');
+});
+
 it('opts out the marketing domain\'s own unsubscribes, and tries one address first', function (): void {
     suppressedSubscribers();
     $output = importSuppressions('news.example.com', ['--email' => 'unsubscribed@example.org', '--force' => true]);

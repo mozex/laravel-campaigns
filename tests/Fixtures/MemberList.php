@@ -15,7 +15,7 @@ class MemberList implements ListSource
         return 'Members';
     }
 
-    /** @return Builder<Member> */
+    /** @return Builder<covariant Member> */
     public function query(): Builder
     {
         return Member::query();

@@ -105,6 +105,12 @@ class OverviewTool extends CampaignsTool
                 'tiers' => $schema->object($tierCounts)->required()->description('Subscribed people by engagement tier.'),
             ])),
             'lists_total' => $schema->integer(),
+            'engagement' => $schema->object([
+                'engaged_days' => $schema->integer()->required(),
+                'active_days' => $schema->integer()->required(),
+                'sunset_months' => $schema->integer()->nullable()->required()->description('Null: time alone sunsets nobody.'),
+                'sunset_emails' => $schema->integer()->nullable()->required()->description('Null: ignored emails sunset nobody.'),
+            ])->description('What makes someone engaged, active or (anyone else) silent, and when a silent person is sunset: whichever of the two comes first.'),
             'campaigns' => $schema->array()->items($schema->object([
                 'uuid' => $schema->string()->required(),
                 'key' => $schema->string()->required(),

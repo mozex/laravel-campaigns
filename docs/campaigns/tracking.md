@@ -38,7 +38,7 @@ Mark the links whose clicks say nothing about the email, such as the social icon
 
 ## People and machines
 
-Only a person's open or click counts as engagement: it sets the email's `opened_at` or `clicked_at` and the subscriber's latest date, which decide engagement tiers and the 12-month sunset. Each hit is classified as it arrives, by its request alone:
+Only a person's open or click counts as engagement: it sets the email's `opened_at` or `clicked_at` and the subscriber's latest date, which decide engagement tiers and the [sunset](../lists-and-subscribers/engagement.md#the-sunset). Each hit is classified as it arrives, by its request alone:
 
 | The request | Counts as |
 |---|---|
@@ -54,6 +54,8 @@ Then, when the hit is applied a minute later, its timing is checked against when
 - an open within 5 seconds of arrival, or before it, is a machine's, whatever its user agent;
 - a click within 10 seconds of arrival, or before it, is a link scanner's;
 - a click within 3 seconds of a click on another link in the same email is a scanner opening every link.
+
+A mail app that fetches the images by itself may show the person that copy later, without loading the pixel again. So a machine's load says nothing about whether the email was read, unless it's a known scanner checking the email within 10 minutes of its arrival, and the [count of ignored emails](../lists-and-subscribers/engagement.md#counting-ignored-emails) leaves it out.
 
 A hit isn't classified by its IP address: Apple's prefetch leaves through networks shared with iCloud Private Relay, which carries real people's clicks too. Neither the IP nor the user agent is stored, only the class. An email records at most 30 hits a minute; past that the request is still answered. No sender catches every scanner, so expect some machine clicks to count.
 

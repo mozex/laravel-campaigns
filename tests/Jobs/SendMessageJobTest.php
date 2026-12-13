@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Mozex\Campaigns\Actions\PumpCampaignsAction;
 use Mozex\Campaigns\Enums\BlockReason;
@@ -23,6 +25,7 @@ use Mozex\Campaigns\Models\ProviderEvent;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
 use Mozex\Campaigns\Sending\Drivers\FakeDriver;
+use Mozex\Campaigns\Sending\Drivers\FakeSendOnlyDriver;
 use Mozex\Campaigns\Sending\OutgoingMessage;
 use Mozex\Campaigns\Sending\SendFailed;
 use Mozex\Campaigns\Sending\SendReceipt;
@@ -106,7 +109,7 @@ it('skips a message whose person can no longer get it', function (Closure $chang
     runJob($job);
 
     expect(fakeDriver()->sent())->toBe([])
-        ->and(CampaignMessage::query()->sole())
+        ->and(CampaignMessage::query()->where('campaign_id', $campaign->id)->sole())
         ->status->toBe(MessageStatus::Skipped)
         ->token_hash->toBeNull()
         ->tracking_token_hash->toBeNull();
@@ -114,6 +117,10 @@ it('skips a message whose person can no longer get it', function (Closure $chang
     'opted out' => [fn (Subscriber $subscriber) => $subscriber->update(['opted_out_at' => now()])],
     'blocked' => [fn (Subscriber $subscriber) => $subscriber->update(['blocked_at' => now(), 'blocked_reason' => BlockReason::Complaint])],
     'sunset' => [fn (Subscriber $subscriber) => $subscriber->update(['first_mailed_at' => now()->subMonths(13)])],
+    'sunset by the emails they ignored' => [function (Subscriber $subscriber): void {
+        config()->set('campaigns.engagement.sunset_emails', 2);
+        CampaignMessage::factory()->count(2)->for($subscriber)->state(['campaign_id' => Campaign::factory()->state(['pixel_seen_at' => now()])])->create(['status' => MessageStatus::Delivered, 'sent_at' => now()->subDays(10), 'delivered_at' => now()->subDays(10), 'opens_tracked' => true]);
+    }],
     'off its lists' => [fn (Subscriber $subscriber) => $subscriber->subscriptions()->delete()],
     'no longer subscribed on its lists' => [fn (Subscriber $subscriber) => $subscriber->subscriptions()->update(['status' => SubscriptionStatus::Unsubscribed])],
     'moved to another address' => [fn (Subscriber $subscriber) => $subscriber->update(['email' => 'moved@example.org'])],
@@ -262,6 +269,57 @@ it('marks a message sent that was taken for unknown while its send went on', fun
     expect(CampaignMessage::query()->sole())
         ->status->toBe(MessageStatus::Sent)
         ->failure_reason->toBeNull();
+});
+
+it('keeps whether the email went out with its pixel and whether its deliveries are reported, as it was when the service got it', function (Closure $arrange, ?bool $tracked, string $driver): void {
+    useDatabase($driver);
+    $campaign = sendingCampaign(1);
+    [$job] = claimedJobs();
+    $arrange($campaign, $job);
+
+    runJob($job);
+
+    // What may change later: the campaign's record and the person's country.
+    Subscriber::query()->update(['country' => 'FR']);
+
+    expect(CampaignMessage::query()->sole())
+        ->opens_tracked->toBe($tracked)
+        ->reads_back->toBe($tracked === null ? null : ! app(DriverManager::class)->get('fake') instanceof FakeSendOnlyDriver);
+
+    foreach (app(DriverManager::class)->get('fake')->sent() as $sent) {
+        expect(str_contains($sent->html, '/campaigns/o/'))->toBe($tracked);
+    }
+})->with([
+    'tracked' => [fn () => null, true],
+    'a driver that reads nothing back' => [fn () => app(DriverManager::class)->swap('fake', new FakeSendOnlyDriver), true],
+    'a campaign that tracks no opens' => [fn (Campaign $campaign) => $campaign->update(['track_opens' => false]), false],
+    'a person where a pixel needs consent' => [fn () => Subscriber::query()->update(['country' => 'FR']), false],
+    'an unclear answer, the email perhaps sent' => [fn () => fakeDriver()->failNext(new SendFailed(SendFailure::Unclear, 'Timed out')), true],
+    'a job taken for dead during its send' => [function (Campaign $campaign, SendMessageJob $job): void {
+        app(DriverManager::class)->swap('fake', new class($job) extends FakeDriver
+        {
+            public function __construct(protected SendMessageJob $job) {}
+
+            public function send(OutgoingMessage $message): SendReceipt
+            {
+                $this->job->failed();
+
+                return parent::send($message);
+            }
+        });
+    }, true],
+    'nothing taken, so it waits again' => [fn () => fakeDriver()->failNext(new SendFailed(SendFailure::NotAccepted, 'Rate limited', 429)), null],
+])->with('databases');
+
+it('sends nothing and loses nothing while the migration the send needs hasn\'t run', function (): void {
+    sendingCampaign(1);
+    [$job] = claimedJobs();
+    Schema::dropColumns('campaign_messages', ['opens_tracked', 'reads_back']);
+
+    expect(fn () => runJob($job))->toThrow(QueryException::class)
+        ->and(fn () => $job->failed())->toThrow(QueryException::class)
+        ->and(fakeDriver()->sent())->toBe([])
+        ->and(CampaignMessage::query()->sole()->status)->toBe(MessageStatus::Queued);
 });
 
 it('keeps the provider\'s id on a message its events moved on before its send job finished', function (): void {

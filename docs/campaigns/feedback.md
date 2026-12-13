@@ -102,4 +102,13 @@ It reads the logs through the driver that sent each email, so a switch of driver
 
 Each link has three counts. `people` is the number of emails with a person's click on it, and the links are ranked by it, so compare links by `people`. `human` and `machine` count every click, repeat clicks included. `human` also counts a mail app fetching a clicked link a second time: Gmail can do this from Google's network a couple of seconds after the click, with a browser's user agent, and then one Gmail reader's click shows as two `human` clicks and one person. The same goes for the campaign's `clicks`: its `people` are the emails clicked, its `human` and `machine` every click.
 
+### By custom field
+
+Name one of your subscribers' custom fields in `custom_field`, and the report adds `by_custom_field`: a row with the same counts for each value people hold, such as each `plan`, so you can see which group opened and which complained.
+
+- The 20 values the most emails went to are shown, each as it's stored (`true`, `"true"` and `1` are three values), with `values_total` for how many there are and `other_values` for the rest together.
+- `without` counts the people who don't have the field, and `gone` the emails whose person has left since. With them, the rows add up to the campaign's messages.
+- It's worked out each time it's read, from the values people hold now, for a campaign still sending, a finished one and one whose report is kept alike. A kept report's other numbers stopped moving, so a late open can show here and not there.
+- A field with more than 10,000 values among the campaign's people (an order number, a date of birth) is refused.
+
 Pruning deletes events older than `campaigns.event_retention_days` (180). A finished campaign's report is kept on the campaign first, so it survives its events; a campaign still sending or paused keeps its events until it's done.

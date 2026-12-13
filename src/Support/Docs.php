@@ -30,6 +30,8 @@ class Docs
 
     public const EVENTS = 'reference/events.md';
 
+    public const ENGAGEMENT = 'lists-and-subscribers/engagement.md';
+
     /**
      * A page's address.
      */

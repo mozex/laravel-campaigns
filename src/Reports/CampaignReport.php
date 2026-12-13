@@ -12,6 +12,8 @@ use Mozex\Campaigns\Actions\FreezeCampaignAction;
 use Mozex\Campaigns\Actions\PumpCampaignsAction;
 use Mozex\Campaigns\Actions\RecordFeedbackAction;
 use Mozex\Campaigns\Actions\UnsubscribeAction;
+use Mozex\Campaigns\Audiences\SubscriberFilters;
+use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Content\Tracking;
 use Mozex\Campaigns\Enums\ConsentAction;
 use Mozex\Campaigns\Enums\DeliveryFailure;
@@ -65,6 +67,12 @@ class CampaignReport
      * Messages and events read at a time.
      */
     public const CHUNK = 1000;
+
+    /**
+     * The most different values a breakdown by custom field counts, all held
+     * at once: a field with more names people (an id, a date), not groups.
+     */
+    public const FIELD_VALUES = 10000;
 
     /**
      * Where a message's address is gone with its person.
@@ -260,6 +268,83 @@ class CampaignReport
             'timeline' => $timeline,
             'computed_at' => now()->toIso8601String(),
             'frozen_at' => null,
+        ];
+    }
+
+    /**
+     * The campaign's messages by what their people hold in one custom field:
+     * each value a row of its own, as it is stored (the text "1" isn't the
+     * number 1), then the people without the field (or with null in it) and
+     * the messages whose person has left, so the rows add up to the
+     * campaign's messages.
+     *
+     * Worked out from the messages each time, never kept with the report:
+     * messages outlast the events a report is frozen for, so it reads the
+     * same for a running campaign, a finished one and one with its report
+     * frozen. The values are the people's now, not as they stood at the
+     * start.
+     *
+     * @return array{field: string, values: list<array<string, mixed>>, without: array<string, int>, gone: array<string, int>}
+     *
+     * @throws CampaignsException for a name no custom field can have, or a field with more than FIELD_VALUES values
+     */
+    public static function byCustomField(Campaign $campaign, string $field): array
+    {
+        if (preg_match(SubscriberFilters::CUSTOM_FIELD_NAME, $field) !== 1) {
+            throw CampaignsException::invalidValue('custom field names', 'are letters, digits and underscores, starting with a letter or an underscore');
+        }
+
+        $values = [];
+        $without = $gone = static::ROW;
+
+        $messages = CampaignMessage::query()
+            ->where('campaign_id', $campaign->id)
+            ->toBase()
+            ->leftJoin('campaign_subscribers', 'campaign_subscribers.id', '=', 'campaign_messages.subscriber_id')
+            ->select([
+                'campaign_messages.id', 'campaign_messages.status', 'campaign_messages.sent_at', 'campaign_messages.opened_at', 'campaign_messages.clicked_at',
+                'campaign_messages.unsubscribed_at', 'campaign_messages.complained_at', 'campaign_messages.failure_reason',
+                'campaign_subscribers.id as person', 'campaign_subscribers.custom_fields',
+            ])
+            ->lazyById(static::CHUNK, 'campaign_messages.id', 'id');
+
+        foreach ($messages as $message) {
+            $row = static::row($message);
+
+            if ($message->person === null) {
+                static::add($gone, $row);
+
+                continue;
+            }
+
+            $fields = is_string($message->custom_fields) ? json_decode($message->custom_fields, true) : null;
+            $value = is_array($fields) ? ($fields[$field] ?? null) : null;
+
+            if ($value === null) {
+                static::add($without, $row);
+
+                continue;
+            }
+
+            // As JSON, which keeps true, "true" and 1 apart as array keys.
+            $key = json_encode($value, JSON_THROW_ON_ERROR);
+
+            if (! isset($values[$key])) {
+                if (count($values) >= static::FIELD_VALUES) {
+                    throw CampaignsException::tooManyFieldValues($field, static::FIELD_VALUES);
+                }
+
+                $values[$key] = ['value' => is_scalar($value) ? $value : $key, 'counts' => static::ROW];
+            }
+
+            static::add($values[$key]['counts'], $row);
+        }
+
+        return [
+            'field' => $field,
+            'values' => array_map(fn (array $group): array => ['value' => $group['value'], ...$group['counts']], array_values($values)),
+            'without' => $without,
+            'gone' => $gone,
         ];
     }
 

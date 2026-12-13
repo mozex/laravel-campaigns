@@ -173,7 +173,7 @@ it('asks for a driver\'s abilities only through the driver manager', function ()
 });
 
 it('points every note at a page the docs hold', function (): void {
-    $pages = [Docs::AGENTS, Docs::CHECKS, Docs::FEEDBACK, Docs::EVENTS, MailgunDriver::PAGE, ...array_filter(array_map(fn (string $name): ?string => app(DriverManager::class)->page($name), app(DriverManager::class)->names()))];
+    $pages = [Docs::AGENTS, Docs::CHECKS, Docs::FEEDBACK, Docs::EVENTS, Docs::ENGAGEMENT, MailgunDriver::PAGE, ...array_filter(array_map(fn (string $name): ?string => app(DriverManager::class)->page($name), app(DriverManager::class)->names()))];
 
     foreach ($pages as $page) {
         expect(__DIR__.'/../../../docs/'.$page)->toBeFile();

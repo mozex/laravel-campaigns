@@ -26,7 +26,7 @@ use Mozex\Campaigns\Support\ShownText;
 
 #[Name('preview_audience')]
 #[Title('Preview an audience')]
-#[Description('Who a campaign would reach, in counts only, never addresses: a campaign\'s own lists and audience, or lists and an audience not saved anywhere yet. recipients is the number a start freezes and asks to be confirmed; the dropped (blocked, then opted out, then sunset, never overlapping) and the recipients add up to the targeted. Broken down by list, language, engagement tier and mailbox provider.')]
+#[Description('Who a campaign would reach, in counts only, never addresses: a campaign\'s own lists and audience, or lists and an audience not saved anywhere yet. recipients is the number a start freezes and asks to be confirmed; the dropped (blocked, then opted out, then sunset, never overlapping) and the recipients add up to the targeted, with the sunset split by why (time, or emails ignored). Broken down by list, language, engagement tier and mailbox provider.')]
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
@@ -65,6 +65,10 @@ class PreviewAudienceTool extends CampaignsTool
                 'opted_out' => $schema->integer()->required(),
                 'sunset' => $schema->integer()->required(),
             ]),
+            'sunset_by' => $schema->object([
+                'time' => $schema->integer()->required()->description('Silent for the app\'s sunset_months.'),
+                'ignored_emails' => $schema->integer()->required()->description('Silent, and ignored its sunset_emails campaign emails before that: 0 while that isn\'t set.'),
+            ])->description('The dropped sunset, by why.'),
             'by_list' => $schema->object()->description('Recipients by list key (one on two lists counts in each), the '.static::BREAKDOWN_LIMIT.' largest.'),
             'by_list_total' => $schema->integer()->description('How many lists the breakdown has in all.'),
             'by_locale' => $schema->object()->description('Recipients by language ("none" for none set), the '.static::BREAKDOWN_LIMIT.' largest.'),

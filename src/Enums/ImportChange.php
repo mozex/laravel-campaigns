@@ -25,6 +25,9 @@ enum ImportChange: string
 
     case OptedOut = 'opted_out';
 
+    /** The block or opt-out it brought was on record already. */
+    case AlreadySuppressed = 'already_suppressed';
+
     /**
      * The address is kept only so it is never mailed (a person who left, or
      * a block or opt-out brought in with no list), so the import added
@@ -44,6 +47,7 @@ enum ImportChange: string
             self::AlreadyOnList => 'Already on the list',
             self::Blocked => 'Blocked',
             self::OptedOut => 'Opted out',
+            self::AlreadySuppressed => 'Blocked or opted out already',
             self::KeptSuppressed => 'Kept only as suppressed, nothing added',
             self::NotFound => 'Not found, and no list to add it to',
         };

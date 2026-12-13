@@ -308,6 +308,7 @@ it('leaves an address kept only for its suppression as it is, a person who left 
     ], $list);
 
     expect(importCounts($result))->toBe(['opted_out' => 1, 'kept_suppressed' => 2])
+        // The second row's block was on record, its opt-out wasn't.
         ->and($result->suppressed)->toBe(2)
         ->and(Subscriber::findByEmail('left@example.com'))
         ->name->toBeNull()

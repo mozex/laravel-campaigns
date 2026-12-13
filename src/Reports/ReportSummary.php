@@ -55,6 +55,41 @@ class ReportSummary
     }
 
     /**
+     * A breakdown by custom field (CampaignReport::byCustomField()) as the
+     * answer shows it: the values most emails went to, the rest added into
+     * one row, so the rows still add up.
+     *
+     * @param  array{field: string, values: list<array<string, mixed>>, without: array<string, int>, gone: array<string, int>}  $breakdown
+     * @return array<string, mixed>
+     */
+    public static function customField(array $breakdown): array
+    {
+        $values = $breakdown['values'];
+
+        usort($values, fn (array $a, array $b): int => [$b['messages'], json_encode($a['value'])] <=> [$a['messages'], json_encode($b['value'])]);
+
+        $others = array_fill_keys(array_keys($breakdown['without']), 0);
+
+        foreach (array_slice($values, static::BREAKDOWN) as $row) {
+            foreach ($others as $count => $total) {
+                $others[$count] = $total + $row[$count];
+            }
+        }
+
+        return [
+            'field' => $breakdown['field'],
+            'values' => array_map(fn (array $row): array => [
+                ...$row,
+                'value' => is_string($row['value']) ? ShownText::of($row['value'], SubscriberSummary::FIELD_LENGTH) : $row['value'],
+            ], array_slice($values, 0, static::BREAKDOWN)),
+            'values_total' => count($values),
+            'other_values' => $others,
+            'without' => $breakdown['without'],
+            'gone' => $breakdown['gone'],
+        ];
+    }
+
+    /**
      * A breakdown's largest rows by messages (then by name), with how many
      * there are.
      *

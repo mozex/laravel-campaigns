@@ -48,4 +48,4 @@ Whatever an audience says, a campaign never mails someone opted out, blocked, or
 
 ## Previewing
 
-`preview_audience` counts who a campaign would reach before anything is saved or started: the recipients, who was dropped and why (blocked, then opted out, then sunset, so the reasons add up), and the breakdown by list, language, engagement tier and mailbox provider. The preview, the start's count and the freeze run one query, so the number the person approves is the number frozen.
+`preview_audience` counts who a campaign would reach before anything is saved or started: the recipients, who was dropped and why (blocked, then opted out, then sunset, so the reasons add up), how many of the sunset are there for time and how many for emails they ignored (`sunset_by`), and the breakdown by list, language, engagement tier and mailbox provider. The preview, the start's count and the freeze run one query, so the number the person approves is the number frozen.

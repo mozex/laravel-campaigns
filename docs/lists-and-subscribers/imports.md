@@ -70,7 +70,7 @@ $this->line(json_encode($result->toArray(), JSON_PRETTY_PRINT));
 - `only` imports one address, to try the run on one contact first.
 - `firstRow` is the number of the first row you pass, for a later part of a file, so problems keep the file's row numbers.
 
-The result counts each change (`created`, `updated`, `joined`, `already_on_list`, `blocked`, `opted_out`, `kept_suppressed`, `not_found`) and lists problems by row number, never by address, since an agent's chat may show them. `never_mailed` counts the imported addresses that end opted out or blocked, those that already were included. `suppressions_lost` counts the rows whose opt-out or block couldn't be recorded because their address, or their `opted_out` or `blocked` value, can't be read: fix those rows and import them again.
+The result counts each change (`created`, `updated`, `joined`, `already_on_list`, `blocked`, `opted_out`, `already_suppressed`, `kept_suppressed`, `not_found`) and lists problems by row number, never by address, since an agent's chat may show them. `never_mailed` counts the imported addresses that end opted out or blocked, those that already were included. `suppressions_lost` counts the rows whose opt-out or block couldn't be recorded because their address, or their `opted_out` or `blocked` value, can't be read: fix those rows and import them again.
 
 Addresses are trimmed and lower-cased as your subscribers' are, and an import also takes them out of one surrounding pair of angle brackets (`<ana@example.com>`), as some exports write them. An export that lists an address more than once counts it once: its first row imports it, and a later row only adds an opt-out or block the first lacked. To match an export's values against your subscribers in your own code, `ImportContactsAction::address()` returns the address an import would store, or `null` for one that can't be mailed; for a sign-up's input, `Mozex\Campaigns\Support\EmailAddress::normalize()` does the same without taking brackets off.
 
@@ -80,7 +80,7 @@ Run the import in this order:
 
 1. Sync your dynamic lists (`php artisan campaigns:sync-list <key>`), so every record of yours already has a subscriber. A run with `list: null` only adds to subscribers that exist: a row that carries only engagement for an address nobody has is `not_found`, and its dates are dropped.
 2. Run once with `list: null` (`campaigns:import` without `--list`) for the addresses that belong to your records, and for every opt-out and block the old service holds, whoever they belong to.
-3. Run once for each static list, with the contacts that aren't records of yours. Create the list first (`--create-list`, `create_list` or `CreateListAction`): `CampaignList::forKey()` finds only a list that exists. An empty list does no harm, and you can archive one you end up not needing.
+3. Run once for each static list, with the contacts that aren't records of yours. Create the list first (`--create-list`, `create_list` or `CreateListAction`): `CampaignList::forKey()` throws for a list that doesn't exist (`CampaignList::firstWhere('key', 'newsletter')` answers `null`). An empty list does no harm, and you can archive one you end up not needing.
 
 Don't wrap an import or its dry run in a transaction of your own. Each row then runs as a savepoint inside yours, so nothing commits until your transaction does, and every row's locks stay held until then.
 
@@ -88,7 +88,7 @@ Import at fixed points, never on a schedule. Each run applies again every opt-ou
 
 ### When the old service first mailed someone
 
-Give `firstMailedAt` (`first_mailed_at` in a row or a CSV) when the export says when the old service first mailed an address, or when it added the contact and started mailing it. The [sunset](./engagement.md#the-sunset) then counts that history: someone the old service mailed for longer than `sunset_months` with no open, click or activity since is sunset from your first campaign. Without it, the sunset's clock starts at your app's own first email. An imported date only ever moves it earlier.
+Give `firstMailedAt` (`first_mailed_at` in a row or a CSV) when the export says when the old service first mailed an address, or when it added the contact and started mailing it. The [sunset](./engagement.md#the-sunset) by time then counts that history: someone the old service mailed for longer than `sunset_months` with no open, click or activity since is sunset from your first campaign. Without it, the sunset's clock starts at your app's own first email. An imported date only ever moves it earlier.
 
 A contact on a static list who's sunset this way gets no more campaigns, so they can't open one to come back: only `Campaigns::recordActivity()`, the person's own sign-up or double opt-in confirmation, or a later import with a newer engagement date brings them back. Your own records come back the next time the app records their activity.
 

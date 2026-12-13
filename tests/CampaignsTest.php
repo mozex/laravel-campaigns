@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Validation\ValidationException;
@@ -92,6 +93,28 @@ it('turns a named audience into its subscribers, from the app\'s records or from
         ->and(array_keys(Campaigns::audiences()))->toBe(['in-country', 'recent-contacts'])
         ->and(array_keys(Campaigns::audience('in-country')->parameters(new JsonSchemaTypeFactory)))->toBe(['country']);
 })->with('databases');
+
+it('refuses a named audience over a model in another database, and takes another connection to the same one', function (): void {
+    config()->set('campaigns.audiences', ['in-country' => MembersInCountry::class]);
+    config()->set('database.connections.reporting', ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']);
+    config()->set('database.connections.shop', ['driver' => 'sqlite', 'database' => 'file:shop?mode=memory', 'prefix' => '']);
+    $member = Member::query()->create(['email' => 'ana@example.com', 'country' => 'ES']);
+    $through = fn (string $connection): Audience => new class($connection) extends MembersInCountry
+    {
+        public function __construct(protected string $connection) {}
+
+        public function query(array $parameters): Builder
+        {
+            return Member::on($this->connection)->where('country', 'ES');
+        }
+    };
+
+    app()->instance(MembersInCountry::class, $through('reporting'));
+    expect(Campaigns::audienceSubscribers('in-country', ['country' => 'ES'])->pluck('subscribable_id')->all())->toEqual([$member->id]);
+
+    app()->instance(MembersInCountry::class, $through('shop'));
+    expect(fn () => Campaigns::audienceSubscribers('in-country', ['country' => 'ES']))->toThrow(CampaignsException::class, 'reads a model in another database');
+});
 
 it('reads an app\'s resource a page at a time', function (): void {
     config()->set('campaigns.resources', ['members' => MemberDirectory::class]);

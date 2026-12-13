@@ -22,10 +22,11 @@ use Mozex\Campaigns\Mcp\Schemas;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Reports\CampaignReport;
 use Mozex\Campaigns\Reports\ReportSummary;
+use Mozex\Campaigns\Reports\SubscriberSummary;
 
 #[Name('get_campaign_report')]
 #[Title('Get a campaign\'s report')]
-#[Description('A campaign\'s numbers, in counts only: its messages by status; its sends (emails the provider took), deliveries, failures by kind, hard bounces, spam reports and unsubscribes (by how they came); the people who opened and clicked, with every open and click by people and by machines (Apple\'s privacy opens, link scanners, and anything that opened or clicked as the email arrived), and per link the email tracks the people who clicked it beside its raw clicks, a link nobody clicked at 0; rates (bounces, spam reports and unsubscribes per send, as the stop-loss measures them; opens and clicks per delivery, machines left out, or per sent email for a driver that reads nothing back, as their basis says); the same by list, language, engagement tier (as it stood at the start) and mailbox provider; a timeline by day in the app\'s timezone; how often it paused, the pauses the package made itself counted apart; and the queue now. It is worked out when read, so it keeps moving after the campaign completes (late bounces, opens, the reconciler), and is kept once events are pruned. The '.ReportSummary::LINKS.' links the most people clicked (then the rest by address), the '.ReportSummary::BREAKDOWN.' largest lists and languages and the latest '.ReportSummary::DAYS.' days are shown, each with its total.')]
+#[Description('A campaign\'s numbers, in counts only: its messages by status; its sends (emails the provider took), deliveries, failures by kind, hard bounces, spam reports and unsubscribes (by how they came); the people who opened and clicked, with every open and click by people and by machines (Apple\'s privacy opens, link scanners, and anything that opened or clicked as the email arrived), and per link the email tracks the people who clicked it beside its raw clicks, a link nobody clicked at 0; rates (bounces, spam reports and unsubscribes per send, as the stop-loss measures them; opens and clicks per delivery, machines left out, or per sent email for a driver that reads nothing back, as their basis says); the same by list, language, engagement tier (as it stood at the start) and mailbox provider, and by one custom field when custom_field names it; a timeline by day in the app\'s timezone; how often it paused, the pauses the package made itself counted apart; and the queue now. It is worked out when read, so it keeps moving after the campaign completes (late bounces, opens, the reconciler), and is kept once events are pruned. The '.ReportSummary::LINKS.' links the most people clicked (then the rest by address), the '.ReportSummary::BREAKDOWN.' largest lists and languages and the latest '.ReportSummary::DAYS.' days are shown, each with its total.')]
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
@@ -36,6 +37,7 @@ class GetCampaignReportTool extends CampaignsTool
     {
         return [
             'key' => $schema->string()->required()->description('The campaign\'s key.'),
+            'custom_field' => $schema->string()->description('A custom field\'s name, to break the campaign down by what its people hold in it (by_custom_field).'),
         ];
     }
 
@@ -126,6 +128,17 @@ class GetCampaignReportTool extends CampaignsTool
             'locales_total' => $schema->integer(),
             'by_tier' => $schema->object($keyed(array_column(EngagementTier::cases(), 'value'))),
             'by_provider' => $schema->object($keyed([...array_column(MailboxProvider::cases(), 'value'), CampaignReport::UNKNOWN_PROVIDER])),
+            'by_custom_field' => $schema->object([
+                'field' => $schema->string()->required(),
+                'values' => $schema->array()->items($schema->object([
+                    'value' => $schema->union(['string', 'number', 'boolean'])->required()->description('As it is stored, so a custom_fields filter takes it as it is; text cut to '.SubscriberSummary::FIELD_LENGTH.' characters.'),
+                    ...$row(),
+                ]))->required()->description('The '.ReportSummary::BREAKDOWN.' values the most emails went to, the largest first.'),
+                'values_total' => $schema->integer()->required(),
+                'other_values' => $schema->object($row())->required()->description('The values not shown, together.'),
+                'without' => $schema->object($row())->required()->description('People without the field, or with null in it: everyone, for a name nobody has.'),
+                'gone' => $schema->object($row())->required()->description('Emails whose person has left since, with their fields.'),
+            ])->description('Only with custom_field: the emails by the value their people hold in it now, worked out at each read, a frozen report included. The rows add up to the campaign\'s messages.'),
             'timeline' => $schema->object()->description('By day (the app\'s timezone), the latest '.ReportSummary::DAYS.': what was sent, delivered, failed, bounced hard, opened, clicked, reported as spam and unsubscribed that day.'),
             'days_total' => $schema->integer(),
             'computed_at' => $schema->string()->nullable(),
@@ -139,8 +152,15 @@ class GetCampaignReportTool extends CampaignsTool
     {
         $input = $request->validate([
             'key' => ['required', 'string'],
+            'custom_field' => ['nullable', 'string'],
         ]);
 
-        return Response::structured(ReportSummary::of(CampaignReport::for(Campaign::forKey($input['key']))));
+        $campaign = Campaign::forKey($input['key']);
+        $field = $input['custom_field'] ?? null;
+
+        // First, since a field it can't break down by is refused.
+        $breakdown = $field === null ? [] : ['by_custom_field' => ReportSummary::customField(CampaignReport::byCustomField($campaign, $field))];
+
+        return Response::structured([...ReportSummary::of(CampaignReport::for($campaign)), ...$breakdown]);
     }
 }

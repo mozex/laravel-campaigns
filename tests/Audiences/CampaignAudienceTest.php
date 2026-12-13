@@ -53,6 +53,7 @@ describe('the audience', function (): void {
             'recipients' => 4,
             'targeted' => 7,
             'dropped' => ['blocked' => 1, 'opted_out' => 1, 'sunset' => 1],
+            'sunset_by' => ['time' => 1, 'ignored_emails' => 0],
             'by_list' => $byList,
             'by_locale' => ['en' => 1, 'fr' => 2, 'none' => 1],
             'by_tier' => ['engaged' => 1, 'active' => 1, 'silent' => 2],

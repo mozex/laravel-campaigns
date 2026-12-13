@@ -21,6 +21,7 @@ use Mozex\Campaigns\Lists\SyncResult;
 use Mozex\Campaigns\Models\KeptConsent;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Support\DatabaseErrors;
+use Mozex\Campaigns\Support\MissingRecords;
 use PDOException;
 use Throwable;
 
@@ -143,42 +144,34 @@ class SyncListCommand extends Command
      * query-builder delete, a database cascade, a mass prune), which the
      * observer never heard of: left alone they would still be mailed. A
      * soft-deleted record counts as gone, as its delete event treats it.
-     * The table is read without the model's global scopes, so a scope that
-     * hides records (a tenant, say) never makes their people look orphaned.
+     * The records are looked up on the model's own connection, which may be
+     * another database (MissingRecords).
      */
     protected function forgetOrphans(Model $model, ForgetSubscriberAction $forget, bool $dryRun): int
     {
-        $connection = (new Subscriber)->getConnection();
+        $unreadable = MissingRecords::unreadable($model);
 
-        // The records' subquery runs on the subscribers' connection: a model
-        // on another one would be looked for in the wrong database, and
-        // every subscriber would look orphaned.
-        if ($model->getConnection()->getName() !== $connection->getName()) {
-            return 0;
-        }
-
-        // Forgetting can't be undone: a table with no rows at all (a
-        // truncate, a restore under way) would make everyone look orphaned.
-        if (! $model->newQueryWithoutScopes()->exists()) {
-            $this->warn("The {$model->getTable()} table holds no records, so no subscriber was forgotten.");
+        if ($unreadable !== null) {
+            $this->warn("{$unreadable}, so no subscriber was forgotten.");
 
             return 0;
         }
 
-        $records = $model->newQueryWithoutScopes()->select($model->getQualifiedKeyName());
-
-        // A model using SoftDeletes.
-        if (method_exists($model, 'getQualifiedDeletedAtColumn')) {
-            $records->whereNull($model->getQualifiedDeletedAtColumn());
-        }
-
-        $forgotten = 0;
+        $unsettled = MissingRecords::unsettledSince($model);
+        $forgotten = $left = 0;
 
         Subscriber::query()
             ->where('subscribable_type', $model->getMorphClass())
-            ->whereNotIn('subscribable_id', $records)
-            ->chunkById(500, function (Collection $orphans) use ($forget, $dryRun, &$forgotten): void {
-                foreach ($orphans as $orphan) {
+            ->chunkById(500, function (Collection $subscribers) use ($model, $forget, $dryRun, $unsettled, &$forgotten, &$left): void {
+                $gone = MissingRecords::among($model, $subscribers->pluck('subscribable_id')->all());
+
+                foreach ($subscribers->whereInStrict('subscribable_id', $gone) as $orphan) {
+                    if ($unsettled !== null && $orphan->updated_at?->greaterThanOrEqualTo($unsettled)) {
+                        $left++;
+
+                        continue;
+                    }
+
                     $this->inTransaction(function () use ($forget, $orphan): void {
                         $forget->execute($orphan);
                     }, $dryRun);
@@ -186,6 +179,10 @@ class SyncListCommand extends Command
                     $forgotten++;
                 }
             });
+
+        if ($left > 0) {
+            $this->warn("{$left} more changed in the last ".MissingRecords::SETTLE_MINUTES.' minutes, so they were left: their record may still be being made in its own database. Run it again later.');
+        }
 
         return $forgotten;
     }

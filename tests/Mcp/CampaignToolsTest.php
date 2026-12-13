@@ -385,6 +385,7 @@ describe('audiences', function (): void {
             'recipients' => 1,
             'targeted' => 2,
             'dropped' => ['blocked' => 0, 'opted_out' => 1, 'sunset' => 0],
+            'sunset_by' => ['time' => 0, 'ignored_emails' => 0],
             'by_list' => ['buyers' => 1, 'readers' => 1],
             'by_list_total' => 2,
             'by_locale' => ['en' => 1],

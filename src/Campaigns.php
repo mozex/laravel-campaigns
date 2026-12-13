@@ -7,6 +7,7 @@ namespace Mozex\Campaigns;
 use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Validator;
@@ -203,6 +204,7 @@ class Campaigns
      * @return Builder<Subscriber>
      *
      * @throws ValidationException for parameters its rules refuse
+     * @throws CampaignsException for an audience over a model in another database
      */
     public function audienceSubscribers(string $key, array $parameters = []): Builder
     {
@@ -214,9 +216,27 @@ class Campaigns
             return Subscriber::query()->whereIn('id', $query->select($model->getQualifiedKeyName()));
         }
 
+        // The audience runs as a subquery beside the subscribers: in another
+        // database it would find no such table, or one of the same name
+        // holding other people.
+        if (! static::sharesDatabase($model->getConnection(), (new Subscriber)->getConnection())) {
+            throw CampaignsException::audienceInAnotherDatabase($key);
+        }
+
         return Subscriber::query()
             ->where('subscribable_type', $model->getMorphClass())
             ->whereIn('subscribable_id', $query->select($model->getQualifiedKeyName()));
+    }
+
+    /**
+     * Whether two connections read the same database, under one name or two
+     * (an app may name a connection for reporting, say).
+     */
+    protected static function sharesDatabase(Connection $one, Connection $other): bool
+    {
+        $database = fn (Connection $connection): array => [$connection->getDriverName(), $connection->getConfig('host'), $connection->getConfig('port'), $connection->getDatabaseName()];
+
+        return $one->getName() === $other->getName() || $database($one) === $database($other);
     }
 
     /**

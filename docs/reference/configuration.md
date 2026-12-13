@@ -36,7 +36,7 @@ weight: 1
 | `alerts.queue_minutes` | | `15` | how long the campaigns queue's oldest job may wait before the alert address is mailed about it; `null` turns that alert off |
 | `pages.logo`, `pages.stylesheet`, `pages.accent`, `pages.home_url` | `CAMPAIGNS_PAGES_LOGO`, `CAMPAIGNS_PAGES_STYLESHEET`, `CAMPAIGNS_PAGES_ACCENT`, `CAMPAIGNS_PAGES_HOME_URL` | none | your app's look on the package's pages ([The pages](../lists-and-subscribers/subscriptions.md#the-pages)) |
 | `test_addresses` | `CAMPAIGNS_TEST_ADDRESSES` | none | addresses test emails may go to, comma-separated; an agent can add up to 10 more with `add_test_address` |
-| `locale` | `CAMPAIGNS_LOCALE` | `app.locale` | the language every email must have |
+| `locale` | `CAMPAIGNS_LOCALE` | `app.locale` | the language every email must have, and the one the pages use for someone whose language the package has no strings in |
 | `utm.source`, `utm.medium`, `utm.hosts` | | `newsletter`, `email`, your app's hosts | the UTM tags added to links to your own sites when a campaign starts |
 
 ## Files and checks
@@ -69,6 +69,7 @@ weight: 1
 | `activity.sign_ins` | `true` | a person signing in to your app counts as activity, when their model feeds a dynamic list ([Engagement](../lists-and-subscribers/engagement.md)) |
 | `engagement.engaged_days`, `active_days` | `90`, `365` | how recently someone must have opened, clicked or been active to count as engaged or active |
 | `engagement.sunset_months` | `12` | how long an address may stay silent before it's no longer mailed; `null` never stops one |
+| `engagement.sunset_emails` | `null` | how many campaign emails a silent person may ignore before they're no longer mailed, whichever of the two comes first; a whole number above 0 ([3 is a good start](../lists-and-subscribers/engagement.md#counting-ignored-emails)) |
 
 ## Running
 

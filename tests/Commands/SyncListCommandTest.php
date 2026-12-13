@@ -14,6 +14,8 @@ use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\Subscription;
 use Mozex\Campaigns\Support\ConsentContext;
 use Mozex\Campaigns\Tests\Fixtures\Member;
+use Mozex\Campaigns\Tests\Fixtures\ShopCustomer;
+use Mozex\Campaigns\Tests\Fixtures\ShopCustomerList;
 
 /**
  * Members as they were before the app installed the package: made a day
@@ -127,6 +129,44 @@ it('forgets nobody while the records\' table is empty, which looks like everyone
         ->and(Subscriber::findByEmail('kept@example.com')?->subscribable_type)->not->toBeNull()
         ->and($member->exists)->toBeTrue();
 });
+
+it('forgets the people gone from a source on another database, and nobody while that can\'t be read', function (string $driver): void {
+    useDatabase($driver);
+    ShopCustomer::connectShop();
+    config()->set('campaigns.list_sources.customers', ShopCustomerList::class);
+    $sync = function (): string {
+        Artisan::call('campaigns:sync-list', ['list' => 'customers', '--force' => true]);
+
+        return Artisan::output();
+    };
+    [$kept, $gone] = array_map(fn (string $name): ShopCustomer => ShopCustomer::query()->create(['email' => "{$name}@example.com"]), ['kept', 'gone']);
+    // A member of the app's own with the same key as the customer who stays,
+    // and none with the key of the one who goes.
+    $member = Member::query()->create(['email' => 'member@example.com']);
+
+    ShopCustomer::query()->whereKey($gone->id)->toBase()->delete();
+    // Changed a moment ago: its account may still be being made there, in a
+    // transaction of its own.
+    $tooSoon = $sync();
+
+    expect($tooSoon)->toMatch('/Forgotten: their record is gone\s*\|\s*0\s/')
+        ->toContain('1 more changed in the last 10 minutes, so they were left')
+        ->and(Subscriber::findByEmail('gone@example.com'))->not->toBeNull();
+
+    $this->travel(11)->minutes();
+    $output = $sync();
+
+    expect($output)->not->toContain('so they were left')->toMatch('/Forgotten: their record is gone\s*\|\s*1\s/')
+        ->and(Subscriber::findByEmail('gone@example.com'))->toBeNull()
+        ->and(Subscriber::findFor($kept))->not->toBeNull()
+        ->and(Subscriber::findFor($member))->not->toBeNull()
+        ->and($member->id)->toBe($kept->id);
+
+    DB::connection('shop')->table('customers')->delete();
+
+    expect($sync())->toContain('The customers table holds no records, so no subscriber was forgotten.')
+        ->and(Subscriber::findFor($kept))->not->toBeNull();
+})->with('databases');
 
 it('refuses a list without a source and a record that does not exist', function (): void {
     $missingList = Artisan::call('campaigns:sync-list', ['list' => 'missing']);

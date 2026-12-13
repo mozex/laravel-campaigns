@@ -37,6 +37,14 @@ use Mozex\Campaigns\Sending\Drivers\FakeSendOnlyDriver;
 app(DriverManager::class)->swap('fake', new FakeSendOnlyDriver);
 ```
 
+## The sign-in for chat apps
+
+The sign-in's routes exist only while the links' base is an `https` address, and that's read as your app boots. With an `http` `APP_URL` in your test environment, its addresses answer 404 or 405 and setting `app.url` inside a test comes too late, so a test of your approval page or your rights method proves nothing. Give the base in `phpunit.xml`:
+
+```xml
+<env name="CAMPAIGNS_URL" value="https://example.test"/>
+```
+
 ## Queues and time
 
 Sending runs through queued jobs. Fake only the send job, so a campaign you start still freezes its audience:

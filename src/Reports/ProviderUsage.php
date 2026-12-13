@@ -21,8 +21,9 @@ use Throwable;
  * read that fails, answers "not read" with why, never a count of 0.
  *
  * A reading is kept in campaigns.cache_store for an hour and a failed one
- * for 5 minutes, keyed by the driver and the UTC day, so a month's first
- * day never shows the month before. The start, resume and speed-up answers
+ * for 5 minutes, keyed by the driver, its settings and the UTC day, so a
+ * plan's volume set meanwhile shows at once and a month's first day never
+ * shows the month before. The start, resume and speed-up answers
  * warn from it (warning()).
  */
 class ProviderUsage
@@ -65,7 +66,7 @@ class ProviderUsage
             return static::unread(CampaignsException::driverLacks($name, 'reads no usage'.DriverManager::until($driver, ReadsUsage::class).', so what the account sent against its plan or quota isn\'t known here')->getMessage());
         }
 
-        $key = 'campaigns:provider-usage:'.sha1($name).':'.now()->utc()->toDateString();
+        $key = static::key($name);
         $cached = rescue(fn (): mixed => static::cache()->get($key));
 
         if (is_array($cached) && is_bool($cached['read'] ?? null)) {
@@ -200,6 +201,16 @@ class ProviderUsage
             'per_second' => null,
             'note' => ShownText::of($note, static::NOTE_LENGTH),
         ];
+    }
+
+    /**
+     * The settings only as a keyed hash, since they hold the service's keys.
+     */
+    protected static function key(string $driver): string
+    {
+        $settings = (string) json_encode(config("campaigns.drivers.{$driver}"), JSON_PARTIAL_OUTPUT_ON_ERROR);
+
+        return 'campaigns:provider-usage:'.sha1($driver).':'.hash_hmac('sha256', $settings, (string) config('app.key')).':'.now()->utc()->toDateString();
     }
 
     protected static function cache(): Repository

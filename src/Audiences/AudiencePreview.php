@@ -9,7 +9,8 @@ namespace Mozex\Campaigns\Audiences;
  * The breakdowns count the recipients; a person on two target lists counts
  * once in each list's number. The dropped reasons don't overlap: someone
  * blocked counts as blocked whatever else holds, then opted out, then
- * sunset, so recipients and the dropped add up to the targeted.
+ * sunset, so recipients and the dropped add up to the targeted. The sunset
+ * splits by its reason the same way, and the two add up to it.
  */
 readonly class AudiencePreview
 {
@@ -19,6 +20,7 @@ readonly class AudiencePreview
      * @param  array<string, int>  $byLocale  by the subscriber's locale, "none" for none
      * @param  array<string, int>  $byTier
      * @param  array<string, int>  $byProvider
+     * @param  array{time: int, ignored_emails: int}  $sunsetBy  the dropped sunset, by SunsetReason
      */
     public function __construct(
         public int $recipients,
@@ -29,10 +31,11 @@ readonly class AudiencePreview
         public array $byTier,
         public array $byProvider,
         public int $unmatchedEmails = 0,
+        public array $sunsetBy = ['time' => 0, 'ignored_emails' => 0],
     ) {}
 
     /**
-     * @return array{recipients: int, targeted: int, dropped: array{blocked: int, opted_out: int, sunset: int}, by_list: array<string, int>, by_locale: array<string, int>, by_tier: array<string, int>, by_provider: array<string, int>, unmatched_emails: int}
+     * @return array{recipients: int, targeted: int, dropped: array{blocked: int, opted_out: int, sunset: int}, sunset_by: array{time: int, ignored_emails: int}, by_list: array<string, int>, by_locale: array<string, int>, by_tier: array<string, int>, by_provider: array<string, int>, unmatched_emails: int}
      */
     public function toArray(): array
     {
@@ -40,6 +43,7 @@ readonly class AudiencePreview
             'recipients' => $this->recipients,
             'targeted' => $this->targeted,
             'dropped' => $this->dropped,
+            'sunset_by' => $this->sunsetBy,
             'by_list' => $this->byList,
             'by_locale' => $this->byLocale,
             'by_tier' => $this->byTier,

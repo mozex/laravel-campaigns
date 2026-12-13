@@ -158,6 +158,14 @@ The package schedules three commands itself:
 
 They run as long as your server runs Laravel's scheduler (`php artisan schedule:run` from cron, or `schedule:work`). To schedule them yourself, set `campaigns.schedule` to `false`.
 
+If you watch your schedule with `spatie/laravel-schedule-monitor`, its sync takes these three in too, and a pump that runs every minute becomes a monitor of its own at a service such as Oh Dear. Schedule them yourself to leave them out; their locks then sit in your app's default cache store:
+
+```php
+Schedule::command('campaigns:pump')->everyMinute()->withoutOverlapping(5)->doNotMonitor();
+Schedule::command('campaigns:reconcile')->everyFifteenMinutes()->withoutOverlapping(20)->runInBackground()->doNotMonitor();
+Schedule::command('campaigns:prune')->daily()->withoutOverlapping(120)->runInBackground()->doNotMonitor();
+```
+
 Each holds a lock while it runs, and the package keeps its locks, a few marks (the pump's last run, when an alert last went) and its latest Gmail and usage readings in `CAMPAIGNS_CACHE_STORE`, the app's default cache store unless you set it. Use a store that:
 
 - your deploys don't flush. A flush loses the marks and readings (so an alert can go again within its six hours), and on a store that keeps its locks with its values, such as `file`, frees a lock a running pump still holds. A deploy's `php artisan cache:clear` empties the default store (its whole table for `database`, its whole database on Redis), so if yours runs it, give the package a store of its own in `config/cache.php`, a `database` store with a `table` of its own or Redis on a connection with a database of its own, and name it in `CAMPAIGNS_CACHE_STORE`;
@@ -212,7 +220,7 @@ It prints the token once, with the `claude mcp add` command that adds the server
 
 Sending is off until you set `CAMPAIGNS_ENABLED=true`, then restart your queue workers (`php artisan queue:restart`): a worker keeps the settings it started with, and one that still reads sending as off fails the test with "Sending was switched off before the test went out." While it's off, nothing is handed to the queue, campaigns can't start or resume, and no test or double opt-in email goes out. Everything that only records what people chose keeps working: subscriptions, unsubscribes, the consent records. So you can install the package, connect your lists and let agents draft campaigns before anything can reach an inbox.
 
-Before the first test, run `php artisan campaigns:check` on the server, and again after each deploy. It checks the driver and its mailer, the queue's settings, the cache store, that the scheduler ran in the last five minutes, that every migration ran, and that a one-click unsubscribe and the MCP server get the package's own answers through your app's middleware. It prints a line per check and exits 1 when something a campaign needs fails. Nothing runs it for you. Once the app is public, run `php artisan campaigns:check --network` from the server as well: it fetches the package's routes through `CAMPAIGNS_URL` as mail apps and your service reach them, and lists the webhooks your service lacks.
+Before the first test, run `php artisan campaigns:check` on the server, and again after each deploy. It checks the driver and its mailer, the queue's settings, the cache store, that the scheduler ran in the last five minutes, that every migration ran, and that a one-click unsubscribe and the MCP server get the package's own answers through your app's middleware. On a first deploy, give the scheduler two minutes before you read its line. It prints a line per check and exits 1 when something a campaign needs fails. Nothing runs it for you. Once the app is public, run `php artisan campaigns:check --network` from the server as well: it fetches the package's routes through `CAMPAIGNS_URL` as mail apps and your service reach them, and lists the webhooks your service lacks.
 
 Once it's on, ask your agent to call `get_overview`, which lists in `sending.notes` what isn't set up yet, then to copy the starter template into a template of your own (`create_template` with `from: "starter"`; the starter itself is read-only) and send a test of it to your test address. When it arrives, check that its images load and that its unsubscribe link opens the package's page on your app.
 

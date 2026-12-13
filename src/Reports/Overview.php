@@ -19,6 +19,7 @@ use Mozex\Campaigns\OAuth\SignIn;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
 use Mozex\Campaigns\Support\CampaignsQueue;
 use Mozex\Campaigns\Support\Docs;
+use Mozex\Campaigns\Support\Engagement;
 use Mozex\Campaigns\Support\Sender;
 use Mozex\Campaigns\Support\ShownText;
 use Mozex\Campaigns\Support\TestAddresses;
@@ -27,7 +28,7 @@ use Mozex\Campaigns\Support\TestAddresses;
  * What an agent reads first: how sending is set up and what is switched
  * off, the sending domain's standing (DomainSummary), what the account
  * sent against its plan or quota (ProviderUsage), the lists with their
- * counts, the campaigns running or waiting, and the placeholders an email
+ * counts and the windows behind their tiers and the sunset, the campaigns running or waiting, and the placeholders an email
  * may hold with this app's values.
  */
 class Overview
@@ -142,6 +143,7 @@ class Overview
             'usage' => ProviderUsage::read(),
             'lists' => static::lists(),
             'lists_total' => CampaignList::query()->active()->count(),
+            'engagement' => Engagement::settings(),
             'campaigns' => static::campaigns(),
             'campaigns_total' => Campaign::query()->whereIn('status', static::OPEN_STATUSES)->count(),
             'placeholders' => static::placeholders(),
@@ -219,6 +221,10 @@ class Overview
 
         if (! config('campaigns.checks.spam_score')) {
             $notes[] = 'The spam score check is off (campaigns.checks.spam_score): turned on, the pre-send checks score each email with SpamAssassin through Postmark\'s free checker, which receives the rendered email.'.Docs::see(Docs::CHECKS);
+        }
+
+        if (($sunset = Engagement::note()) !== null) {
+            $notes[] = $sunset;
         }
 
         if (($queue = CampaignsQueue::note()) !== null) {

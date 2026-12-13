@@ -220,6 +220,11 @@ class CampaignsException extends RuntimeException
         return new self('No campaign has the key '.implode(', ', array_map(fn (string $key): string => '"'.mb_strimwidth($key, 0, 130, '...').'"', $keys)).'.');
     }
 
+    public static function tooManyFieldValues(string $field, int $limit): self
+    {
+        return new self("The custom field \"{$field}\" holds more than {$limit} different values among the campaign's people, so it names people rather than groups: break the campaign down by another.");
+    }
+
     public static function invalidSetting(string $setting, string $reason): self
     {
         return new self("The campaign's {$setting} can't be used: {$reason}.");
@@ -228,6 +233,11 @@ class CampaignsException extends RuntimeException
     public static function invalidPace(string $setting, string $reason): self
     {
         return new self("The pace's {$setting} can't be used: {$reason}.");
+    }
+
+    public static function audienceInAnotherDatabase(string $key): self
+    {
+        return new self("The named audience \"{$key}\" reads a model in another database, and a campaign's audience is one query in the package's own: keep what it picks people by in custom fields, which the filters read.");
     }
 
     public static function invalidAudience(string $part, string $reason): self

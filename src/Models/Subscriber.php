@@ -146,8 +146,9 @@ class Subscriber extends Model
     }
 
     /**
-     * Whether the address has stayed silent too long to be mailed
-     * (campaigns.engagement.sunset_months).
+     * Whether the address has stayed silent too long to be mailed, by time
+     * or by the emails it ignored (campaigns.engagement.sunset_months and
+     * sunset_emails).
      */
     public function isSunset(): bool
     {
