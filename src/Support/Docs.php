@@ -4,21 +4,23 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Support;
 
-use Composer\InstalledVersions;
-use Throwable;
+use Illuminate\Support\Str;
 
 /**
  * Where the package's docs explain a setting an answer says is missing: the
- * page in the repository's docs/ at the installed version's tag (main for
- * an untagged install), so it describes the code that answers.
+ * page on mozex.dev, under this major's docs, which follow its newest
+ * release.
  */
 class Docs
 {
-    public const REPOSITORY = 'https://github.com/mozex/laravel-campaigns';
+    /**
+     * A new major moves this to its own docs, with the README's links.
+     */
+    public const SITE = 'https://mozex.dev/docs/laravel-campaigns/v1';
 
     /**
-     * The pages answers point to, under docs/ (a built-in driver's is
-     * DriverManager::page()'s).
+     * The pages answers point to, by their file under docs/ (a built-in
+     * driver's is DriverManager::page()'s).
      */
     public const AGENTS = 'getting-started/connecting-agents.md';
 
@@ -37,7 +39,7 @@ class Docs
      */
     public static function url(string $page): string
     {
-        return static::REPOSITORY.'/blob/'.static::ref().'/docs/'.$page;
+        return static::SITE.'/'.Str::beforeLast($page, '.md');
     }
 
     /**
@@ -46,19 +48,5 @@ class Docs
     public static function see(?string $page): string
     {
         return $page === null ? '' : ' See '.static::url($page).'.';
-    }
-
-    /**
-     * The installed version's tag, or main when the install isn't one.
-     */
-    protected static function ref(): string
-    {
-        try {
-            $version = InstalledVersions::getPrettyVersion('mozex/laravel-campaigns');
-        } catch (Throwable) {
-            $version = null;
-        }
-
-        return is_string($version) && preg_match('/\A\d+\.\d+\.\d+\z/', $version) === 1 ? $version : 'main';
     }
 }

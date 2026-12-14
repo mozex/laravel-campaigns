@@ -313,11 +313,11 @@ it('says what is switched off or missing, and what a driver without each ability
         ->and($sending['notes'][4])->toStartWith('No test addresses are set')
         // The optional extras left off, each with what it adds and its page.
         ->and($sending['notes'][5])->toStartWith('No alert address is set')
-        ->and($sending['notes'][5])->toEndWith('/docs/reference/events.md.')
+        ->and($sending['notes'][5])->toEndWith('https://mozex.dev/docs/laravel-campaigns/v1/reference/events.')
         ->and($sending['notes'][6])->toStartWith('The spam score check is off')
-        ->and($sending['notes'][6])->toEndWith('/docs/campaigns/emails.md.')
+        ->and($sending['notes'][6])->toEndWith('https://mozex.dev/docs/laravel-campaigns/v1/campaigns/emails.')
         ->and($sending['notes'][7])->toBe('Nobody is dropped for the emails they ignore (engagement.sunset_emails isn\'t set): with it, 3 say, a silent person who ignored that many campaign emails is no longer mailed, well before sunset_months. update_settings sets it. See '.Docs::url(Docs::ENGAGEMENT).'.')
-        ->and($sending['notes'][8])->toBe('Chat apps (claude.ai, Claude\'s apps, ChatGPT, Claude Code) can\'t sign in here: the user model doesn\'t implement HasCampaignRights, which says who may use the campaigns server, so only the package\'s tokens sign in. See https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/connecting-agents.md.');
+        ->and($sending['notes'][8])->toBe('Chat apps (claude.ai, Claude\'s apps, ChatGPT, Claude Code) can\'t sign in here: the user model doesn\'t implement HasCampaignRights, which says who may use the campaigns server, so only the package\'s tokens sign in. See https://mozex.dev/docs/laravel-campaigns/v1/getting-started/connecting-agents.');
 
     // Webhooks without logs: each missing ability on its own.
     app(DriverManager::class)->swap('fake', new FakeWebhookDriver);

@@ -14,35 +14,36 @@ Laravel Campaigns runs your email marketing inside your own Laravel app, and AI 
 
 ## Table of Contents
 
-- [Introduction](https://github.com/mozex/laravel-campaigns/blob/main/docs/introduction.md)
+- [Introduction](https://mozex.dev/docs/laravel-campaigns/v1)
 - Getting Started
-  - [Installation](https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/installation.md)
-  - [Mailgun](https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/mailgun.md)
-  - [SMTP](https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/smtp.md)
-  - [Amazon SES](https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/ses.md)
-  - [Connecting Agents](https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/connecting-agents.md)
-  - [Optional Extras](https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/optional-extras.md)
+  - [Installation](https://mozex.dev/docs/laravel-campaigns/v1/getting-started/installation)
+  - [Mailgun](https://mozex.dev/docs/laravel-campaigns/v1/getting-started/mailgun)
+  - [SMTP](https://mozex.dev/docs/laravel-campaigns/v1/getting-started/smtp)
+  - [Amazon SES](https://mozex.dev/docs/laravel-campaigns/v1/getting-started/ses)
+  - [Connecting Agents](https://mozex.dev/docs/laravel-campaigns/v1/getting-started/connecting-agents)
+  - [Optional Extras](https://mozex.dev/docs/laravel-campaigns/v1/getting-started/optional-extras)
 - Lists and Subscribers
-  - [Dynamic Lists](https://github.com/mozex/laravel-campaigns/blob/main/docs/lists-and-subscribers/dynamic-lists.md)
-  - [Subscriptions and Consent](https://github.com/mozex/laravel-campaigns/blob/main/docs/lists-and-subscribers/subscriptions.md)
-  - [Imports](https://github.com/mozex/laravel-campaigns/blob/main/docs/lists-and-subscribers/imports.md)
-  - [Engagement and the Sunset](https://github.com/mozex/laravel-campaigns/blob/main/docs/lists-and-subscribers/engagement.md)
+  - [Dynamic Lists](https://mozex.dev/docs/laravel-campaigns/v1/lists-and-subscribers/dynamic-lists)
+  - [Subscriptions and Consent](https://mozex.dev/docs/laravel-campaigns/v1/lists-and-subscribers/subscriptions)
+  - [Imports](https://mozex.dev/docs/laravel-campaigns/v1/lists-and-subscribers/imports)
+  - [Engagement and the Sunset](https://mozex.dev/docs/laravel-campaigns/v1/lists-and-subscribers/engagement)
 - Campaigns
-  - [Emails and Templates](https://github.com/mozex/laravel-campaigns/blob/main/docs/campaigns/emails.md)
-  - [Audiences](https://github.com/mozex/laravel-campaigns/blob/main/docs/campaigns/audiences.md)
-  - [Sending and Pace](https://github.com/mozex/laravel-campaigns/blob/main/docs/campaigns/sending.md)
-  - [Feedback and the Stop-Loss](https://github.com/mozex/laravel-campaigns/blob/main/docs/campaigns/feedback.md)
-  - [Opens and Clicks](https://github.com/mozex/laravel-campaigns/blob/main/docs/campaigns/tracking.md)
+  - [Emails and Templates](https://mozex.dev/docs/laravel-campaigns/v1/campaigns/emails)
+  - [Audiences](https://mozex.dev/docs/laravel-campaigns/v1/campaigns/audiences)
+  - [Sending and Pace](https://mozex.dev/docs/laravel-campaigns/v1/campaigns/sending)
+  - [Feedback and the Stop-Loss](https://mozex.dev/docs/laravel-campaigns/v1/campaigns/feedback)
+  - [Opens and Clicks](https://mozex.dev/docs/laravel-campaigns/v1/campaigns/tracking)
 - Agents
-  - [The MCP Server](https://github.com/mozex/laravel-campaigns/blob/main/docs/agents/mcp-server.md)
-  - [Giving Agents Your Data](https://github.com/mozex/laravel-campaigns/blob/main/docs/agents/your-data.md)
+  - [The MCP Server](https://mozex.dev/docs/laravel-campaigns/v1/agents/mcp-server)
+  - [Giving Agents Your Data](https://mozex.dev/docs/laravel-campaigns/v1/agents/your-data)
 - Reference
-  - [Configuration](https://github.com/mozex/laravel-campaigns/blob/main/docs/reference/configuration.md)
-  - [Commands](https://github.com/mozex/laravel-campaigns/blob/main/docs/reference/commands.md)
-  - [Events](https://github.com/mozex/laravel-campaigns/blob/main/docs/reference/events.md)
-  - [Testing Your App](https://github.com/mozex/laravel-campaigns/blob/main/docs/reference/testing.md)
-  - [Drivers](https://github.com/mozex/laravel-campaigns/blob/main/docs/reference/drivers.md)
-  - [Privacy and Security](https://github.com/mozex/laravel-campaigns/blob/main/docs/reference/privacy-and-security.md)
+  - [Configuration](https://mozex.dev/docs/laravel-campaigns/v1/reference/configuration)
+  - [Commands](https://mozex.dev/docs/laravel-campaigns/v1/reference/commands)
+  - [Events](https://mozex.dev/docs/laravel-campaigns/v1/reference/events)
+  - [Testing Your App](https://mozex.dev/docs/laravel-campaigns/v1/reference/testing)
+  - [Drivers](https://mozex.dev/docs/laravel-campaigns/v1/reference/drivers)
+  - [Privacy and Security](https://mozex.dev/docs/laravel-campaigns/v1/reference/privacy-and-security)
+- [AI Integration](https://mozex.dev/docs/laravel-campaigns/v1/ai-integration)
 
 ## Support This Project
 
@@ -106,7 +107,7 @@ CAMPAIGNS_PRIVACY_URL=https://example.com/privacy
 CAMPAIGNS_TEST_ADDRESSES=you@example.com
 ```
 
-Amazon SES and SMTP servers take other settings and bring feedback back their own way: see [Amazon SES](https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/ses.md) and [SMTP](https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/smtp.md).
+Amazon SES and SMTP servers take other settings and bring feedback back their own way: see [Amazon SES](https://mozex.dev/docs/laravel-campaigns/v1/getting-started/ses) and [SMTP](https://mozex.dev/docs/laravel-campaigns/v1/getting-started/smtp).
 
 Turn your user accounts into a list with the package's own list source, which joins each account once its address is confirmed (when the model implements `MustVerifyEmail`) and keeps its address and name in step:
 
@@ -115,7 +116,7 @@ Turn your user accounts into a list with the package's own list source, which jo
 'list_sources' => ['accounts' => Mozex\Campaigns\Lists\AccountList::class],
 ```
 
-A rule of your own, such as a ban, goes in a class extending it, and any other model takes a list source of its own ([Dynamic Lists](https://github.com/mozex/laravel-campaigns/blob/main/docs/lists-and-subscribers/dynamic-lists.md)). Add `use Mozex\Campaigns\Concerns\HasCampaignSubscriber;` to the `User` model, then bring in the accounts you already have (a dry run first, then with `--force`) and make a token for your agent:
+A rule of your own, such as a ban, goes in a class extending it, and any other model takes a list source of its own ([Dynamic Lists](https://mozex.dev/docs/laravel-campaigns/v1/lists-and-subscribers/dynamic-lists)). Add `use Mozex\Campaigns\Concerns\HasCampaignSubscriber;` to the `User` model, then bring in the accounts you already have (a dry run first, then with `--force`) and make a token for your agent:
 
 ```bash
 php artisan campaigns:sync-list accounts
@@ -125,7 +126,7 @@ php artisan campaigns:token create laptop
 
 The token command prints the `claude mcp add` line that adds the server to Claude Code with the token; other MCP clients take the same address and an `Authorization: Bearer` header. Run `php artisan storage:link` (email images go on the `public` disk by default, so `APP_URL` must be https), a worker for the `campaigns` queue and the scheduler, then set `CAMPAIGNS_ENABLED=true` and ask your agent to copy the starter template into one of your own and send you a test of it. Once the test arrives, `get_test_sends` shows `delivered_at` when Mailgun's delivery event has reached your app, which proves the webhooks work. After each deploy, `php artisan campaigns:check` on the server reads the mailer, queue, scheduler, cache store, migrations and routes, and exits non-zero when something a campaign needs is missing.
 
-The [installation guide](https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/installation.md) walks through every required step in order, for any provider, host and CDN, and [Optional Extras](https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/optional-extras.md) covers what you can add after: Gmail's spam rate, your plan's volume, OAuth sign-in for chat apps and the rest.
+The [installation guide](https://mozex.dev/docs/laravel-campaigns/v1/getting-started/installation) walks through every required step in order, for any provider, host and CDN, and [Optional Extras](https://mozex.dev/docs/laravel-campaigns/v1/getting-started/optional-extras) covers what you can add after: Gmail's spam rate, your plan's volume, OAuth sign-in for chat apps and the rest.
 
 ## Resources
 

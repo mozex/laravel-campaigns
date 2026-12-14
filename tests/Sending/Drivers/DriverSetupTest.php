@@ -179,7 +179,8 @@ it('points every note at a page the docs hold', function (): void {
         expect(__DIR__.'/../../../docs/'.$page)->toBeFile();
     }
 
-    expect(Docs::url(Docs::AGENTS))->toStartWith(Docs::REPOSITORY.'/blob/')
+    expect(Docs::url(Docs::AGENTS))->toBe(Docs::SITE.'/getting-started/connecting-agents')
+        ->and((string) file_get_contents(__DIR__.'/../../../README.md'))->toContain('[Connecting Agents]('.Docs::url(Docs::AGENTS).')')
         ->and(app(DriverManager::class)->page('postmark'))->toBeNull();
 });
 

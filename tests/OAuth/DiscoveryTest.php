@@ -260,7 +260,7 @@ it('offers nothing to sign in to while the app has no login page', function (arr
         ->assertUnauthorized()
         ->assertHeader('WWW-Authenticate', 'Bearer realm="mcp", error="invalid_token"');
 
-    expect(SignIn::note())->toBe('Chat apps (claude.ai, Claude\'s apps, ChatGPT, Claude Code) find no sign-in here: the app has no login page to send a person to. Set campaigns.oauth.login (CAMPAIGNS_OAUTH_LOGIN) to its route name or address. See https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/connecting-agents.md.');
+    expect(SignIn::note())->toBe('Chat apps (claude.ai, Claude\'s apps, ChatGPT, Claude Code) find no sign-in here: the app has no login page to send a person to. Set campaigns.oauth.login (CAMPAIGNS_OAUTH_LOGIN) to its route name or address. See https://mozex.dev/docs/laravel-campaigns/v1/getting-started/connecting-agents.');
 })->with([
     'no route named login' => [[]],
     'a route name the app doesn\'t have' => [['campaigns.oauth.login' => 'filament.admin.auth.login']],
@@ -293,12 +293,12 @@ it('tells the agent in the overview where people connect, or why they can\'t', f
     // Switched on by name where it can't run.
     bootSignIn(['campaigns.oauth.enabled' => true, 'campaigns.url' => 'http://app.example.com']);
 
-    expect(SignIn::note())->toBe('The sign-in for chat apps is switched on (campaigns.oauth.enabled) but can\'t run: the links\' base (campaigns.url, else APP_URL) isn\'t an https address with no path. See https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/connecting-agents.md.');
+    expect(SignIn::note())->toBe('The sign-in for chat apps is switched on (campaigns.oauth.enabled) but can\'t run: the links\' base (campaigns.url, else APP_URL) isn\'t an https address with no path. See https://mozex.dev/docs/laravel-campaigns/v1/getting-started/connecting-agents.');
 
     // Off, with no other guard: only tokens.
     bootSignIn(['campaigns.oauth.enabled' => false]);
 
-    expect(SignIn::note())->toBe('Chat apps (claude.ai, Claude\'s apps, ChatGPT, Claude Code) can\'t sign in here: it is switched off (campaigns.oauth.enabled), so only the package\'s tokens sign in. See https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/connecting-agents.md.');
+    expect(SignIn::note())->toBe('Chat apps (claude.ai, Claude\'s apps, ChatGPT, Claude Code) can\'t sign in here: it is switched off (campaigns.oauth.enabled), so only the package\'s tokens sign in. See https://mozex.dev/docs/laravel-campaigns/v1/getting-started/connecting-agents.');
 
     // Off, while the app signs people in through a guard of its own.
     bootSignIn(['campaigns.oauth.enabled' => false, 'campaigns.mcp.guards' => ['campaigns', 'api']]);
