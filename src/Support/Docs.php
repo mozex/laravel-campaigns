@@ -13,6 +13,8 @@ use Illuminate\Support\Str;
  */
 class Docs
 {
+    public const REPOSITORY = 'https://github.com/mozex/laravel-campaigns';
+
     /**
      * A new major moves this to its own docs, with the README's links.
      */
