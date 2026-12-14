@@ -299,7 +299,7 @@ it('answers every tool within its output schema, through a template\'s checks an
 
     // A template, its checks none, queued, done with a failure and a
     // skip, then a run that died.
-    $html = '<p>Hello {{first_name}}</p><a href="https://app.example.com/offer">Offer</a> <a href="https://example.com/gone">Old</a><img src="https://cdn.example.com/hero.png" alt="Hero">{{footer}}';
+    $html = '<p>Hello {{first_name}}</p><a href="https://app.example.com/offer" data-campaigns-label="offer">Offer</a> <a href="https://example.com/gone">Old</a><img src="https://cdn.example.com/hero.png" alt="Hero">{{footer}}';
     answered(CreateTemplateTool::class, ['key' => 'welcome', 'name' => 'Welcome', 'description' => 'The welcome', 'note' => 'First', 'contents' => [
         ['locale' => 'en', 'subject' => 'Hello {{first_name}}', 'preheader' => 'News inside', 'html' => $html],
         ['locale' => 'fr', 'subject' => 'Bonjour', 'html' => '<p>Bonjour</p>{{footer}}'],
@@ -422,7 +422,15 @@ it('answers every tool within its output schema, through a template\'s checks an
 
     answered(GetCampaignTool::class, ['key' => 'march']);
     answered(GetCampaignStatusTool::class, ['key' => 'march']);
-    answered(GetCampaignReportTool::class, ['key' => 'march']);
+    // Whoever clicked a labelled link, counted and drafted to.
+    $clickers = ['filters' => ['campaigns' => [['campaign' => 'march', 'outcome' => 'clicked', 'links' => ['offer']]]]];
+    $behind = answered(GetCampaignReportTool::class, ['key' => 'march'])['labels'][0]['people'];
+    expect($behind)->toBeGreaterThan(0)
+        ->and(answered(ListSubscribersTool::class, [...$clickers, 'per_page' => 0])['total'])->toBe($behind)
+        ->and(answered(PreviewAudienceTool::class, ['lists' => ['readers', 'members', 'events'], 'audience' => $clickers])['targeted'])->toBe($behind);
+    answered(SaveAudienceTool::class, ['key' => 'offer-clickers', 'name' => 'Clicked the offer', ...$clickers]);
+    answered(CreateCampaignTool::class, ['key' => 'follow-up', 'name' => 'Follow-up', 'template' => 'welcome', 'settings' => ['lists' => ['readers'], 'audience' => ['saved_audience' => 'offer-clickers']]]);
+    answered(UpdateCampaignTool::class, ['key' => 'follow-up', 'settings' => ['audience' => $clickers]]);
     answered(ListCampaignsTool::class, ['statuses' => ['sending']]);
     answered(OverviewTool::class);
 

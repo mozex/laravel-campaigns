@@ -450,8 +450,9 @@ return [
     /*
      * How many days the provider's events are kept (who opened, clicked or
      * bounced, without addresses). A finished campaign's report is frozen
-     * before its events go; a campaign still sending or paused keeps them
-     * until it completes or is cancelled. Default: 180.
+     * before its events go, though an audience of who clicked one of its
+     * links can't be found after that; a campaign still sending or paused
+     * keeps them until it completes or is cancelled. Default: 180.
      */
     'event_retention_days' => 180,
 

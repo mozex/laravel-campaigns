@@ -266,3 +266,32 @@ it('keeps only the latest run\'s results, and says when a run failed', function 
         ->message->toBe('The checks stopped with an error. Queue them again.')
         ->run->toBe($latest);
 });
+
+it('says which labels name links whose clicks aren\'t tracked, as the email is written', function (): void {
+    config()->set('campaigns.checks.spam_score', false);
+    Http::fake(['https://example.com/gone' => Http::response(status: 404), '*' => Http::response()]);
+    $revision = app(AddRevisionAction::class)->execute(Template::factory()->create(), [
+        new EmailContent(locale: 'en', subject: 'Hello', html: '<a href="https://example.com/ok" data-campaigns-label="ok">A</a><a href="https://example.com/?ref={{email}}" data-campaigns-label="mine">B</a><a href="mailto:hi@example.com" data-campaigns-label="write">C</a>{{footer}}'),
+        new EmailContent(locale: 'fr', subject: 'Bonjour', html: '<a href="mailto:hi@example.com" data-campaigns-label="write">C</a>{{footer}}'),
+    ]);
+    $broken = revisionWith('<a href="https://example.com/gone" data-campaigns-label="gone">A</a><a href="https://example.com/ok" data-campaigns-label="ok">B</a>{{footer}}');
+
+    $links = check(runChecks($revision), 'links');
+
+    expect($links)
+        ->status->toBe('failed')
+        ->message->toEndWith('answered. 2 labelled links aren\'t tracked, so the report and an audience of who clicked leave them out.')
+        ->items->toEqual([
+            ['url' => 'https://example.com/?ref={{email}}', 'problem' => 'labelled "mine", but its clicks aren\'t tracked: its address holds a placeholder', 'locales' => ['en']],
+            ['url' => 'mailto:hi@example.com', 'problem' => 'labelled "write", but its clicks aren\'t tracked: its address isn\'t http or https', 'locales' => ['en', 'fr']],
+        ])
+        ->and(check(runChecks($broken), 'links'))
+        ->message->toBe('1 of the 3 links and images have a problem.')
+        ->items->toHaveCount(1)
+        // A campaign that tracks no clicks tracks no label either.
+        ->and(array_column(check(runChecks($broken, clickTracking: false), 'links')['items'], 'problem'))->toBe([
+            'labelled "gone", but its clicks aren\'t tracked: the campaign tracks no clicks',
+            'labelled "ok", but its clicks aren\'t tracked: the campaign tracks no clicks',
+            'answered 404',
+        ]);
+});

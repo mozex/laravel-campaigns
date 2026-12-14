@@ -36,6 +36,23 @@ Outlook's VML buttons inside conditional comments (`<!--[if mso]><v:roundrect hr
 
 Mark the links whose clicks say nothing about the email, such as the social icons in a footer that every email repeats. Their clicks then stay out of the report, so its clicks and click rate measure what the email itself offered.
 
+## Naming links
+
+Give a link a short name with `data-campaigns-label`, and the report and [an audience of who clicked it](./audiences.md#who-clicked-a-link) can use the name instead of the address:
+
+```html
+<!--[if mso]><v:roundrect href="https://shop.example.com/speed" data-campaigns-label="speed">...</v:roundrect><![endif]-->
+<a href="https://shop.example.com/speed" data-campaigns-label="speed">Speed up my shop</a>
+<a href="https://shop.example.com/guides/speed" data-campaigns-label="speed">Read the guide first</a>
+<a href="https://shop.example.com/seo" data-campaigns-label="seo">Get found on Google</a>
+```
+
+A label is lower-case letters, digits, dots, dashes and underscores, starting with a letter or digit, at most 64 characters. Put one label on every link that means the same thing, in every language: a button, a text link and the French page can all be `speed`, and someone who clicks two of them counts once. Like the no-track mark, the label is taken off before the email goes out and never shows on its web version.
+
+Clicks are stored by address, so two links to the same address are one link, and they take one label. A stored click also leaves out any part of the address that holds an `@`, and anything past 2,000 characters: `https://social.example.com/@one` and `https://social.example.com/@two` are kept as the same address. An email whose labels would leave it unclear who clicked what is refused when it's saved, with the links named.
+
+A label on a link whose clicks aren't tracked finds nobody. The `links` [pre-send check](./emails.md#pre-send-checks) lists such labels, with the reason for each.
+
 ## People and machines
 
 Only a person's open or click counts as engagement: it sets the email's `opened_at` or `clicked_at` and the subscriber's latest date, which decide engagement tiers and the [sunset](../lists-and-subscribers/engagement.md#the-sunset). Each hit is classified as it arrives, by its request alone:
@@ -59,7 +76,7 @@ A mail app that fetches the images by itself may show the person that copy later
 
 A hit isn't classified by its IP address: Apple's prefetch leaves through networks shared with iCloud Private Relay, which carries real people's clicks too. Neither the IP nor the user agent is stored, only the class. An email records at most 30 hits a minute; past that the request is still answered. No sender catches every scanner, so expect some machine clicks to count.
 
-The report counts every open and click, by people and by machines, and divides the open and click rates by delivered emails (sent ones, for a driver that reports no delivery), people only. Each link in it also counts `people`, the emails with a person's click on that link, which is the number to compare links by: Gmail can fetch a clicked link again a couple of seconds later with a browser's user agent, and then a Gmail reader's click counts twice in `human`, the link's and the campaign's.
+The report counts every open and click, by people and by machines, and divides the open and click rates by delivered emails (sent ones, for a driver that reports no delivery), people only. Each link in it also counts `people`, the emails with a person's click on that link (and each label the people behind all its links), which is the number to compare links by: Gmail can fetch a clicked link again a couple of seconds later with a browser's user agent, and then a Gmail reader's click counts twice in `human`, the link's and the campaign's.
 
 ## Your CDN and firewall
 

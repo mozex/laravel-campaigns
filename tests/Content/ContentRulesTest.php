@@ -205,3 +205,45 @@ it('lets every starter template through, whatever the default language', functio
         expect(contentProblems($starter->contents))->toBe('');
     }
 })->with(['en', 'fr']);
+
+it('refuses a label no filter can name, and takes one on many links, languages and Outlook\'s button', function (): void {
+    $labelled = fn (string $label): string => contentProblems([validContent(html: '<a href="https://shop.test/a" data-campaigns-label="'.$label.'">A</a>{{footer}}')]);
+
+    expect($labelled('Speed test'))->toContain('en: "Speed test" can\'t be a link\'s data-campaigns-label: a label is lower-case letters, digits, dots, dashes and underscores')
+        ->and($labelled(''))->toContain('en: "" can\'t be a link\'s data-campaigns-label')
+        ->and($labelled(str_repeat('a', 65)))->toContain('at most 64 characters')
+        ->and(contentProblems([
+            validContent(html: '<!--[if mso]><v:rect href="https://shop.test/a" data-campaigns-label="speed"></v:rect><![endif]--><a href="https://shop.test/a" data-campaigns-label="speed">A</a><a href="https://shop.test/a">A again</a><a href="https://shop.test/b" data-campaigns-label="speed">B</a><a href="https://shop.test/2024" data-campaigns-label="2024">C</a>{{footer}}'),
+            validContent('fr', '<a href="https://shop.test/fr" data-campaigns-label="speed">A</a>{{footer}}'),
+        ]))->toBe('');
+});
+
+it('refuses labels that leave a click\'s link in doubt', function (array $htmls, string $problem): void {
+    $contents = array_map(fn (string $html, string $locale): EmailContent => validContent($locale, $html.'{{footer}}'), $htmls, array_slice(['en', 'fr'], 0, count($htmls)));
+
+    $problem === ''
+        ? expect(contentProblems($contents))->toBe('')
+        : expect(contentProblems($contents))->toContain($problem);
+})->with([
+    'two labels on one address, each in its own language' => [
+        ['<a href="https://shop.test/a" data-campaigns-label="speed">A</a>', '<a href="https://shop.test/a" data-campaigns-label="vitesse">A</a>'],
+        'The links to "https://shop.test/a" carry several labels ("speed", "vitesse")',
+    ],
+    'two labels on profiles whose clicks are stored alike' => [
+        ['<a href="https://social.test/@one" data-campaigns-label="one">A</a><a href="https://social.test/@two" data-campaigns-label="two">B</a>'],
+        'Clicks on "https://social.test/@one", "https://social.test/@two" are stored as one address, "https://social.test/[address]" (a part holding an @ and anything past 2,000 characters isn\'t kept), so nobody could tell which was clicked, yet they carry several labels ("one", "two")',
+    ],
+    'a label on one of two profiles' => [
+        ['<a href="https://social.test/@one" data-campaigns-label="one">A</a>', '<a href="https://social.test/@two">B</a>'],
+        'yet only some carry the label "one": give them all one label, or none.',
+    ],
+    'one label on both profiles' => [
+        ['<a href="https://social.test/@one" data-campaigns-label="social">A</a><a href="https://social.test/@two" data-campaigns-label="social">B</a>'],
+        '',
+    ],
+    'a second profile nobody tracks' => [
+        ['<a href="https://social.test/@one" data-campaigns-label="one">A</a><a href="https://social.test/@two" data-campaigns-no-track>B</a>'],
+        '',
+    ],
+    'no label at all' => [['<a href="https://social.test/@one">A</a><a href="https://social.test/@two">B</a>'], ''],
+]);

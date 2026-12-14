@@ -155,6 +155,7 @@ Agents run campaigns through the server's tools, never through app code, and the
 4. `get_preview_link`, then `send_test` naming its addresses and `get_test_sends`; `add_test_address` only for a reviewer the person names.
 5. `preview_audience` for the count, `run_checks` and `get_check_results`, `get_overview` again for the domain's standing, the person's approval of the count and the pace, then `start_campaign`.
 6. `get_campaign_status` and `get_campaign_report` (with `custom_field` to compare groups by one of their custom fields) while it sends; `pause_campaign` the moment something looks wrong.
+7. A follow-up to who clicked a link: the `campaigns` filter takes `links` (labels or addresses, as the report shows them) with `clicked` or `not_clicked`. It needs `data-campaigns-label` on the links of the email before it goes out, or their addresses, and clicks no older than `campaigns.event_retention_days`.
 
 What an email may hold (placeholders, the unsubscribe link, https images, the 90 KB limit) is in the docs' `campaigns/emails.md`. An app's own skill or guideline for its campaigns keeps only what is particular to it (its voice or where its brand guide is, its template, its sender, its lists), since `get_guide` holds the rest and a copy of it goes stale.
 

@@ -26,7 +26,7 @@ use Mozex\Campaigns\Reports\SubscriberSummary;
 
 #[Name('get_campaign_report')]
 #[Title('Get a campaign\'s report')]
-#[Description('A campaign\'s numbers, in counts only: its messages by status; its sends (emails the provider took), deliveries, failures by kind, hard bounces, spam reports and unsubscribes (by how they came); the people who opened and clicked, with every open and click by people and by machines (Apple\'s privacy opens, link scanners, and anything that opened or clicked as the email arrived), and per link the email tracks the people who clicked it beside its raw clicks, a link nobody clicked at 0; rates (bounces, spam reports and unsubscribes per send, as the stop-loss measures them; opens and clicks per delivery, machines left out, or per sent email for a driver that reads nothing back, as their basis says); the same by list, language, engagement tier (as it stood at the start) and mailbox provider, and by one custom field when custom_field names it; a timeline by day in the app\'s timezone; how often it paused, the pauses the package made itself counted apart; and the queue now. It is worked out when read, so it keeps moving after the campaign completes (late bounces, opens, the reconciler), and is kept once events are pruned. The '.ReportSummary::LINKS.' links the most people clicked (then the rest by address), the '.ReportSummary::BREAKDOWN.' largest lists and languages and the latest '.ReportSummary::DAYS.' days are shown, each with its total.')]
+#[Description('A campaign\'s numbers, in counts only: its messages by status; its sends (emails the provider took), deliveries, failures by kind, hard bounces, spam reports and unsubscribes (by how they came); the people who opened and clicked, with every open and click by people and by machines (Apple\'s privacy opens, link scanners, and anything that opened or clicked as the email arrived), and per link the email tracks the people who clicked it beside its raw clicks, a link nobody clicked at 0, and the people behind each label its links carry; rates (bounces, spam reports and unsubscribes per send, as the stop-loss measures them; opens and clicks per delivery, machines left out, or per sent email for a driver that reads nothing back, as their basis says); the same by list, language, engagement tier (as it stood at the start) and mailbox provider, and by one custom field when custom_field names it; a timeline by day in the app\'s timezone; how often it paused, the pauses the package made itself counted apart; and the queue now. It is worked out when read, so it keeps moving after the campaign completes (late bounces, opens, the reconciler), and is kept once events are pruned. The '.ReportSummary::LINKS.' links the most people clicked (then the rest by address) and as many labels, the '.ReportSummary::BREAKDOWN.' largest lists and languages and the latest '.ReportSummary::DAYS.' days are shown, each with its total.')]
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
@@ -117,11 +117,17 @@ class GetCampaignReportTool extends CampaignsTool
             ])->description('Percent, to three places; null with nothing to divide.'),
             'links' => $schema->array()->items($schema->object([
                 'url' => $schema->string()->required(),
+                'label' => $schema->string()->nullable()->required()->description('What its data-campaigns-label names it; null for a link without one, and for every link of a report kept before links had labels.'),
                 'people' => $schema->integer()->required()->description('Emails with a person\'s click on the link: the number to compare links by.'),
                 'human' => $schema->integer()->required()->description('Every click counted as a person\'s, repeat clicks included, and a mail app fetching a clicked link again (Gmail can).'),
                 'machine' => $schema->integer()->required(),
             ]))->description('Every link the email tracks in the languages it went out in (none while it tracks no clicks), the links the most people clicked first and those nobody clicked last; a part of an address that holds an email address shows as [address]; each address cut to '.ReportSummary::URL_LENGTH.' characters.'),
             'links_total' => $schema->integer()->description('How many links the email tracks, with any other address a click was recorded for.'),
+            'labels' => $schema->array()->items($schema->object([
+                'label' => $schema->string()->required(),
+                'people' => $schema->integer()->required()->description('Emails with a person\'s click on any link with the label, each once.'),
+            ]))->nullable()->description('The labels its tracked links carry (data-campaigns-label), the '.ReportSummary::LINKS.' most people clicked first. A campaigns filter takes one in links to reach those people; preview_audience says how many of them can still be mailed. Null for a report kept before links had labels.'),
+            'labels_total' => $schema->integer()->nullable(),
             'by_list' => $schema->object()->description('By target list key, the largest first.'),
             'lists_total' => $schema->integer(),
             'by_locale' => $schema->object()->description('By the language each email went in, the largest first.'),

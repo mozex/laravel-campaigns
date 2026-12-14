@@ -56,6 +56,7 @@ A revision that breaks any of these is refused, with every problem listed in one
 - nothing in double braces that isn't a known placeholder (`{{frist_name}}` would reach every inbox as written), no triple braces, and no placeholder whose braces a tool percent-encoded (`%7B%7Bweb_version_url%7D%7D`, which CSS inliners built on libxml write in links);
 - an unsubscribe link in the HTML and the text (`{{unsubscribe_url}}`, `{{preferences_url}}` or `{{footer}}`);
 - every image on https, inside Outlook's conditional comments (`<!--[if mso]>`) too: `src`, `srcset` and `lowsrc` on `img`, `srcset` on `<picture>`'s `source`, `src` on an image button and on VML (`v:image`, `v:fill`, `v:imagedata`), `poster` on `video`, `href` on SVG's `image`, `background` on any element, and CSS `url()`, `image-set()` and `@import` in style attributes and style elements;
+- link labels (`data-campaigns-label`) in the form a label takes, and none that leaves it unclear [who clicked what](./tracking.md#naming-links);
 - elements nested at most 200 deep, since the HTML parser behind these rules stops reading at 256 and would miss the rest;
 - at most 90 KB of HTML once filled with sample values, its links wrapped for click tracking and its open pixel added, since Gmail clips at 102 KB, and at most 90 KB of text.
 
@@ -69,7 +70,7 @@ A revision that breaks any of these is refused, with every problem listed in one
 | `unsubscribe`, `privacy_link` | the links every email needs |
 | `size` | the HTML's size with its open pixel and, when the campaign tracks clicks, its tracked links |
 | `images` | alt text and https |
-| `links` | every link fetched from the server (up to 100 addresses or two minutes), the package's own token pages left out |
+| `links` | every link fetched from the server (up to 100 addresses or two minutes), the package's own token pages left out, and any label on a link whose clicks aren't tracked |
 | `spam_score` | a SpamAssassin score from Postmark's free checker, with each filter rule the email trips, when `campaigns.checks.spam_score` is on ([why turn it on](../getting-started/optional-extras.md#the-spam-score-check)) |
 
 ## Previews and test emails

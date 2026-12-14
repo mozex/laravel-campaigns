@@ -85,7 +85,7 @@ The keys a person changes while campaigns run can also be stored in the database
 | `queue.horizon` | | `true` | with Horizon, adds a supervisor for the queue while none of yours works it ([Run a queue worker](../getting-started/installation.md#run-a-queue-worker)) |
 | `cache_store` | `CAMPAIGNS_CACHE_STORE` | the default store | the scheduled commands' locks, a few marks and the latest Gmail and provider usage readings; use a store your deploys don't flush |
 | `schedule` | | `true` | whether the package schedules its commands |
-| `event_retention_days` | | `180` | how long provider events are kept |
+| `event_retention_days` | | `180` | how long provider events are kept, the clicks an audience of [who clicked a link](../campaigns/audiences.md#who-clicked-a-link) reads among them |
 | `testing_defaults` | `CAMPAIGNS_TESTING_DEFAULTS` | `true` | under your test runner, the fake driver and no credential that reads a real account ([Testing Your App](./testing.md)) |
 
 ## Pace and limits

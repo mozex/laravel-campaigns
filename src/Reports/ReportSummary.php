@@ -9,13 +9,13 @@ use Mozex\Campaigns\Support\ShownText;
 /**
  * A campaign's report (CampaignReport::for()) as an agent's answer shows
  * it: the parts that grow with the campaign are cut, each with its total,
- * so the answer stays under CampaignsTool::RESULT_LIMIT: the links the most
- * people clicked, the largest lists and languages, and the latest days. The
- * report kept on the campaign stays whole.
+ * so the answer stays under CampaignsTool::RESULT_LIMIT: the links and the
+ * labels the most people clicked, the largest lists and languages, and the
+ * latest days. The report kept on the campaign stays whole.
  */
 class ReportSummary
 {
-    /** How many links, lists, languages and days, and how much of a link. */
+    /** How many links (and labels), lists, languages and days, and how much of a link. */
     public const LINKS = 20;
 
     public const URL_LENGTH = 200;
@@ -31,6 +31,7 @@ class ReportSummary
     public static function of(array $report): array
     {
         $links = is_array($report['links'] ?? null) ? $report['links'] : [];
+        $labels = is_array($report['labels'] ?? null) ? $report['labels'] : null;
         $timeline = is_array($report['timeline'] ?? null) ? $report['timeline'] : [];
         $campaign = is_array($report['campaign'] ?? null) ? $report['campaign'] : [];
 
@@ -41,12 +42,17 @@ class ReportSummary
             'links' => array_map(fn (mixed $link): array => [
                 ...(array) $link,
                 'url' => (string) ShownText::of((string) (((array) $link)['url'] ?? ''), static::URL_LENGTH),
+                'label' => ((array) $link)['label'] ?? null,
             ], array_slice($links, 0, static::LINKS)),
             // The report keeps the links the most people clicked and their
             // total; one kept before it counted them has only its list, and
             // one kept before it listed the links nobody clicked counts only
             // the clicked ones.
             'links_total' => is_int($report['links_total'] ?? null) ? $report['links_total'] : count($links),
+            // Null for a report kept before links had labels: unknown, not
+            // none.
+            'labels' => $labels === null ? null : array_slice($labels, 0, static::LINKS),
+            'labels_total' => is_int($report['labels_total'] ?? null) ? $report['labels_total'] : null,
             ...static::largest($report, 'by_list', 'lists_total'),
             ...static::largest($report, 'by_locale', 'locales_total'),
             'timeline' => (object) array_slice($timeline, -static::DAYS, preserve_keys: true),

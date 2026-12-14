@@ -6,8 +6,10 @@ namespace Mozex\Campaigns\Audiences;
 
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Enums\EngagementTier;
+use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\MessageStatus;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Models\Campaign;
@@ -48,6 +50,17 @@ readonly class SubscriberFilters
     public const OUTCOMES = ['received', 'not_received', 'opened', 'not_opened', 'clicked', 'not_clicked'];
 
     /**
+     * The outcomes that may name links of the campaign: who clicked any of
+     * them, and who received it and clicked none of them.
+     */
+    public const LINK_OUTCOMES = ['clicked', 'not_clicked'];
+
+    /**
+     * The longest name of a link: an address as the email writes it.
+     */
+    public const MAX_LINK_LENGTH = 2048;
+
+    /**
      * A custom field's name: letters, digits and underscores, never a digit
      * first. A dot or an arrow would reach into a nested value, and
      * PostgreSQL reads a name of digits as an array index.
@@ -82,7 +95,7 @@ readonly class SubscriberFilters
      * @param  list<EngagementTier>  $tiers
      * @param  array<string, string|int|bool|null>  $customFields  Each named custom field equal to its value; null matches a field that is missing or null.
      * @param  list<array{field: key-of<self::DATE_FIELDS>, after: ?CarbonImmutable, before: ?CarbonImmutable}>  $dates  Each date on or after "after" and before "before".
-     * @param  list<array{campaign: string, outcome: value-of<self::OUTCOMES>}>  $campaigns  Each outcome of each campaign.
+     * @param  list<array{campaign: string, outcome: value-of<self::OUTCOMES>, links?: non-empty-list<string>}>  $campaigns  Each outcome of each campaign; links (by label or address) narrow a click to any of them.
      */
     public function __construct(
         public array $lists = [],
@@ -197,7 +210,7 @@ readonly class SubscriberFilters
      * @param  TBuilder  $query
      * @return TBuilder
      *
-     * @throws CampaignsException when a list doesn't exist, so a mistyped key never reads as an empty audience
+     * @throws CampaignsException when a list or a campaign doesn't exist, or a campaign's link can't be told, so a mistyped key never reads as an empty audience
      */
     public function apply(Builder $query): Builder
     {
@@ -264,37 +277,77 @@ readonly class SubscriberFilters
 
     /**
      * @param  Builder<Subscriber>  $query
-     * @param  list<array{campaign: string, outcome: value-of<self::OUTCOMES>}>  $outcomes
+     * @param  list<array{campaign: string, outcome: value-of<self::OUTCOMES>, links?: non-empty-list<string>}>  $outcomes
      *
-     * @throws CampaignsException when a campaign doesn't exist
+     * @throws CampaignsException when a campaign doesn't exist, or a link of it can't be told
      */
     protected static function whereOutcomes(Builder $query, array $outcomes): void
     {
         $keys = array_values(array_unique(array_column($outcomes, 'campaign')));
-        $ids = Campaign::query()->whereIn('key', $keys)->pluck('id', 'key');
-        $missing = array_values(array_diff($keys, $ids->keys()->all()));
+        $campaigns = Campaign::query()->whereIn('key', $keys)->get(['id', 'key', 'track_clicks', 'frozen_revision_id'])->keyBy('key');
+        $missing = array_values(array_diff($keys, $campaigns->keys()->all()));
 
         if ($missing !== []) {
             throw CampaignsException::unknownCampaigns($missing);
         }
 
         $received = [MessageStatus::Sent, MessageStatus::Delivered];
+        $clicked = [];
+        $compared = 0;
 
-        foreach ($outcomes as ['campaign' => $key, 'outcome' => $outcome]) {
+        foreach ($outcomes as $outcomeOf) {
+            ['campaign' => $key, 'outcome' => $outcome] = $outcomeOf;
+            $campaign = $campaigns[$key];
+            $links = $outcomeOf['links'] ?? [];
+
+            if ($links !== []) {
+                $clicked[$key] ??= ClickedLinks::of($campaign);
+                $links = $clicked[$key]->addresses($links);
+                $compared += count($links);
+
+                if ($compared > ClickedLinks::MAX_ADDRESSES) {
+                    throw ClickedLinks::refused('its links stand for more than '.number_format(ClickedLinks::MAX_ADDRESSES).' addresses; name fewer');
+                }
+            }
+
             $constrain = match ($outcome) {
                 'received', 'not_received' => fn (Builder $message): Builder => $message->whereIn('status', $received),
                 'opened' => fn (Builder $message): Builder => $message->whereNotNull('opened_at'),
                 'not_opened' => fn (Builder $message): Builder => $message->whereIn('status', $received)->whereNull('opened_at'),
-                'clicked' => fn (Builder $message): Builder => $message->whereNotNull('clicked_at'),
-                'not_clicked' => fn (Builder $message): Builder => $message->whereIn('status', $received)->whereNull('clicked_at'),
+                // A person's click sets the email's clicked_at, so that
+                // leaves few emails whose events are looked up.
+                'clicked' => fn (Builder $message): Builder => $links === []
+                    ? $message->whereNotNull('clicked_at')
+                    : $message->whereNotNull('clicked_at')->whereHas('events', fn (Builder $event): Builder => static::whereClickOn($event, $links)),
+                'not_clicked' => fn (Builder $message): Builder => $links === []
+                    ? $message->whereIn('status', $received)->whereNull('clicked_at')
+                    : $message->whereIn('status', $received)->whereDoesntHave('events', fn (Builder $event): Builder => static::whereClickOn($event, $links)),
             };
 
-            $ofCampaign = fn (Builder $message): Builder => $constrain($message->where('campaign_id', $ids[$key]));
+            $ofCampaign = fn (Builder $message): Builder => $constrain($message->where('campaign_id', $campaign->id));
 
             $outcome === 'not_received'
                 ? $query->whereDoesntHave('messages', $ofCampaign)
                 : $query->whereHas('messages', $ofCampaign);
         }
+    }
+
+    /**
+     * A person's click on one of the stored addresses. One not applied yet
+     * (its first minute) may still turn out to be a scanner's, so it doesn't
+     * count.
+     *
+     * @param  Builder<Model>  $event  the messages' provider events
+     * @param  list<string>  $addresses
+     * @return Builder<Model>
+     */
+    protected static function whereClickOn(Builder $event, array $addresses): Builder
+    {
+        return $event
+            ->where('type', FeedbackType::Clicked)
+            ->where('is_bot', false)
+            ->whereNotNull('processed_at')
+            ->whereIn('payload->url', $addresses);
     }
 
     /**
@@ -452,19 +505,20 @@ readonly class SubscriberFilters
     }
 
     /**
-     * @return list<array{campaign: string, outcome: value-of<self::OUTCOMES>}>
+     * @return list<array{campaign: string, outcome: value-of<self::OUTCOMES>, links?: non-empty-list<string>}>
      */
     protected static function outcomes(mixed $outcomes): array
     {
         if (! is_array($outcomes) || ! array_is_list($outcomes)) {
-            throw CampaignsException::invalidFilter('campaigns', 'it takes a list of {campaign, outcome}');
+            throw CampaignsException::invalidFilter('campaigns', 'it takes a list of {campaign, outcome, links}');
         }
 
         static::bounded('campaigns', $outcomes);
+        $named = [];
 
-        return array_map(function (mixed $outcome): array {
+        $outcomes = array_map(function (mixed $outcome) use (&$named): array {
             $valid = is_array($outcome)
-                && array_diff(array_keys($outcome), ['campaign', 'outcome']) === []
+                && array_diff(array_keys($outcome), ['campaign', 'outcome', 'links']) === []
                 && is_string($outcome['campaign'] ?? null) && Keys::isValid($outcome['campaign'])
                 && in_array($outcome['outcome'] ?? null, static::OUTCOMES, true);
 
@@ -472,9 +526,51 @@ readonly class SubscriberFilters
                 throw CampaignsException::invalidFilter('campaigns', 'each names a campaign by its key and an outcome: '.implode(', ', static::OUTCOMES));
             }
 
-            /** @var array{campaign: string, outcome: value-of<self::OUTCOMES>} $outcome */
-            return ['campaign' => $outcome['campaign'], 'outcome' => $outcome['outcome']];
+            /** @var array{campaign: string, outcome: value-of<self::OUTCOMES>, links?: mixed} $outcome */
+            $links = static::links($outcome['links'] ?? null, $outcome['outcome']);
+            $named = [...$named, ...$links];
+
+            return ['campaign' => $outcome['campaign'], 'outcome' => $outcome['outcome'], ...$links === [] ? [] : ['links' => $links]];
         }, $outcomes);
+
+        // Together, so a saved set of filters stays small.
+        if (count($named) > static::MAX_VALUES) {
+            throw CampaignsException::invalidFilter('campaigns', 'it names at most '.static::MAX_VALUES.' links in all');
+        }
+
+        return $outcomes;
+    }
+
+    /**
+     * The links an outcome names, as given; none when it names none. An
+     * empty list is refused: read as any link, it would reach more people
+     * than meant.
+     *
+     * @return list<string>
+     */
+    protected static function links(mixed $links, string $outcome): array
+    {
+        if ($links === null) {
+            return [];
+        }
+
+        if (! in_array($outcome, static::LINK_OUTCOMES, true)) {
+            throw CampaignsException::invalidFilter('campaigns', 'links go only with '.implode(' and ', static::LINK_OUTCOMES));
+        }
+
+        $refused = CampaignsException::invalidFilter('campaigns', 'links takes a list of one or more labels or addresses, each as the campaign\'s report shows it');
+
+        if (! is_array($links) || ! array_is_list($links) || $links === []) {
+            throw $refused;
+        }
+
+        foreach ($links as $link) {
+            if (! is_string($link) || trim($link) === '' || mb_strlen($link) > static::MAX_LINK_LENGTH) {
+                throw $refused;
+            }
+        }
+
+        return $links;
     }
 
     /**

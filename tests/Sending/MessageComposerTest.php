@@ -218,7 +218,7 @@ describe('tracking', function (): void {
     });
 
     it('shows the web version untracked', function (): void {
-        $campaign = trackedCampaign('<a href="https://shop.test/offer" data-campaigns-no-track>Offer</a><a href="https://shop.test/other">Other</a>{{footer}}');
+        $campaign = trackedCampaign('<a href="https://shop.test/offer" data-campaigns-no-track>Offer</a><a href="https://shop.test/other" data-campaigns-label="other">Other</a>{{footer}}');
         $message = CampaignMessage::factory()->for($campaign)->create();
 
         $rendered = app(MessageComposer::class)->rendered($message, Token::generate());
@@ -226,7 +226,10 @@ describe('tracking', function (): void {
         expect($rendered->html)->toContain('href="https://shop.test/other"')
             ->not->toContain('/campaigns/l/')
             ->not->toContain('/campaigns/o/')
-            ->not->toContain('data-campaigns-no-track');
+            ->not->toContain('data-campaigns-')
+            ->and(app(MessageComposer::class)->outgoing($message, Token::generate(), Token::generate())->html)
+            ->toContain('/campaigns/l/')
+            ->not->toContain('data-campaigns-');
     });
 
     it('tracks a test email, its revision\'s rows made the first time one is composed', function (): void {

@@ -15,9 +15,10 @@ use Mozex\Campaigns\CampaignsException;
  * https; elements nested at most Html::MAX_DEPTH deep, so every rule reads
  * the whole email; and at most 90 KB of HTML once filled in for a
  * recipient and tracked (its links wrapped and its open pixel added, as
- * Tracking measures them), since Gmail clips an email past 102 KB; and at
- * most MAX_LOCALES languages, so an agent's answer about one email or a page
- * of them stays short. Every problem is reported at once.
+ * Tracking measures them), since Gmail clips an email past 102 KB; link
+ * labels (data-campaigns-label) that leave no doubt whose clicks they mean;
+ * and at most MAX_LOCALES languages, so an agent's answer about one email or
+ * a page of them stays short. Every problem is reported at once.
  */
 class ContentRules
 {
@@ -96,11 +97,79 @@ class ContentRules
             $problems[] = 'There is no '.Locales::default().' version: every email holds the default language, which recipients whose language it lacks get.';
         }
 
+        $problems = [...$problems, ...static::labelProblems(array_values($prepared))];
+
         if ($problems !== []) {
             throw CampaignsException::invalidContent($problems);
         }
 
         return array_values($prepared);
+    }
+
+    /**
+     * What is wrong with the labels on the email's links, every language
+     * together, since a campaign's clicks are kept by address whatever
+     * language they came from: a label must be one the report and the
+     * filters can name, and every address whose clicks are stored as one
+     * must carry the same label, or an audience of who clicked it would hold
+     * the wrong people.
+     *
+     * @param  list<EmailContent>  $contents
+     * @return list<string>
+     */
+    protected static function labelProblems(array $contents): array
+    {
+        $htmls = [];
+
+        foreach ($contents as $content) {
+            if (mb_check_encoding($content->html, 'UTF-8')) {
+                $htmls[$content->locale] = $content->html;
+            }
+        }
+
+        if (array_filter($htmls, fn (string $html): bool => stripos($html, LinkSources::LABEL) !== false) === []) {
+            return [];
+        }
+
+        $problems = [];
+
+        foreach ($htmls as $locale => $html) {
+            $refused = [];
+
+            foreach (LinkSources::in($html) as $link) {
+                if ($link->label !== null && ! $link->hasLabel()) {
+                    $refused[] = static::quoted($link->label, 60);
+                }
+            }
+
+            if ($refused !== []) {
+                $problems[] = "{$locale}: ".implode(', ', array_unique($refused)).' can\'t be a link\'s '.LinkSources::LABEL.': a label is lower-case letters, digits, dots, dashes and underscores, starting with a letter or digit, at most '.LinkSources::MAX_LABEL_LENGTH.' characters.';
+            }
+        }
+
+        foreach (TrackedLinks::in($htmls)->links as $stored => $written) {
+            $labels = array_values(array_unique(array_merge(...array_values($written))));
+            $unlabelled = array_keys(array_filter($written, fn (array $labels): bool => $labels === []));
+
+            if ($labels === [] || (count($labels) === 1 && $unlabelled === [])) {
+                continue;
+            }
+
+            $links = implode(', ', array_map(fn (string $url): string => static::quoted($url, 120), array_slice(array_keys($written), 0, 5)));
+            $named = implode(', ', array_map(fn (string $label): string => static::quoted($label, LinkSources::MAX_LABEL_LENGTH), array_slice($labels, 0, 5)));
+
+            $problems[] = count($written) === 1
+                ? "The links to {$links} carry several labels ({$named}): links to one address are one link, so give them one label, in every language."
+                : "Clicks on {$links} are stored as one address, ".static::quoted($stored, 120).' (a part holding an @ and anything past 2,000 characters isn\'t kept), so nobody could tell which was clicked, yet '
+                    .(count($labels) > 1 ? "they carry several labels ({$named})" : "only some carry the label {$named}").': give them all one label, or none.';
+        }
+
+        return $problems;
+    }
+
+    protected static function quoted(string $text, int $length): string
+    {
+        return '"'.mb_strimwidth($text, 0, $length, '...').'"';
     }
 
     /**

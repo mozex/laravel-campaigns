@@ -10,11 +10,10 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Queue;
 use Mozex\Campaigns\Actions\FreezeCampaignAction;
 use Mozex\Campaigns\Actions\PumpCampaignsAction;
-use Mozex\Campaigns\Actions\RecordFeedbackAction;
 use Mozex\Campaigns\Actions\UnsubscribeAction;
 use Mozex\Campaigns\Audiences\SubscriberFilters;
 use Mozex\Campaigns\CampaignsException;
-use Mozex\Campaigns\Content\Tracking;
+use Mozex\Campaigns\Content\TrackedLinks;
 use Mozex\Campaigns\Enums\ConsentAction;
 use Mozex\Campaigns\Enums\DeliveryFailure;
 use Mozex\Campaigns\Enums\EngagementTier;
@@ -27,6 +26,7 @@ use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\ConsentRecord;
 use Mozex\Campaigns\Models\ProviderEvent;
 use Mozex\Campaigns\Models\Revision;
+use Mozex\Campaigns\Models\RevisionContent;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
 
 /**
@@ -37,11 +37,12 @@ use Mozex\Campaigns\Sending\Drivers\DriverManager;
  * people who opened and clicked, with every human and machine open and click
  * the package's own pixel and links recorded, and per link the email tracks
  * the people who clicked it as well as its raw clicks, a link nobody
- * clicked included; the rates, spam reports and
- * unsubscribes per send as the stop-loss measures them, opens and clicks
- * per delivery, machines left out; the same numbers by list, language,
- * engagement tier (as it stood at the start) and mailbox provider; a
- * timeline by day in the app's timezone; and the queue as it stands now.
+ * clicked included, then the people behind each label its links carry; the
+ * rates, spam reports and unsubscribes per send as the stop-loss measures
+ * them, opens and clicks per delivery, machines left out; the same numbers
+ * by list, language, engagement tier (as it stood at the start) and mailbox
+ * provider; a timeline by day in the app's timezone; and the queue as it
+ * stands now.
  *
  * An email sent through a driver that reads nothing back (no webhooks, no
  * logs) never shows as delivered: it ends at sent. Its opens and clicks are
@@ -59,7 +60,8 @@ use Mozex\Campaigns\Sending\Drivers\DriverManager;
 class CampaignReport
 {
     /**
-     * The most links listed, those the most people clicked first.
+     * The most links listed, those the most people clicked first, and the
+     * most labels.
      */
     public const LINKS = 100;
 
@@ -223,7 +225,7 @@ class CampaignReport
         ksort($byLocale);
         ksort($timeline);
 
-        [$opens, $clicks, $links, $linksTotal] = static::events($campaign);
+        [$opens, $clicks, $links, $linksTotal, $labels, $labelsTotal] = static::events($campaign);
 
         return [
             'campaign' => [
@@ -261,6 +263,8 @@ class CampaignReport
             ],
             'links' => $links,
             'links_total' => $linksTotal,
+            'labels' => $labels,
+            'labels_total' => $labelsTotal,
             'by_list' => $byList,
             'by_locale' => $byLocale,
             'by_tier' => $byTier,
@@ -469,11 +473,13 @@ class CampaignReport
     /**
      * Every open and click recorded about the campaign's messages, a
      * person's or a machine's; per link (the LINKS the most people clicked),
-     * the people who clicked it and its raw clicks; and how many links there
-     * are in all.
+     * its label, the people who clicked it and its raw clicks, and how many
+     * links there are in all; and per label (as many again), the people who
+     * clicked any of its links, each email once, and how many labels there
+     * are.
      *
      * The links are every address the email tracks in the languages it
-     * went out in (trackedUrls()), each at 0 until clicked, so a link nobody
+     * went out in (trackedLinks()), each at 0 until clicked, so a link nobody
      * clicked reads as a result rather than as no link at all; a clicked
      * address that is none of them (a click recorded another way) is listed
      * too.
@@ -486,7 +492,7 @@ class CampaignReport
      * are read as plain rows, since hydrating each one outlasts a request at
      * hundreds of thousands.
      *
-     * @return array{0: array{human: int, machine: int}, 1: array{human: int, machine: int}, 2: list<array{url: string, people: int, human: int, machine: int}>, 3: int}
+     * @return array{0: array{human: int, machine: int}, 1: array{human: int, machine: int}, 2: list<array{url: string, label: ?string, people: int, human: int, machine: int}>, 3: int, 4: list<array{label: string, people: int}>, 5: int}
      */
     protected static function events(Campaign $campaign): array
     {
@@ -508,13 +514,17 @@ class CampaignReport
 
         $clicks = ['human' => 0, 'machine' => 0];
         $links = [];
+        $tracked = static::trackedLinks($campaign);
+        $labelOf = $tracked->labels();
+        $labels = array_fill_keys($labelOf, 0);
 
-        foreach (static::trackedUrls($campaign) as $url) {
-            $links[$url] ??= ['url' => $url, 'people' => 0, 'human' => 0, 'machine' => 0];
+        foreach ($tracked->addresses() as $url) {
+            $links[$url] = ['url' => $url, 'label' => $labelOf[$url] ?? null, 'people' => 0, 'human' => 0, 'machine' => 0];
         }
 
         // A block of emails at a time, so what is held is the links and one
-        // block's pairs of link and email, never every pair the campaign has.
+        // block's pairs of link (and label) and email, never every pair the
+        // campaign has.
         $blocks = CampaignMessage::query()
             ->where('campaign_id', $campaign->id)
             ->toBase()
@@ -524,9 +534,10 @@ class CampaignReport
             ->chunk(static::CHUNK);
 
         foreach ($blocks as $block) {
-            // The emails of this block a person clicked each link from; an
-            // email is in one block only, so the blocks' counts add up.
-            $people = [];
+            // The emails of this block a person clicked each link from, and
+            // each label's links; an email is in one block only, so the
+            // blocks' counts add up.
+            $people = $behind = [];
 
             $events = ProviderEvent::query()
                 ->where('type', FeedbackType::Clicked)
@@ -541,44 +552,55 @@ class CampaignReport
                 $url = static::clickedUrl($event->payload);
 
                 $clicks[$who]++;
-                $links[$url] ??= ['url' => $url, 'people' => 0, 'human' => 0, 'machine' => 0];
+                $links[$url] ??= ['url' => $url, 'label' => null, 'people' => 0, 'human' => 0, 'machine' => 0];
                 $links[$url][$who]++;
 
                 if ($human) {
                     $people[$url][(int) $event->message_id] = true;
+
+                    if (isset($labelOf[$url])) {
+                        $behind[$labelOf[$url]][(int) $event->message_id] = true;
+                    }
                 }
             }
 
             foreach ($people as $url => $emails) {
                 $links[$url]['people'] += count($emails);
             }
+
+            foreach ($behind as $label => $emails) {
+                $labels[$label] += count($emails);
+            }
         }
 
         usort($links, fn (array $a, array $b): int => [$b['people'], $b['human'], $b['machine'], $a['url']] <=> [$a['people'], $a['human'], $a['machine'], $b['url']]);
 
-        return [$opens, $clicks, array_slice($links, 0, static::LINKS), count($links)];
+        // A label of digits is an int key, so each is read back as text.
+        $labels = array_map(fn (int|string $label, int $people): array => ['label' => (string) $label, 'people' => $people], array_keys($labels), $labels);
+
+        usort($labels, fn (array $a, array $b): int => $b['people'] <=> $a['people'] ?: strcmp($a['label'], $b['label']));
+
+        return [$opens, $clicks, array_slice($links, 0, static::LINKS), count($links), array_slice($labels, 0, static::LINKS), count($labels)];
     }
 
     /**
-     * The addresses the campaign's frozen email tracks in the languages its
-     * emails went out in, as a click on each is stored (without a part that
-     * holds an address), so a link and its clicks are one row: nothing while
-     * clicks aren't tracked, and a language nobody was sent adds no link
-     * nobody could click. Tracking::urls() is the rule the freeze's link rows
-     * follow too.
-     *
-     * @return list<string>
+     * The links the campaign's frozen email tracks in the languages its
+     * emails went out in, by the address a click on each is stored under
+     * (without a part that holds an address), so a link and its clicks are
+     * one row: nothing while clicks aren't tracked, and a language nobody was
+     * sent adds no link nobody could click. Which links are tracked is the
+     * rule the freeze's link rows follow too (Tracking::untracked()).
      */
-    protected static function trackedUrls(Campaign $campaign): array
+    protected static function trackedLinks(Campaign $campaign): TrackedLinks
     {
         if (! $campaign->track_clicks || $campaign->frozen_revision_id === null) {
-            return [];
+            return TrackedLinks::none();
         }
 
         $revision = Revision::query()->with('contents')->find($campaign->frozen_revision_id);
 
         if (! $revision instanceof Revision || $revision->contents->isEmpty()) {
-            return [];
+            return TrackedLinks::none();
         }
 
         // The emails that went out, or may have (an unclear send), never one
@@ -597,15 +619,8 @@ class CampaignReport
         }
 
         ksort($contents);
-        $urls = [];
 
-        foreach ($contents as $content) {
-            foreach (Tracking::urls($content->html) as $url) {
-                $urls[RecordFeedbackAction::storedUrl($url)] = true;
-            }
-        }
-
-        return array_map(strval(...), array_keys($urls));
+        return TrackedLinks::in(array_map(fn (RevisionContent $content): string => $content->html, $contents));
     }
 
     /**

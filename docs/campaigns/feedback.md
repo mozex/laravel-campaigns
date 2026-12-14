@@ -102,6 +102,8 @@ It reads the logs through the driver that sent each email, so a switch of driver
 
 Each link has three counts. `people` is the number of emails with a person's click on it, and the links are ranked by it, so compare links by `people`. `human` and `machine` count every click, repeat clicks included. `human` also counts a mail app fetching a clicked link a second time: Gmail can do this from Google's network a couple of seconds after the click, with a browser's user agent, and then one Gmail reader's click shows as two `human` clicks and one person. The same goes for the campaign's `clicks`: its `people` are the emails clicked, its `human` and `machine` every click.
 
+When the email [names its links](./tracking.md#naming-links), each link shows its `label`, and `labels` lists the 20 labels the most people clicked (`labels_total` counts them all), each with its `people`: the emails with a person's click on any link with that label, each counted once. To write to those people, [name the label in the next campaign's audience](./audiences.md#who-clicked-a-link). Someone your app has since deleted no longer counts for a link, since what they clicked goes with them. In a report kept before links had labels, `label` and `labels` are `null`.
+
 ### By custom field
 
 Name one of your subscribers' custom fields in `custom_field`, and the report adds `by_custom_field`: a row with the same counts for each value people hold, such as each `plan`, so you can see which group opened and which complained.
@@ -111,4 +113,4 @@ Name one of your subscribers' custom fields in `custom_field`, and the report ad
 - It's worked out each time it's read, from the values people hold now, for a campaign still sending, a finished one and one whose report is kept alike. A kept report's other numbers stopped moving, so a late open can show here and not there.
 - A field with more than 10,000 values among the campaign's people (an order number, a date of birth) is refused.
 
-Pruning deletes events older than `campaigns.event_retention_days` (180). A finished campaign's report is kept on the campaign first, so it survives its events; a campaign still sending or paused keeps its events until it's done.
+Pruning deletes events older than `campaigns.event_retention_days` (180). A finished campaign's report is kept on the campaign first, so it survives its events, though its clickers can't be found by link any more; a campaign still sending or paused keeps its events until it's done.

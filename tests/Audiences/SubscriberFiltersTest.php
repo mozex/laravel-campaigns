@@ -91,6 +91,7 @@ it('gives back what it reads, so a saved set of filters picks the same people', 
         'opted_out' => false,
         'custom_fields' => ['plan' => 'pro', 'consented' => true],
         'dates' => [['field' => 'last_clicked', 'after' => '2026-01-01T00:00:00+03:00']],
+        'campaigns' => [['campaign' => 'spring', 'outcome' => 'clicked', 'links' => ['speed', 'https://shop.test/@brand']], ['outcome' => 'not_opened', 'campaign' => 'spring', 'links' => null]],
     ];
 
     $stored = SubscriberFilters::fromArray($filters)->toArray();
@@ -104,6 +105,7 @@ it('gives back what it reads, so a saved set of filters picks the same people', 
         'opted_out' => false,
         'custom_fields' => ['plan' => 'pro', 'consented' => true],
         'dates' => [['field' => 'last_clicked', 'after' => '2025-12-31T21:00:00+00:00', 'before' => null]],
+        'campaigns' => [['campaign' => 'spring', 'outcome' => 'clicked', 'links' => ['speed', 'https://shop.test/@brand']], ['campaign' => 'spring', 'outcome' => 'not_opened']],
     ])
         ->and(SubscriberFilters::fromArray($stored)->toArray())->toBe($stored)
         ->and(SubscriberFilters::fromArray(['locales' => [], 'custom_fields' => []])->toArray())->toBe([]);
@@ -119,6 +121,14 @@ it('refuses a filter it can\'t use, naming what to use instead', function (array
     'a blank list key' => [['lists' => ['']], 'its values are text'],
     'a locale that is not text' => [['locales' => [5]], 'its values are text or null'],
     'a country that is not a code' => [['countries' => ['USA']], 'use two-letter country codes'],
+    'links with an outcome that isn\'t a click' => [['campaigns' => [['campaign' => 'spring', 'outcome' => 'opened', 'links' => ['speed']]]], 'links go only with clicked and not_clicked'],
+    'links that are no list' => [['campaigns' => [['campaign' => 'spring', 'outcome' => 'clicked', 'links' => 'speed']]], 'links takes a list of one or more labels or addresses'],
+    'no link named' => [['campaigns' => [['campaign' => 'spring', 'outcome' => 'clicked', 'links' => []]]], 'links takes a list of one or more labels or addresses'],
+    'a link that is no text' => [['campaigns' => [['campaign' => 'spring', 'outcome' => 'clicked', 'links' => [2024]]]], 'links takes a list of one or more labels or addresses'],
+    'a blank link' => [['campaigns' => [['campaign' => 'spring', 'outcome' => 'clicked', 'links' => [' ']]]], 'links takes a list of one or more labels or addresses'],
+    'a link too long' => [['campaigns' => [['campaign' => 'spring', 'outcome' => 'clicked', 'links' => ['https://shop.test/'.str_repeat('x', 2048)]]]], 'links takes a list of one or more labels or addresses'],
+    'too many links in all' => [['campaigns' => array_fill(0, 2, ['campaign' => 'spring', 'outcome' => 'clicked', 'links' => array_fill(0, 51, 'speed')])], 'it names at most 100 links in all'],
+    'an outcome with more' => [['campaigns' => [['campaign' => 'spring', 'outcome' => 'clicked', 'link' => 'speed']]], 'each names a campaign by its key and an outcome'],
     'an unknown tier' => [['tiers' => ['vip']], 'use engaged, active, silent'],
     'a flag that is not true or false' => [['opted_out' => 'yes'], 'it is true or false'],
     'custom fields as a list' => [['custom_fields' => ['plan']], 'it takes a map of field names to values'],

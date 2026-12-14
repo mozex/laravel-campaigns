@@ -23,6 +23,7 @@ use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\ConsentRecord;
 use Mozex\Campaigns\Models\ProviderEvent;
+use Mozex\Campaigns\Models\Revision;
 use Mozex\Campaigns\Reports\CampaignReport;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
 use Mozex\Campaigns\Sending\Drivers\FakeSendOnlyDriver;
@@ -145,8 +146,8 @@ it('counts a campaign\'s messages and events, every breakdown and day included',
         ->clicks->toBe(['people' => 1, 'human' => 1, 'machine' => 2])
         ->rates->toBe(['delivery' => 60.0, 'hard_bounce' => 20.0, 'complaint' => 20.0, 'unsubscribe' => 40.0, 'open' => 33.333, 'click' => 33.333, 'basis' => 'delivered'])
         ->links->toBe([
-            ['url' => 'https://example.com/sale', 'people' => 1, 'human' => 1, 'machine' => 1],
-            ['url' => 'https://example.com/terms', 'people' => 0, 'human' => 0, 'machine' => 1],
+            ['url' => 'https://example.com/sale', 'label' => null, 'people' => 1, 'human' => 1, 'machine' => 1],
+            ['url' => 'https://example.com/terms', 'label' => null, 'people' => 0, 'human' => 0, 'machine' => 1],
         ])
         ->by_list->toBe([
             '#999' => $row(1),
@@ -219,8 +220,8 @@ it('freezes a finished campaign\'s report once, which then stays as it was', fun
         ->clicks->toEqual(['people' => 1, 'human' => 1, 'machine' => 2])
         ->unsubscribes->toEqual(['total' => 2, 'one_click' => 1, 'page' => 1, 'provider' => 0, 'other' => 0])
         ->links->toEqual([
-            ['url' => 'https://example.com/sale', 'people' => 1, 'human' => 1, 'machine' => 1],
-            ['url' => 'https://example.com/terms', 'people' => 0, 'human' => 0, 'machine' => 1],
+            ['url' => 'https://example.com/sale', 'label' => null, 'people' => 1, 'human' => 1, 'machine' => 1],
+            ['url' => 'https://example.com/terms', 'label' => null, 'people' => 0, 'human' => 0, 'machine' => 1],
         ])
         // Read now beside it: whether it tracked opens and clicks, its pauses
         // and its queue.
@@ -332,8 +333,8 @@ it('counts the people who clicked each link apart from its raw clicks', function
     expect(CampaignReport::build($campaign))
         ->clicks->toBe(['people' => 2, 'human' => 3, 'machine' => 2])
         ->links->toBe([
-            ['url' => 'https://example.com/sale', 'people' => 2, 'human' => 3, 'machine' => 1],
-            ['url' => 'https://example.com/terms', 'people' => 0, 'human' => 0, 'machine' => 1],
+            ['url' => 'https://example.com/sale', 'label' => null, 'people' => 2, 'human' => 3, 'machine' => 1],
+            ['url' => 'https://example.com/terms', 'label' => null, 'people' => 0, 'human' => 0, 'machine' => 1],
         ]);
 })->with('databases');
 
@@ -376,14 +377,46 @@ it('lists every link the sent email tracks, those nobody clicked at 0, and count
     // The French email went to nobody, so its link isn't listed.
     expect(CampaignMessage::query()->where('locale', 'fr')->sole()->status)->toBe(MessageStatus::Skipped);
     expect($report['links'])->toBe($tracked ? [
-        ['url' => 'https://social.example.com/[address]', 'people' => 1, 'human' => 1, 'machine' => 0],
-        ['url' => 'https://example.com/elsewhere', 'people' => 0, 'human' => 0, 'machine' => 1],
-        ['url' => 'https://example.com/about', 'people' => 0, 'human' => 0, 'machine' => 0],
-        ['url' => 'https://example.com/sale', 'people' => 0, 'human' => 0, 'machine' => 0],
+        ['url' => 'https://social.example.com/[address]', 'label' => null, 'people' => 1, 'human' => 1, 'machine' => 0],
+        ['url' => 'https://example.com/elsewhere', 'label' => null, 'people' => 0, 'human' => 0, 'machine' => 1],
+        ['url' => 'https://example.com/about', 'label' => null, 'people' => 0, 'human' => 0, 'machine' => 0],
+        ['url' => 'https://example.com/sale', 'label' => null, 'people' => 0, 'human' => 0, 'machine' => 0],
     ] : [
-        ['url' => 'https://example.com/elsewhere', 'people' => 0, 'human' => 0, 'machine' => 1],
+        ['url' => 'https://example.com/elsewhere', 'label' => null, 'people' => 0, 'human' => 0, 'machine' => 1],
     ])->and($report['links_total'])->toBe($tracked ? 4 : 1);
 })->with(['clicks tracked' => true, 'clicks not tracked' => false]);
+
+it('counts the people behind each label once each, those of no one at 0, and keeps the count with the report', function (string $driver): void {
+    useDatabase($driver);
+    $campaign = Campaign::factory()->create(['status' => CampaignStatus::Completed]);
+    $html = '<a href="https://example.com/speed" data-campaigns-label="speed">Speed</a><a href="https://example.com/fast" data-campaigns-label="speed">Fast</a>'
+        .'<a href="https://example.com/year" data-campaigns-label="2024">2024</a><a href="https://example.com/seo" data-campaigns-label="seo">SEO</a>'
+        .'<a href="https://example.com/ads" data-campaigns-label="ads">Ads</a><a href="https://example.com/plain">Plain</a>{{footer}}';
+    $revision = Revision::factory()->of($campaign)->withContent('en', ['html' => $html])->withContent('fr', ['html' => '<a href="https://example.com/fr" data-campaigns-label="french">FR</a>{{footer}}'])->create();
+    $campaign->forceFill(['frozen_revision_id' => $revision->id])->save();
+    [$one, $two, $scanned] = array_map(fn (): CampaignMessage => reportMessage($campaign, ['locale' => 'en', 'status' => MessageStatus::Delivered, 'sent_at' => now()->subHour()]), range(1, 3));
+
+    // One reader clicks both of a label's links: one person behind it.
+    clickOn($one, 'https://example.com/speed');
+    clickOn($one, 'https://example.com/fast');
+    clickOn($two, 'https://example.com/fast');
+    clickOn($two, 'https://example.com/year');
+    clickOn($two, 'https://example.com/plain');
+    clickOn($scanned, 'https://example.com/seo', bot: true);
+
+    $report = CampaignReport::build($campaign);
+    $labels = [['label' => 'speed', 'people' => 2], ['label' => '2024', 'people' => 1], ['label' => 'ads', 'people' => 0], ['label' => 'seo', 'people' => 0]];
+
+    expect(array_column($report['links'], 'label', 'url'))->toEqual([
+        'https://example.com/fast' => 'speed', 'https://example.com/plain' => null, 'https://example.com/speed' => 'speed',
+        'https://example.com/year' => '2024', 'https://example.com/seo' => 'seo', 'https://example.com/ads' => 'ads',
+    ])
+        ->and($report['labels'])->toBe($labels)
+        ->and($report['labels_total'])->toBe(4);
+
+    app(FreezeReportAction::class)->execute($campaign);
+    expect(CampaignReport::for($campaign->fresh())['labels'])->toEqual($labels);
+})->with('databases');
 
 it('ranks links by the people who clicked them before their raw clicks', function (): void {
     $campaign = Campaign::factory()->create();
@@ -398,8 +431,8 @@ it('ranks links by the people who clicked them before their raw clicks', functio
     clickOn($two, 'https://example.com/shared');
 
     expect(CampaignReport::build($campaign)['links'])->toBe([
-        ['url' => 'https://example.com/shared', 'people' => 2, 'human' => 2, 'machine' => 0],
-        ['url' => 'https://example.com/again', 'people' => 1, 'human' => 3, 'machine' => 0],
+        ['url' => 'https://example.com/shared', 'label' => null, 'people' => 2, 'human' => 2, 'machine' => 0],
+        ['url' => 'https://example.com/again', 'label' => null, 'people' => 1, 'human' => 3, 'machine' => 0],
     ]);
 });
 
@@ -431,5 +464,5 @@ it('adds up the people who clicked a link across every block of emails it reads'
     clickOn($messages->last(), 'https://example.com/sale');
     clickOn($messages->last(), 'https://example.com/sale');
 
-    expect(CampaignReport::build($campaign)['links'])->toBe([['url' => 'https://example.com/sale', 'people' => 2, 'human' => 3, 'machine' => 0]]);
+    expect(CampaignReport::build($campaign)['links'])->toBe([['url' => 'https://example.com/sale', 'label' => null, 'people' => 2, 'human' => 3, 'machine' => 0]]);
 });

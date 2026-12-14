@@ -34,7 +34,7 @@ class Schemas
      * The built-in subscriber filters, as list_subscribers, a saved audience
      * and a campaign's audience take them.
      */
-    public const FILTERS = 'lists (keys; list_status subscribed by default, or pending or unsubscribed), locales, countries, tiers (engaged, active, silent), opted_out, blocked, sunset (true or false), custom_fields (name to value; null matches missing), dates (a list of {field, after, before}, field one of created, last_opened, last_clicked, last_active, first_mailed, opted_out, blocked), campaigns (a list of {campaign key, outcome}, outcome one of received, not_received, opened, not_opened, clicked, not_clicked). Filters combine with AND, a filter\'s values with OR';
+    public const FILTERS = 'lists (keys; list_status subscribed by default, or pending or unsubscribed), locales, countries, tiers (engaged, active, silent), opted_out, blocked, sunset (true or false), custom_fields (name to value; null matches missing), dates (a list of {field, after, before}, field one of created, last_opened, last_clicked, last_active, first_mailed, opted_out, blocked), campaigns (a list of {campaign key, outcome}, outcome one of received, not_received, opened, not_opened, clicked, not_clicked; clicked and not_clicked also take links, labels or addresses as get_campaign_report shows them: who clicked any of them, or received it and clicked none). Filters combine with AND, a filter\'s values with OR';
 
     /**
      * A campaign's audience within its lists, as update_campaign and

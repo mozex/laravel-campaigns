@@ -20,10 +20,10 @@ use Mozex\Campaigns\Support\Token;
  * (urls()), the same rule that makes its CampaignLink rows, so a link whose
  * address held a placeholder matches no row once filled in and is never
  * wrapped. Never wrapped either: an address that isn't http(s), the
- * package's own pages, a link marked data-campaigns-no-track (the attribute
- * is taken out of every email), a link whose visible text is itself an
- * address (a reader sees where it leads), and an address longer than
- * MAX_URL_LENGTH.
+ * package's own pages, a link marked data-campaigns-no-track, a link whose
+ * visible text is itself an address (a reader sees where it leads), and an
+ * address longer than MAX_URL_LENGTH. That mark and a link's
+ * data-campaigns-label are the package's own, taken out of every email.
  */
 class Tracking
 {
@@ -43,7 +43,7 @@ class Tracking
         $urls = [];
 
         foreach (LinkSources::in($html) as $link) {
-            if (static::tracks($link)) {
+            if (static::untracked($link) === null) {
                 $urls[] = $link->url;
             }
         }
@@ -52,9 +52,27 @@ class Tracking
     }
 
     /**
+     * Why a link's clicks aren't tracked, in words that follow its name, or
+     * null when they are.
+     */
+    public static function untracked(LinkSource $link): ?string
+    {
+        return match (true) {
+            $link->noTrack !== null => 'it is marked '.LinkSources::NO_TRACK,
+            str_contains($link->url, '{{') => 'its address holds a placeholder',
+            preg_match('#^https?://#i', $link->url) !== 1 => 'its address isn\'t http or https',
+            strlen($link->url) > static::MAX_URL_LENGTH => 'its address is longer than '.static::MAX_URL_LENGTH.' characters',
+            Links::isPackagePage($link->url) => 'it leads to one of the package\'s own pages',
+            $link->showsAddress() => 'its text is itself an address',
+            default => null,
+        };
+    }
+
+    /**
      * The rendered HTML with its links wrapped (when $clicks, for the
      * addresses in $keys) and its open pixel (when $opens), for the email
-     * whose tracking token this is, and every no-track mark taken out.
+     * whose tracking token this is, and every no-track mark and label taken
+     * out.
      *
      * @param  array<string, string>  $keys  each tracked address's CampaignLink key
      */
@@ -63,11 +81,13 @@ class Tracking
         $changes = [];
 
         foreach (LinkSources::in($html) as $link) {
-            if ($link->noTrack !== null) {
-                $changes[] = [$link->noTrack[0], $link->noTrack[1] - $link->noTrack[0], ''];
+            foreach ([$link->noTrack, $link->labelAt] as $mark) {
+                if ($mark !== null) {
+                    $changes[] = [$mark[0], $mark[1] - $mark[0], ''];
+                }
             }
 
-            if ($clicks && isset($keys[$link->url]) && static::tracks($link)) {
+            if ($clicks && isset($keys[$link->url]) && static::untracked($link) === null) {
                 $changes[] = [$link->offset, $link->length, htmlspecialchars(Links::click($keys[$link->url], $token), ENT_QUOTES | ENT_HTML5, 'UTF-8')];
             }
         }
@@ -93,8 +113,8 @@ class Tracking
     }
 
     /**
-     * The rendered HTML with no tracking, only its no-track marks taken
-     * out, as the web version shows it.
+     * The rendered HTML with no tracking, only its no-track marks and labels
+     * taken out, as the web version shows it.
      */
     public static function none(string $html): string
     {
@@ -135,15 +155,5 @@ class Tracking
     protected static function pixel(string $token): string
     {
         return '<img src="'.htmlspecialchars(Links::open($token), ENT_QUOTES | ENT_HTML5, 'UTF-8').'" width="1" height="1" alt="" style="display:block;border:0">';
-    }
-
-    protected static function tracks(LinkSource $link): bool
-    {
-        return $link->noTrack === null
-            && preg_match('#^https?://#i', $link->url) === 1
-            && ! str_contains($link->url, '{{')
-            && strlen($link->url) <= static::MAX_URL_LENGTH
-            && ! Links::isPackagePage($link->url)
-            && ! $link->showsAddress();
     }
 }

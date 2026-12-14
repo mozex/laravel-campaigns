@@ -35,9 +35,9 @@ use Mozex\Campaigns\Support\Sender;
  * in the HTML and the text; a link to the privacy policy; the HTML's size
  * with its tracked links and open pixel; images without alt text or not
  * on https; every link and image fetched from the server through the
- * public-address guard; and, where switched on, a spam score from
- * Postmark's free SpamAssassin checker. The results report; none of them
- * blocks a send.
+ * public-address guard, and a label on a link whose clicks aren't tracked;
+ * and, where switched on, a spam score from Postmark's free SpamAssassin
+ * checker. The results report; none of them blocks a send.
  */
 class PreSendChecks
 {
@@ -92,7 +92,7 @@ class PreSendChecks
             $results[] = $this->images($content->locale, $email);
         }
 
-        $results[] = $this->links($rendered, $started + static::LINK_SECONDS);
+        $results[] = $this->links($rendered, $this->untrackedLabels($contents->all(), $clickTracking), $started + static::LINK_SECONDS);
 
         foreach ($rendered as $locale => $email) {
             $results[] = $this->spamScore($revision, (string) $locale, $email, $started + static::RUN_SECONDS);
@@ -213,12 +213,14 @@ class PreSendChecks
      * locales hold it, with a GET stopped once its headers arrive: what a
      * browser asks for, without reading the page (some servers refuse
      * HEAD). The package's own pages are left out, since a sample's links
-     * lead nowhere.
+     * lead nowhere. The labels that find nobody are listed first, ahead of
+     * what may be pages of broken links.
      *
      * @param  array<string, RenderedEmail>  $rendered
+     * @param  list<array{url: string, problem: string, locales: list<string>}>  $untracked  the labelled links whose clicks aren't tracked
      * @return array<string, mixed>
      */
-    protected function links(array $rendered, float $deadline): array
+    protected function links(array $rendered, array $untracked, float $deadline): array
     {
         $addresses = [];
 
@@ -258,9 +260,52 @@ class PreSendChecks
         $plural = count($addresses) === 1 ? '' : 's';
         $count = count($addresses)." link{$plural} and image{$plural}";
 
+        $message = $items === [] ? "All {$count} answered." : count($items)." of the {$count} have a problem.";
+
+        if ($untracked !== []) {
+            $message .= ' '.(count($untracked) === 1 ? 'A labelled link isn\'t' : count($untracked).' labelled links aren\'t')
+                .' tracked, so the report and an audience of who clicked leave '.(count($untracked) === 1 ? 'it' : 'them').' out.';
+        }
+
+        $items = [...$untracked, ...$items];
+
         return $items === []
-            ? $this->result('links', null, CheckStatus::Passed, "All {$count} answered.", ['checked' => $checked])
-            : $this->result('links', null, CheckStatus::Failed, count($items)." of the {$count} have a problem.", ['checked' => $checked, 'items' => $items]);
+            ? $this->result('links', null, CheckStatus::Passed, $message, ['checked' => $checked])
+            : $this->result('links', null, CheckStatus::Failed, $message, ['checked' => $checked, 'items' => $items]);
+    }
+
+    /**
+     * The links that carry a label although their clicks aren't tracked, so
+     * it names people nobody can find. Read from the HTML as written: once
+     * filled in, a link that held a placeholder looks like one that is
+     * tracked.
+     *
+     * @param  array<array-key, RevisionContent>  $contents
+     * @return list<array{url: string, problem: string, locales: list<string>}>
+     */
+    protected function untrackedLabels(array $contents, bool $clickTracking): array
+    {
+        $items = [];
+
+        foreach ($contents as $content) {
+            foreach (LinkSources::in($content->html) as $link) {
+                $reason = $link->hasLabel() ? ($clickTracking ? Tracking::untracked($link) : 'the campaign tracks no clicks') : null;
+
+                if ($reason === null) {
+                    continue;
+                }
+
+                $problem = "labelled \"{$link->label}\", but its clicks aren't tracked: {$reason}";
+                $key = $problem.' '.$link->url;
+                $items[$key] ??= ['url' => $link->url, 'problem' => $problem, 'locales' => []];
+
+                if (! in_array($content->locale, $items[$key]['locales'], true)) {
+                    $items[$key]['locales'][] = $content->locale;
+                }
+            }
+        }
+
+        return array_values($items);
     }
 
     protected function linkProblem(string $url, float $deadline): ?string

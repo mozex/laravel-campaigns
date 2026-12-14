@@ -25,6 +25,14 @@ class LinkSources extends MarkupScanner
     public const NO_TRACK = 'data-campaigns-no-track';
 
     /**
+     * The attribute that names a link, so the report and an audience of who
+     * clicked say "speed" rather than an address.
+     */
+    public const LABEL = 'data-campaigns-label';
+
+    public const MAX_LABEL_LENGTH = 64;
+
+    /**
      * @return list<LinkSource>
      */
     public static function in(string $html): array
@@ -49,6 +57,7 @@ class LinkSources extends MarkupScanner
 
         $href = $attributes['href'];
         $noTrack = $attributes[static::NO_TRACK] ?? null;
+        $label = $attributes[static::LABEL] ?? null;
 
         $found[] = new LinkSource(
             offset: $base + $href[0],
@@ -59,6 +68,8 @@ class LinkSources extends MarkupScanner
             element: $name,
             text: $name === 'a' ? static::text($html, $end) : null,
             noTrack: $noTrack === null ? null : [$base + $noTrack[2], $base + $noTrack[3]],
+            label: $label === null ? null : static::value($html, $label),
+            labelAt: $label === null ? null : [$base + $label[2], $base + $label[3]],
         );
     }
 

@@ -61,6 +61,22 @@ it('finds where a link is marked to stay untracked', function (): void {
         ->and($links[2]->noTrack)->toBeNull();
 });
 
+it('reads what a link is labelled, and where', function (): void {
+    $html = '<a href="https://shop.test/a" DATA-campaigns-label="speed">A</a><!--[if mso]><v:rect data-campaigns-label=sp&#101;ed href="https://shop.test/vml"></v:rect><![endif]-->'
+        .'<a href="https://shop.test/b" data-campaigns-label="Speed test">B</a><a href="https://shop.test/c" data-campaigns-label>C</a><a href="https://shop.test/d">D</a>'
+        .'<a href="https://shop.test/e" data-campaigns-label="'.str_repeat('a', 64).'">E</a><a href="https://shop.test/f" data-campaigns-label="'.str_repeat('a', 65).'">F</a>';
+
+    $links = LinkSources::in($html);
+    $written = fn (LinkSource $link): string => substr($html, $link->labelAt[0], $link->labelAt[1] - $link->labelAt[0]);
+
+    expect(array_map(fn (LinkSource $link): ?string => $link->label, array_slice($links, 0, 5)))->toBe(['speed', 'speed', 'Speed test', '', null])
+        ->and(array_map(fn (LinkSource $link): bool => $link->hasLabel(), $links))->toBe([true, true, false, false, false, true, false])
+        ->and($written($links[0]))->toBe('DATA-campaigns-label="speed"')
+        ->and($written($links[1]))->toBe('data-campaigns-label=sp&#101;ed')
+        ->and($written($links[3]))->toBe('data-campaigns-label')
+        ->and($links[4]->labelAt)->toBeNull();
+});
+
 it('gives offsets in the email for links inside a conditional comment', function (): void {
     $html = '<p>x</p><!--[if mso]><v:rect href="https://shop.test/vml" data-campaigns-no-track></v:rect><![endif]--><a href="https://shop.test/a">A</a>';
 

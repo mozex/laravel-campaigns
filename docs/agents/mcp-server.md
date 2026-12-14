@@ -82,7 +82,7 @@ A tool refuses an argument it doesn't take, naming the ones it does, so a mispla
 | `slow_down_campaign` | W | any pace change that sends no faster |
 | `speed_up_campaign` | W, asks | any pace change |
 | `get_campaign_status` | R | where sending stands: messages by status, failures by kind, each pause and who resumed it, the queue, the pace and limits in effect |
-| `get_campaign_report` | R | sends, deliveries, bounces, spam reports, unsubscribes, opens and clicks, with breakdowns (by a custom field too, when asked) and a timeline |
+| `get_campaign_report` | R | sends, deliveries, bounces, spam reports, unsubscribes, opens and clicks (by link and by label too), with breakdowns (by a custom field too, when asked) and a timeline |
 
 ## Settings and house rules
 

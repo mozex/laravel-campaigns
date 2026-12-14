@@ -36,11 +36,32 @@ An agent with full rights marks the static list it makes with `create_list`, and
 | `opted_out`, `blocked`, `sunset` | by those states, to count or find them |
 | `custom_fields` | by a custom field's value, `null` matching people without the field |
 | `dates` | `created`, `last_opened`, `last_clicked`, `last_active`, `first_mailed` (your app's first campaign email, or another service's when an import gave it), `opted_out` or `blocked`, after or before a time |
-| `campaigns` | what someone did with an earlier campaign: `received`, `not_received`, `opened`, `not_opened`, `clicked`, `not_clicked` |
+| `campaigns` | what someone did with an earlier campaign: `received`, `not_received`, `opened`, `not_opened`, `clicked`, `not_clicked`, the last two for [certain links](#who-clicked-a-link) when you name them |
 
 No filter matches by what a value isn't (every country but one, say, or a custom field other than a value). For that, use a [named audience](../agents/your-data.md#named-audiences), whose query is yours. An unknown filter, list or campaign is refused rather than matching nobody, so a typo never quietly empties a campaign. Each filter takes at most 100 values, and a blank date is refused rather than read as now.
 
 A saved audience is read when the campaign starts, so replacing it changes every campaign that names it and hasn't started yet.
+
+### Who clicked a link
+
+When an email links to several things, the people who clicked one of them are often the ones to write to next. Name the links beside the outcome:
+
+```json
+{"filters": {"campaigns": [{"campaign": "march-news", "outcome": "clicked", "links": ["speed"]}]}}
+```
+
+Each entry of `links` is a [label](./tracking.md#naming-links) the email gives its links, or a link's address as the campaign's report shows it (one cut to end in `...` works while only one link starts that way). `clicked` finds people who clicked any of them. `not_clicked` finds people who received the email and clicked none of them, whatever else they clicked.
+
+Only people's clicks count, the way [the report counts them](./feedback.md#reports), and a click counts from about a minute after it's made, once it has been checked for a scanner. The report's numbers include people who have since opted out or been blocked, so ask `preview_audience` how many a follow-up would reach. The group keeps growing while people still click: count it right before you ask for the approval.
+
+The filter refuses, with the reason, whatever it can't answer for sure:
+
+- a link or a label the campaign's email doesn't track (the error names the ones it does);
+- an address whose clicks are stored the same way as another link's;
+- a campaign that hasn't started, or that ran with `track_clicks` off;
+- a finished campaign whose clicks are being deleted. Clicks are kept for `campaigns.event_retention_days` (180), after which `clicked` still works for the whole email.
+
+A saved audience that names links is read again at each start, so it stops working at that age too. A click isn't a consent: a follow-up goes only to people subscribed on its lists, as any campaign does.
 
 ## Who is never mailed
 

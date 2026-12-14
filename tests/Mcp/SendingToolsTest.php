@@ -12,6 +12,7 @@ use Mozex\Campaigns\Actions\CreateCampaignAction;
 use Mozex\Campaigns\Actions\FreezeCampaignAction;
 use Mozex\Campaigns\Campaigns;
 use Mozex\Campaigns\Content\EmailSource;
+use Mozex\Campaigns\Content\LinkSources;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\MessageStatus;
@@ -249,8 +250,10 @@ it('reads a campaign\'s report through the tool, its queue as it is now', functi
 
     expect($report)->toMatchArray(['messages' => 2, 'sends' => 2, 'delivered' => 2, 'links_total' => CampaignReport::LINKS + 1, 'lists_total' => 1, 'locales_total' => 1, 'days_total' => 1])
         ->and($report['links'])->toHaveCount(ReportSummary::LINKS)
-        ->and($report['links'][0])->toBe(['url' => 'https://example.com/1', 'people' => 1, 'human' => 1, 'machine' => 0])
-        ->and(app(GetCampaignReportTool::class)->toArray()['outputSchema']['properties']['links']['items']['required'])->toBe(['url', 'people', 'human', 'machine'])
+        ->and($report['links'][0])->toBe(['url' => 'https://example.com/1', 'label' => null, 'people' => 1, 'human' => 1, 'machine' => 0])
+        ->and(app(GetCampaignReportTool::class)->toArray()['outputSchema']['properties']['links']['items']['required'])->toBe(['url', 'label', 'people', 'human', 'machine'])
+        ->and($report['labels'])->toBe([])
+        ->and($report['labels_total'])->toBe(0)
         ->and($report['campaign']['key'])->toBe('march')
         ->and($report['rates']['delivery'])->toEqual(100)
         ->and($report['failures'])->toBe([])
@@ -264,8 +267,10 @@ it('shows a report\'s largest parts with their totals, under the answer limit', 
     $report = CampaignReport::build($campaign);
 
     $report['campaign']['name'] = $long(255);
-    $report['links'] = array_map(fn (int $n): array => ['url' => $long(2048, "https://example.com/{$n}?"), 'people' => 1_000_000, 'human' => 1_000_000, 'machine' => 1_000_000], range(1, CampaignReport::LINKS));
+    $report['links'] = array_map(fn (int $n): array => ['url' => $long(2048, "https://example.com/{$n}?"), 'label' => str_pad((string) $n, LinkSources::MAX_LABEL_LENGTH, '0', STR_PAD_LEFT), 'people' => 1_000_000, 'human' => 1_000_000, 'machine' => 1_000_000], range(1, CampaignReport::LINKS));
     $report['links_total'] = 5000;
+    $report['labels'] = array_map(fn (array $link): array => ['label' => $link['label'], 'people' => 1_000_000], $report['links']);
+    $report['labels_total'] = 5000;
     $report['by_list'] = [];
     $report['by_locale'] = [];
     $report['timeline'] = [];
@@ -292,6 +297,8 @@ it('shows a report\'s largest parts with their totals, under the answer limit', 
         ->and($answer['links'])->toHaveCount(ReportSummary::LINKS)
         ->and($answer['links_total'])->toBe(5000)
         ->and(mb_strlen($answer['links'][0]['url']))->toBe(ReportSummary::URL_LENGTH + 3)
+        ->and($answer['labels'])->toHaveCount(ReportSummary::LINKS)
+        ->and($answer['labels_total'])->toBe(5000)
         ->and($answer['by_list'])->toHaveCount(ReportSummary::BREAKDOWN)
         ->and($answer['lists_total'])->toBe(61)
         // The largest first, a key PHP reads as a number kept as it was.
@@ -303,6 +310,19 @@ it('shows a report\'s largest parts with their totals, under the answer limit', 
         ->and($answer['days_total'])->toBe(400)
         ->and(Campaign::forKey('march')->report['links'])->toHaveCount(CampaignReport::LINKS);
 })->with('costly characters');
+
+it('answers no labels, rather than none, for a report kept before links had them', function (): void {
+    $campaign = draftFor(1);
+    $report = CampaignReport::build($campaign);
+    unset($report['labels'], $report['labels_total']);
+    $report['links'] = [['url' => 'https://example.com/sale', 'people' => 2, 'human' => 3, 'machine' => 0]];
+    $campaign->forceFill(['status' => CampaignStatus::Completed, 'report' => $report])->save();
+
+    expect(structuredContent(agent(Rights::Read)->tool(GetCampaignReportTool::class, ['key' => 'march'])->assertOk()->assertHasNoErrors()))
+        ->links->toEqual([['url' => 'https://example.com/sale', 'label' => null, 'people' => 2, 'human' => 3, 'machine' => 0]])
+        ->labels->toBeNull()
+        ->labels_total->toBeNull();
+});
 
 it('warns on starting and resuming through a driver that reads nothing back, and only then', function (): void {
     sendingCampaign(1, key: 'april', list: 'april-readers');
