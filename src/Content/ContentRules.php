@@ -109,8 +109,8 @@ class ContentRules
     /**
      * What is wrong with the labels on the email's links, every language
      * together, since a campaign's clicks are kept by address whatever
-     * language they came from: a label must be one the report and the
-     * filters can name, and every address whose clicks are stored as one
+     * language they came from: a label must be on a link and one the report
+     * and the filters can name, and every address whose clicks are stored as one
      * must carry the same label, or an audience of who clicked it would hold
      * the wrong people.
      *
@@ -144,6 +144,13 @@ class ContentRules
 
             if ($refused !== []) {
                 $problems[] = "{$locale}: ".implode(', ', array_unique($refused)).' can\'t be a link\'s '.LinkSources::LABEL.': a label is lower-case letters, digits, dots, dashes and underscores, starting with a letter or digit, at most '.LinkSources::MAX_LABEL_LENGTH.' characters.';
+            }
+
+            // What is left once each link's own label is taken out.
+            $stray = array_map(fn (LinkSource $mark): string => static::quoted((string) $mark->label, 60).' on <'.mb_strimwidth($mark->element, 0, 30, '...').'>', LabelMarks::in(Tracking::none($html)));
+
+            if ($stray !== []) {
+                $problems[] = "{$locale}: ".implode(', ', array_unique($stray)).' names no link: put '.LinkSources::LABEL.' once, on the link itself (an a, area or VML element with an href).';
             }
         }
 

@@ -10,6 +10,7 @@ use Mozex\Campaigns\Content\LinkSources;
 use Mozex\Campaigns\Content\TrackedLinks;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\RevisionContent;
+use Mozex\Campaigns\Reports\ReportSummary;
 use Mozex\Campaigns\Support\Keys;
 use Mozex\Campaigns\Support\ShownText;
 
@@ -21,10 +22,10 @@ use Mozex\Campaigns\Support\ShownText;
  * about them is stored.
  *
  * A name it can't tell for sure is refused with the reason, never read as
- * nobody or as too many: a link the email doesn't track, two links whose
- * clicks are stored alike, and a campaign whose clicks say nothing or may be
- * pruned. Its refusals name links as their clicks are stored, without a part
- * that holds an email address.
+ * nobody or as too many: a link the email doesn't track, an address written
+ * with a part its clicks are stored without (another link's may be stored
+ * alike), and a campaign whose clicks say nothing or may be pruned. So
+ * neither its refusals nor the filters an app stores hold an email address.
  */
 class ClickedLinks
 {
@@ -114,9 +115,8 @@ class ClickedLinks
     }
 
     /**
-     * The stored address a link's address names: as the report shows it
-     * whole, as the email writes it, or as the report cuts a long one, which
-     * then ends in "...".
+     * The stored address a link's address names: as the report shows it,
+     * whole or cut, which then ends in "...".
      */
     protected function address(string $given): string
     {
@@ -126,12 +126,12 @@ class ClickedLinks
 
         $stored = RecordFeedbackAction::storedUrl($given);
 
-        // As the email writes it: only one it really holds, since another's
-        // "@" part would be lost in the stored form too.
+        // As the email writes it, with a part no stored click keeps.
         if (isset($this->tracked->links[$stored][$given])) {
-            return count($this->tracked->links[$stored]) === 1
-                ? $stored
-                : throw static::refused("the campaign \"{$this->campaign}\" has several links whose clicks are stored as \"".ShownText::of($stored, static::NAMED_LENGTH).'", since a part of an address holding an @ and anything past 2,000 characters isn\'t kept, so nobody knows which of them was clicked');
+            $shown = ShownText::of($stored, ReportSummary::URL_LENGTH);
+
+            throw static::refused("the campaign \"{$this->campaign}\" keeps clicks on that link as \"{$shown}\", since a part of an address holding an @ and anything past 2,000 characters isn't stored; "
+                .(count($this->tracked->links[$stored]) === 1 ? 'name it so' : 'several of its links are kept as that one, so nobody knows which of them was clicked'));
         }
 
         if (str_ends_with($given, '...')) {
@@ -157,6 +157,10 @@ class ClickedLinks
     {
         $labels = array_values(array_unique($this->tracked->labels()));
         $addresses = $this->tracked->addresses();
+
+        // storedUrl() leaves an email address out of a link's address only,
+        // and what was given may be no link.
+        $name = (string) preg_replace('~[^\s/?&=#:]*(?:@|%40)[^\s/?&=#]*~i', '[address]', $name);
 
         $has = match (true) {
             $addresses === [] => 'its email tracks no link',

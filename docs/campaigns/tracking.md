@@ -49,7 +49,7 @@ Give a link a short name with `data-campaigns-label`, and the report and [an aud
 
 A label is lower-case letters, digits, dots, dashes and underscores, starting with a letter or digit, at most 64 characters. Put one label on every link that means the same thing, in every language: a button, a text link and the French page can all be `speed`, and someone who clicks two of them counts once. Like the no-track mark, the label is taken off before the email goes out and never shows on its web version.
 
-Clicks are stored by address, so two links to the same address are one link, and they take one label. A stored click also leaves out any part of the address that holds an `@`, and anything past 2,000 characters: `https://social.example.com/@one` and `https://social.example.com/@two` are kept as the same address. An email whose labels would leave it unclear who clicked what is refused when it's saved, with the links named.
+Clicks are stored by address, so two links to the same address are one link, and they take one label. A stored click also leaves out any part of the address that holds an `@`, and anything past 2,000 characters: `https://social.example.com/@one` and `https://social.example.com/@two` are kept as the same address. An email whose labels would leave it unclear who clicked what is refused when it's saved, with the links named, and so is one with a label on anything but a link (the table cell around it, say, or the image inside it).
 
 A label on a link whose clicks aren't tracked finds nobody. The `links` [pre-send check](./emails.md#pre-send-checks) lists such labels, with the reason for each.
 

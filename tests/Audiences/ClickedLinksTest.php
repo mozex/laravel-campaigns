@@ -181,7 +181,7 @@ it('finds by a label or an address the people the report counts, and no scanner'
         ->and($recipients)->toBe(['ann@example.org', 'ben@example.org', 'fay@example.org'])
         ->and(whoClicked(['2024']))->toBe(['eve'])
         ->and(whoClicked(['2024', $long]))->toBe(['eve', 'gus'])
-        ->and(whoClicked(['https://social.test/@brand']))->toBe(['eve'])
+        ->and(whoClicked(['https://social.test/[address]']))->toBe(['eve'])
         ->and(whoClicked(['speed'], 'not_clicked'))->toBe(['eve', 'gus', 'scanner'])
         ->and(whoClicked(['2024'], 'not_clicked'))->toBe(['ann', 'ben', 'cat', 'fay', 'gus', 'scanner']);
 
@@ -214,7 +214,10 @@ it('tells two addresses apart by case, and refuses two it can\'t tell apart', fu
         // The report's row, which counts both profiles' clicks together.
         ->and(whoClicked(['https://social.test/[address]']))->toBe(['social'])
         ->and(fn (): array => whoClicked(['https://social.test/@one']))
-        ->toThrow(CampaignsException::class, 'has several links whose clicks are stored as "https://social.test/[address]"')
+        ->toThrow(CampaignsException::class, 'keeps clicks on that link as "https://social.test/[address]", since a part of an address holding an @ and anything past 2,000 characters isn\'t stored; several of its links are kept as that one')
+        ->and(fn (): array => whoClicked(['https://shop.test/?for=owner@shop.test']))
+        ->toThrow(CampaignsException::class, 'keeps clicks on that link as "https://shop.test/?for=[address]", since a part of an address holding an @ and anything past 2,000 characters isn\'t stored; name it so')
+        ->and(whoClicked(['https://shop.test/?for=[address]']))->toBe([])
         // One the email doesn't hold, though its clicks would be stored alike.
         ->and(fn (): array => whoClicked(['https://shop.test/?for=ada@example.org']))
         ->toThrow(CampaignsException::class, 'has no tracked link with the label or address "https://shop.test/?for=[address]"');
@@ -231,6 +234,8 @@ it('refuses a link it can\'t tell, naming the ones the campaign has', function (
     'an address it doesn\'t have' => ['https://shop.test/spee', 'has no tracked link with the label or address "https://shop.test/spee"'],
     'a label on links nobody tracks' => ['quiet', 'has the label "quiet" only on links whose clicks aren\'t tracked'],
     'an address nobody tracks' => ['https://shop.test/quiet', 'has no tracked link'],
+    'an email address' => ['ada@example.org', 'the label or address "[address]"; its labels'],
+    'an email address to write to' => ['mailto:ada%40example.org', 'the label or address "mailto:[address]"; its labels'],
     'a cut address two links start with' => ['https://shop.test/'.str_repeat('a', 182).'...', 'has 2 links that start with "https://shop.test/aaa'],
     'a cut address no link starts with' => ['https://shop.test/b...', 'has no tracked link'],
 ]);
@@ -248,7 +253,7 @@ it('reads a cut address as the one link that starts so', function (): void {
         ->and($of('https://shop.test/wait-...'))->toBe(['https://shop.test/wait-for-it'])
         ->and($of('https://shop.test/?q=xxx...'))->toBe([substr($past, 0, 1997).'...'])
         ->and($of(substr($past, 0, 1997).'...'))->toBe([substr($past, 0, 1997).'...'])
-        ->and(fn (): array => $of($past.'1'))->toThrow(CampaignsException::class, 'has several links whose clicks are stored as');
+        ->and(fn (): array => $of($past.'1'))->toThrow(CampaignsException::class, 'several of its links are kept as that one');
 });
 
 it('refuses the links of a campaign whose clicks say nothing', function (Closure $campaign, string $message): void {

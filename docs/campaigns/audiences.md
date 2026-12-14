@@ -57,7 +57,7 @@ Only people's clicks count, the way [the report counts them](./feedback.md#repor
 The filter refuses, with the reason, whatever it can't answer for sure:
 
 - a link or a label the campaign's email doesn't track (the error names the ones it does);
-- an address whose clicks are stored the same way as another link's;
+- an address written with a part stored clicks leave out (one holding an `@`, or past 2,000 characters): name it as the report shows it, `[address]` included;
 - a campaign that hasn't started, or that ran with `track_clicks` off;
 - a finished campaign whose clicks are being deleted. Clicks are kept for `campaigns.event_retention_days` (180), after which `clicked` still works for the whole email.
 

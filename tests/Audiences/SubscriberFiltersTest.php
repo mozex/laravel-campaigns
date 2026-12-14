@@ -91,7 +91,7 @@ it('gives back what it reads, so a saved set of filters picks the same people', 
         'opted_out' => false,
         'custom_fields' => ['plan' => 'pro', 'consented' => true],
         'dates' => [['field' => 'last_clicked', 'after' => '2026-01-01T00:00:00+03:00']],
-        'campaigns' => [['campaign' => 'spring', 'outcome' => 'clicked', 'links' => ['speed', 'https://shop.test/@brand']], ['outcome' => 'not_opened', 'campaign' => 'spring', 'links' => null]],
+        'campaigns' => [['campaign' => 'spring', 'outcome' => 'clicked', 'links' => ['speed', 'https://shop.test/sale']], ['outcome' => 'not_opened', 'campaign' => 'spring', 'links' => null]],
     ];
 
     $stored = SubscriberFilters::fromArray($filters)->toArray();
@@ -105,7 +105,7 @@ it('gives back what it reads, so a saved set of filters picks the same people', 
         'opted_out' => false,
         'custom_fields' => ['plan' => 'pro', 'consented' => true],
         'dates' => [['field' => 'last_clicked', 'after' => '2025-12-31T21:00:00+00:00', 'before' => null]],
-        'campaigns' => [['campaign' => 'spring', 'outcome' => 'clicked', 'links' => ['speed', 'https://shop.test/@brand']], ['campaign' => 'spring', 'outcome' => 'not_opened']],
+        'campaigns' => [['campaign' => 'spring', 'outcome' => 'clicked', 'links' => ['speed', 'https://shop.test/sale']], ['campaign' => 'spring', 'outcome' => 'not_opened']],
     ])
         ->and(SubscriberFilters::fromArray($stored)->toArray())->toBe($stored)
         ->and(SubscriberFilters::fromArray(['locales' => [], 'custom_fields' => []])->toArray())->toBe([]);

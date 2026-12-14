@@ -218,6 +218,16 @@ it('refuses a label no filter can name, and takes one on many links, languages a
         ]))->toBe('');
 });
 
+it('refuses a label that names no link, since it would go out in the email unseen by the report', function (string $html, string $stray): void {
+    expect(contentProblems([validContent(html: $html.'{{footer}}')]))->toContain("en: {$stray} names no link: put data-campaigns-label once, on the link itself");
+})->with([
+    'on the cell around it' => ['<table><tr><td data-campaigns-label="speed"><a href="https://shop.test/a">A</a></td></tr></table>', '"speed" on <td>'],
+    'on the image in it' => ['<a href="https://shop.test/a"><img src="https://cdn.test/a.png" alt="A" data-campaigns-label="speed"></a>', '"speed" on <img>'],
+    'on a link that leads nowhere' => ['<a data-campaigns-label="speed">A</a>', '"speed" on <a>'],
+    'a second one on a link' => ['<a href="https://shop.test/a" data-campaigns-label="speed" data-campaigns-label="cta">A</a>', '"cta" on <a>'],
+    'in Outlook\'s markup' => ['<!--[if mso]><table><tr><td data-campaigns-label="speed"></td></tr></table><![endif]-->', '"speed" on <td>'],
+]);
+
 it('refuses labels that leave a click\'s link in doubt', function (array $htmls, string $problem): void {
     $contents = array_map(fn (string $html, string $locale): EmailContent => validContent($locale, $html.'{{footer}}'), $htmls, array_slice(['en', 'fr'], 0, count($htmls)));
 
