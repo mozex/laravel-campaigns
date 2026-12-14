@@ -7,12 +7,14 @@ namespace Mozex\Campaigns\Listeners;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Mail;
 use Mozex\Campaigns\Campaigns;
+use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Events\CampaignFirstComplaintEvent;
 use Mozex\Campaigns\Events\CampaignPausedEvent;
 use Mozex\Campaigns\Events\CampaignQueueStalledEvent;
 use Mozex\Campaigns\Events\QueueStalledEvent;
 use Mozex\Campaigns\Events\SettingsChangedEvent;
 use Mozex\Campaigns\Mail\CampaignAlertMail;
+use Mozex\Campaigns\Sending\SendFailed;
 use Mozex\Campaigns\Sending\StopLoss;
 use Mozex\Campaigns\Support\EmailAddress;
 use Mozex\Campaigns\Support\Settings;
@@ -36,7 +38,8 @@ use Throwable;
  * Sent at once through the app's default mailer, never queued and never
  * through the campaigns mailer: a stalled queue would hold a queued alert,
  * and the marketing domain may be what the provider just refused. A send
- * that fails is reported, never thrown, so it can't fail what paused.
+ * that fails is reported without the address, never thrown, so it can't
+ * fail what paused.
  */
 class SendCampaignAlert
 {
@@ -185,7 +188,9 @@ class SendCampaignAlert
 
             return true;
         } catch (Throwable $exception) {
-            report($exception);
+            // A mailer's refusal quotes the address ("550 5.1.1 <...>:
+            // Recipient rejected"), so it is reported scrubbed and unchained.
+            report(new CampaignsException(SendFailed::scrub('The alert mail could not be sent ('.class_basename($exception).'): '.mb_scrub($exception->getMessage(), 'UTF-8'), 1000)));
 
             return false;
         }

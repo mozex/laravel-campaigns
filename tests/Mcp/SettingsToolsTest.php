@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Mozex\Campaigns\Actions\SetHouseRulesAction;
+use Mozex\Campaigns\Actions\UpdateSettingsAction;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Enums\Rights;
 use Mozex\Campaigns\Mail\CampaignAlertMail;
@@ -167,7 +168,7 @@ describe('update_settings', function (): void {
         foreach (['config@example.com', 'new@example.com'] as $address) {
             Mail::assertSent(CampaignAlertMail::class, fn (CampaignAlertMail $mail): bool => $mail->hasTo($address)
                 && $mail->heading === 'Example: campaign settings changed'
-                && $mail->lines[0] === 'laptop changed these campaign settings through the campaigns server:'
+                && $mail->lines[0] === 'laptop changed these campaign settings:'
                 && $mail->lines[1] === 'alert_address, from "config@example.com" to "new@example.com"'
                 && $mail->lines[2] === 'stop_loss.complaints, from 2 to 0');
         }
@@ -178,6 +179,68 @@ describe('update_settings', function (): void {
         Mail::assertSent(CampaignAlertMail::class, fn (CampaignAlertMail $mail): bool => $mail->hasTo('new@example.com')
             && $mail->lines[1] === "The house rules every agent session follows now read:\n\nAsk before every start.");
     });
+
+    it('reports an alert the mailer refuses without the address it names', function (): void {
+        Exceptions::fake();
+        config()->set('campaigns.alert_address', 'old@example.com');
+        Mail::shouldReceive('to')->andThrow(new RuntimeException('550 5.1.1 <old@example.com>: Recipient address rejected'));
+
+        agent()->tool(UpdateSettingsTool::class, ['changes' => ['alert_address' => ['value' => 'new@example.com', 'current' => 'old@example.com']]])->assertOk();
+
+        Exceptions::assertReported(fn (CampaignsException $exception): bool => str_starts_with($exception->getMessage(), 'The alert mail could not be sent (RuntimeException): 550 5.1.1')
+            && ! str_contains($exception->getMessage(), 'old@example.com')
+            && $exception->getPrevious() === null);
+        Exceptions::assertNotReported(RuntimeException::class);
+    });
+
+    it('refuses a clash inside an app\'s own transaction without spoiling it, and mails nothing for a change rolled back', function (string $driver): void {
+        useDatabase($driver);
+        Exceptions::fake();
+        config()->set('campaigns.alert_address', 'alerts@example.com');
+        $table = (new StoredSetting)->getTable();
+        $clash = function (string $key) use ($table): void {
+            $raced = false;
+
+            DB::beforeExecuting(function (string $query) use (&$raced, $table, $key): void {
+                if (! $raced && str_starts_with($query, 'insert into') && str_contains($query, $table)) {
+                    $raced = true;
+                    DB::connection()->table($table)->insert(['key' => $key, 'value' => json_encode(['value' => 'Theirs.']), 'version' => 1, 'changed_by' => 'another', 'created_at' => now()]);
+                }
+            });
+        };
+
+        DB::transaction(function () use ($clash): void {
+            $clash('pace.first_day');
+
+            expect(fn () => app(UpdateSettingsAction::class)->execute(['pace.first_day' => ['value' => 300, 'current' => 100]]))
+                ->toThrow(CampaignsException::class, 'A setting changed while this change was being made');
+
+            // The app's transaction goes on.
+            CampaignList::factory()->create(['key' => 'after-the-clash']);
+        });
+
+        DB::transaction(function () use ($clash): void {
+            $clash(Settings::HOUSE_RULES);
+
+            expect(fn () => app(SetHouseRulesAction::class)->execute('Mine.', 0))
+                ->toThrow(CampaignsException::class, 'The house rules are at version 1');
+        });
+
+        expect(CampaignList::query()->where('key', 'after-the-clash')->exists())->toBeTrue()
+            ->and(StoredSetting::query()->count())->toBe(0);
+
+        // A change the app's transaction rolls back is never mailed.
+        rescue(fn () => DB::transaction(function (): void {
+            app(UpdateSettingsAction::class)->execute(['pace.first_day' => ['value' => 300, 'current' => 100]]);
+            app(SetHouseRulesAction::class)->execute('Mine.', 0);
+
+            throw new RuntimeException('The app changed its mind.');
+        }), report: false);
+
+        expect(StoredSetting::query()->count())->toBe(0);
+        Mail::assertNothingSent();
+        Exceptions::assertNothingReported();
+    })->with('databases');
 
     it('says nobody was told when no alert address is set', function (): void {
         $answer = structuredContent(agent()->tool(UpdateSettingsTool::class, ['changes' => ['pace.first_day' => ['value' => 300, 'current' => 100]]])->assertOk());

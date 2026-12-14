@@ -183,7 +183,9 @@ class Settings
     {
         $table = (new StoredSetting)->getTable();
 
+        // The write host, so a replica behind it never hides a change.
         return StoredSetting::query()
+            ->useWritePdo()
             ->whereNotExists(fn (Builder $query): Builder => $query
                 ->from($table, 'newer')
                 ->whereColumn('newer.key', $table.'.key')
@@ -193,7 +195,7 @@ class Settings
 
     /**
      * The config's value for a key, as the package reads it: whole numbers
-     * where it counts, addresses trimmed, a sunset limit that isn't a whole
+     * where it counts, addresses trimmed, a sunset_emails that isn't a whole
      * number above 0 as none, and a stop-loss limit that isn't a number (or
      * a pace value left null) as the package's own.
      */

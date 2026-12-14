@@ -24,7 +24,7 @@ return [
         'queue_stalled_subject' => ':app: jobs are waiting on the campaigns queue',
         'queue_stalled' => 'The oldest job on the ":queue" queue (connection ":connection") has waited since :since. Double opt-in emails, the sending service\'s feedback, campaign starts and their emails all wait behind it.',
         'settings_subject' => ':app: campaign settings changed',
-        'settings' => ':by changed these campaign settings through the campaigns server:',
+        'settings' => ':by changed these campaign settings:',
         'settings_someone' => 'Someone',
         'settings_change' => ':setting, from :from to :to',
         'settings_rules' => 'The house rules every agent session follows now read:',

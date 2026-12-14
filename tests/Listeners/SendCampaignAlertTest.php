@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Mail;
 use Mozex\Campaigns\Actions\PauseCampaignAction;
+use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Events\CampaignFirstComplaintEvent;
 use Mozex\Campaigns\Events\CampaignQueueStalledEvent;
 use Mozex\Campaigns\Listeners\SendCampaignAlert;
@@ -98,7 +99,11 @@ it('sends through the app\'s own mailer, a failure reported, the pause kept and 
     app(PauseCampaignAction::class)->execute($campaign, 'Too many bounces.', automatic: true);
     CampaignQueueStalledEvent::dispatch($campaign, 3, now()->subMinutes(6));
 
-    Exceptions::assertReported(InvalidArgumentException::class);
+    // Reported without the mailer's own words chained, which may quote the
+    // address.
+    Exceptions::assertReported(fn (CampaignsException $exception): bool => $exception->getMessage() === 'The alert mail could not be sent (InvalidArgumentException): Mailer [nowhere] is not defined.'
+        && $exception->getPrevious() === null);
+    Exceptions::assertNotReported(InvalidArgumentException::class);
 
     expect($campaign->fresh()->status->value)->toBe('paused')
         ->and(Cache::has(SendCampaignAlert::STALLED_MARK))->toBeFalse();
