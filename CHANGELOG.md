@@ -2,6 +2,36 @@
 
 All notable changes to `laravel-campaigns` will be documented in this file.
 
+## 1.0.0 - 2026-12-14
+
+### What's Changed
+
+* This is the first stable release. From here on, a breaking change waits for a new major version.
+* The default pace, the sunset limits, the alert and reply-to addresses and the stop-loss limits can change through the campaigns server, with no deploy. `get_settings` shows each one's value, where it comes from and its history, and `update_settings` changes it or gives it back to your config. A stored value wins over `config/campaigns.php` and its env variable, and every version is kept with who made it. [Settings changed with no deploy](https://github.com/mozex/laravel-campaigns/blob/1.0.0/docs/reference/configuration.md#settings-changed-with-no-deploy) lists them all.
+* `set_house_rules` keeps your people's own rules for agents, such as "only start campaigns on weekdays". The server's instructions carry them after `campaigns.mcp.instructions`, and `get_overview` shows them whole.
+* Claude Code asks the person before `update_settings` and `set_house_rules` run. Every change is mailed to the alert address, with the old and new values and who made it, and a changed alert address is mailed to the one it replaced too. `SettingsChangedEvent` fires for each change.
+* A campaign keeps the default pace it started with, so a new default reaches drafts only. A new sunset or stop-loss limit reaches running campaigns at their next check.
+* Name a link in an email with `data-campaigns-label="speed"`, and `get_campaign_report` counts the people who clicked it: each link shows its `label`, and `labels` (with `labels_total`) counts each person once, whichever of a label's links they clicked. All three are `null` in a report kept before this release. An email is refused when it's saved if a label isn't in the form a label takes, sits on anything but a link, or leaves it unclear who clicked what. [Naming links](https://github.com/mozex/laravel-campaigns/blob/1.0.0/docs/campaigns/tracking.md#naming-links) has the rules.
+* The `campaigns` filter takes `links` with `clicked` and `not_clicked`, so a follow-up can go to the people who clicked certain links, named by label or by address. It works for as long as the clicks are kept, `campaigns.event_retention_days` (180).
+* `update_list` describes a dynamic list too, and the sync never touches that description.
+* `get_overview` shows the house rules and each setting with its source. It lists 15 lists and campaigns, down from 20, to make room.
+* An alert mail the mailer refuses is reported to your error tracker without the address.
+
+### Upgrading
+
+Change your constraint to `^1.0.0` in `composer.json` (`^0.7.0` stops below 0.8), then `composer update mozex/laravel-campaigns`. Run `php artisan campaigns:install` and `php artisan migrate` in the same deploy, before your queue workers restart: the new migration adds the `campaign_stored_settings` table and a column to `campaigns`. Until it has run, no campaign email goes out (none is lost), no campaign can start, the stop-loss skips its checks, and `get_overview` and a template's checks and preview fail. The unsubscribe pages, the open pixel, tracked links, webhooks and confirmation emails keep working meanwhile.
+
+Coming from before `0.7`, the same two commands add every migration you're missing. Read the upgrade notes of the versions in between.
+
+Check these:
+
+- A list description over 300 characters is refused, in your own `CreateListAction` and `UpdateListAction` calls as well. The limit was 5,000, but agents only ever saw the first 300. A longer one you already have stays, shown cut until someone shortens it.
+- `Pace::resolve()` takes the campaign: `Pace::resolve($campaign)`, or `Pace::resolve($campaign, $pace)` for a pace you haven't saved.
+- Keep `campaigns.mcp.instructions` to what ships with your code, such as what the app is and the language of its emails. A rule or a fact your people change belongs in the house rules or a list's description. Together with the package's own text, the instructions and the house rules hold at most 4,096 characters.
+- A campaign already running when you update follows the pace defaults in your config until it ends, so set a new default through `update_settings` for the campaigns after it.
+
+**Full Changelog**: https://github.com/mozex/laravel-campaigns/compare/0.7.1...1.0.0
+
 ## 0.7.1 - 2026-12-13
 
 ### What's Changed
