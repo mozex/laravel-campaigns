@@ -859,3 +859,26 @@ function bearerCall(string $token, string $tool = 'get_overview'): TestResponse
         'Authorization' => "Bearer {$token}",
     ]);
 }
+
+/**
+ * update_settings' changes, nested as its schema takes them (pace, then
+ * first_day), from changes keyed by each setting's dotted name.
+ *
+ * @param  array<string, mixed>  $changes
+ * @return array<string, mixed>
+ */
+function settingChanges(array $changes): array
+{
+    $nested = [];
+
+    foreach ($changes as $key => $change) {
+        if (str_contains($key, '.')) {
+            [$group, $name] = explode('.', $key, 2);
+            $nested[$group][$name] = $change;
+        } else {
+            $nested[$key] = $change;
+        }
+    }
+
+    return $nested;
+}

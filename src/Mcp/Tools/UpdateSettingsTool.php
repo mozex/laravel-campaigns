@@ -48,24 +48,24 @@ class UpdateSettingsTool extends CampaignsTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'changes' => $schema->object(static::perSetting(fn (string $key) => $schema->object([
+            'changes' => $schema->object(static::perSetting($schema, fn (string $key) => $schema->object([
                 'value' => static::settingType($schema, $key)->description('The new value.'),
                 'reset' => $schema->boolean()->description('True gives the setting back to the config\'s value, in place of value.'),
                 'current' => static::settingType($schema, $key)->description('Required: the value that holds now (get_settings).'),
                 'default' => static::settingType($schema, $key)->description('The config\'s value (get_settings), required for a reset and every stop_loss limit.'),
-            ])->description(static::SETTING_DESCRIPTIONS[$key])))->required()->description('Each setting to change, by name.'),
+            ])->description(static::SETTING_DESCRIPTIONS[$key])))->required()->description('Each setting to change, nested as the config nests them: {"pace": {"first_day": {"value": 200, "current": 100}}}.'),
         ];
     }
 
     protected function output(JsonSchema $schema): array
     {
         return [
-            'changed' => $schema->object(static::perSetting(fn (string $key) => $schema->object([
+            'changed' => $schema->object(static::perSetting($schema, fn (string $key) => $schema->object([
                 'from' => static::settingType($schema, $key)->required(),
                 'to' => static::settingType($schema, $key)->required(),
                 'source' => $schema->string()->enum(['stored', 'config', 'default'])->required(),
                 'reaches' => $schema->string()->required(),
-            ])))->description('Each setting changed, by name: the value that held, the one that holds now, and what the change reaches.'),
+            ])))->description('Each setting changed, nested as changes is: the value that held, the one that holds now, and what the change reaches.'),
             'campaigns' => $schema->array()->items($schema->object([
                 'key' => $schema->string()->required(),
                 'name' => $schema->string()->required(),
@@ -85,7 +85,7 @@ class UpdateSettingsTool extends CampaignsTool
             throw CampaignsException::invalidValue('changes', 'is an object naming each setting to change');
         }
 
-        $applied = $update->execute($changes, static::author());
+        $applied = $update->execute(static::flattened($changes), static::author());
         $settings = Settings::current();
         $changed = [];
 
@@ -102,7 +102,7 @@ class UpdateSettingsTool extends CampaignsTool
         $open = Campaign::query()->whereIn('status', Overview::OPEN_STATUSES);
 
         return Response::structured([
-            'changed' => (object) $changed,
+            'changed' => (object) static::nested($changed),
             'campaigns' => $reachesRunning === [] ? [] : (clone $open)
                 ->orderByDesc('id')
                 ->limit(static::CAMPAIGNS)

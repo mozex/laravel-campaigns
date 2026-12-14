@@ -215,10 +215,10 @@ class Overview
     }
 
     /**
-     * Each setting's value and where it comes from, so nobody edits the
-     * config and wonders why nothing changed.
+     * Each setting's value and where it comes from, nested as the config
+     * nests them, so nobody edits the config and wonders why nothing changed.
      *
-     * @return array<string, array{value: mixed, source: string}>
+     * @return array<string, mixed>
      */
     protected static function settings(): array
     {
@@ -226,7 +226,12 @@ class Overview
         $answer = [];
 
         foreach (Settings::keys() as $key) {
-            $answer[$key] = ['value' => $settings->get($key), 'source' => $settings->source($key)];
+            if (str_contains($key, '.')) {
+                [$group, $name] = explode('.', $key, 2);
+                $answer[$group][$name] = ['value' => $settings->get($key), 'source' => $settings->source($key)];
+            } else {
+                $answer[$key] = ['value' => $settings->get($key), 'source' => $settings->source($key)];
+            }
         }
 
         return $answer;

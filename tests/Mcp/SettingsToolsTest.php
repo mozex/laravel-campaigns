@@ -33,17 +33,17 @@ describe('get_settings', function (): void {
         config()->set('campaigns.pace.per_minute', '25');
         config()->set('campaigns.stop_loss.early_hard_bounce_rate', 5);
 
-        agent()->tool(UpdateSettingsTool::class, ['changes' => ['pace.first_day' => ['value' => 300, 'current' => 100]]])->assertOk();
-        agent()->tool(UpdateSettingsTool::class, ['changes' => ['pace.first_day' => ['reset' => true, 'current' => 300, 'default' => 100]]])->assertOk();
-        agent()->tool(UpdateSettingsTool::class, ['changes' => ['pace.first_day' => ['value' => 200, 'current' => 100]]])->assertOk();
+        agent()->tool(UpdateSettingsTool::class, ['changes' => settingChanges(['pace.first_day' => ['value' => 300, 'current' => 100]])])->assertOk();
+        agent()->tool(UpdateSettingsTool::class, ['changes' => settingChanges(['pace.first_day' => ['reset' => true, 'current' => 300, 'default' => 100]])])->assertOk();
+        agent()->tool(UpdateSettingsTool::class, ['changes' => settingChanges(['pace.first_day' => ['value' => 200, 'current' => 100]])])->assertOk();
 
         $settings = structuredContent(agent(Rights::Read)->tool(GetSettingsTool::class)->assertOk());
 
-        expect(array_keys($settings['settings']))->toBe(Settings::keys())
-            ->and($settings['settings']['pace.first_day'])->toBe(['value' => 200, 'config' => 100, 'source' => 'stored', 'changed_by' => 'laptop', 'changed_at' => now()->toIso8601String()])
-            ->and($settings['settings']['pace.per_minute'])->toBe(['value' => 25, 'config' => 25, 'source' => 'config', 'changed_by' => null, 'changed_at' => null])
+        expect(array_keys($settings['settings']))->toBe(['pace', 'engagement', 'alert_address', 'mail', 'stop_loss'])
+            ->and($settings['settings']['pace']['first_day'])->toBe(['value' => 200, 'config' => 100, 'source' => 'stored', 'changed_by' => 'laptop', 'changed_at' => now()->toIso8601String()])
+            ->and($settings['settings']['pace']['per_minute'])->toBe(['value' => 25, 'config' => 25, 'source' => 'config', 'changed_by' => null, 'changed_at' => null])
             // 5 for 5.0 is still the package's own.
-            ->and($settings['settings']['stop_loss.early_hard_bounce_rate'])->toMatchArray(['value' => 5, 'source' => 'default'])
+            ->and($settings['settings']['stop_loss']['early_hard_bounce_rate'])->toMatchArray(['value' => 5, 'source' => 'default'])
             ->and($settings['house_rules'])->toBeNull();
 
         $history = structuredContent(agent(Rights::Read)->tool(GetSettingsTool::class, ['setting' => 'pace.first_day'])->assertOk());
@@ -69,24 +69,24 @@ describe('update_settings', function (): void {
         $running = Campaign::factory()->sending()->create(['key' => 'spring', 'thresholds' => ['complaints' => 1]]);
         Campaign::factory()->create(['key' => 'draft']);
 
-        $answer = structuredContent(agent()->tool(UpdateSettingsTool::class, ['changes' => [
+        $answer = structuredContent(agent()->tool(UpdateSettingsTool::class, ['changes' => settingChanges([
             'stop_loss.complaints' => ['value' => 4, 'current' => 2, 'default' => 2],
             'pace.sending_hours' => ['value' => ['09:00', '17:00'], 'current' => null],
-        ]])->assertOk());
+        ])])->assertOk());
 
-        expect($answer['changed'])->toBe([
+        expect($answer['changed'])->toBe(settingChanges([
             'pace.sending_hours' => ['from' => null, 'to' => ['09:00', '17:00'], 'source' => 'stored', 'reaches' => 'drafts only: a campaign started or scheduled keeps the default pace it started with (speed_up_campaign and slow_down_campaign change its own)'],
             'stop_loss.complaints' => ['from' => 2, 'to' => 4, 'source' => 'stored', 'reaches' => 'running campaigns and their sending domain\'s last 24 hours, at the next check; a campaign\'s own thresholds still win for it'],
-        ])
+        ]))
             ->and($answer['campaigns'])->toBe([['key' => 'spring', 'name' => $running->name, 'status' => 'sending', 'own_thresholds' => ['complaints']]])
             ->and($answer['campaigns_total'])->toBe(1)
             ->and($answer['notes'])->toBe([]);
 
         // One change that can't be made changes nothing.
-        agent()->tool(UpdateSettingsTool::class, ['changes' => [
+        agent()->tool(UpdateSettingsTool::class, ['changes' => settingChanges([
             'pace.first_day' => ['value' => 500, 'current' => 100],
             'pace.per_minute' => ['value' => 0, 'current' => 10],
-        ]])->assertHasErrors(['per_minute can\'t be used: it is a whole number from 1 to 10000']);
+        ])])->assertHasErrors(['per_minute can\'t be used: it is a whole number from 1 to 10000']);
 
         expect(Settings::value('pace.first_day'))->toBe(100)
             ->and(StoredSetting::query()->count())->toBe(2);
@@ -94,23 +94,23 @@ describe('update_settings', function (): void {
 
     it('refuses a change written against a value that moved, naming what holds and the config\'s', function (string $driver): void {
         useDatabase($driver);
-        agent()->tool(UpdateSettingsTool::class, ['changes' => ['stop_loss.complaint_rate' => ['value' => 0.1, 'current' => 0.08, 'default' => 0.08]]])->assertOk();
+        agent()->tool(UpdateSettingsTool::class, ['changes' => settingChanges(['stop_loss.complaint_rate' => ['value' => 0.1, 'current' => 0.08, 'default' => 0.08]])])->assertOk();
 
-        agent()->tool(UpdateSettingsTool::class, ['changes' => [
+        agent()->tool(UpdateSettingsTool::class, ['changes' => settingChanges([
             'stop_loss.complaint_rate' => ['value' => 0.2, 'current' => 0.08, 'default' => 0.08],
             'pace.first_day' => ['value' => 50, 'current' => 100],
-        ]])->assertHasErrors(['Nothing was changed: the settings don\'t hold what the change was written against. Now stop_loss.complaint_rate holds 0.1 and the config\'s value is 0.08.']);
+        ])])->assertHasErrors(['Nothing was changed: the settings don\'t hold what the change was written against. Now stop_loss.complaint_rate holds 0.1 and the config\'s value is 0.08.']);
 
         config()->set('campaigns.stop_loss.complaint_rate', 0.05);
 
-        agent()->tool(UpdateSettingsTool::class, ['changes' => ['stop_loss.complaint_rate' => ['value' => 0.2, 'current' => 0.1, 'default' => 0.08]]])
+        agent()->tool(UpdateSettingsTool::class, ['changes' => settingChanges(['stop_loss.complaint_rate' => ['value' => 0.2, 'current' => 0.1, 'default' => 0.08]])])
             ->assertHasErrors(['stop_loss.complaint_rate holds 0.1 and the config\'s value is 0.05']);
 
         expect(Settings::value('pace.first_day'))->toBe(100)->and(Settings::value('stop_loss.complaint_rate'))->toBe(0.1);
     })->with('databases');
 
     it('refuses what can\'t be stored, and what the person couldn\'t read in the call', function (array $changes, string $error): void {
-        agent()->tool(UpdateSettingsTool::class, ['changes' => $changes])->assertHasErrors([$error]);
+        agent()->tool(UpdateSettingsTool::class, ['changes' => settingChanges($changes)])->assertHasErrors([$error]);
 
         expect(StoredSetting::query()->count())->toBe(0);
     })->with([
@@ -130,6 +130,32 @@ describe('update_settings', function (): void {
         'an alert address given back to a config with none' => [['alert_address' => ['reset' => true, 'current' => null, 'default' => null]], 'the config has none to give back'],
     ]);
 
+    it('takes the settings nested as the config nests them, and refuses a shape it can\'t read', function (array $changes, ?string $error): void {
+        $response = agent()->tool(UpdateSettingsTool::class, ['changes' => $changes]);
+
+        if ($error === null) {
+            $response->assertOk();
+
+            expect(Settings::value('pace.first_day'))->toBe(50);
+
+            return;
+        }
+
+        $response->assertHasErrors([$error]);
+
+        expect(StoredSetting::query()->count())->toBe(0);
+    })->with([
+        'nested' => [['pace' => ['first_day' => ['value' => 50, 'current' => 100]]], null],
+        'by its dotted name' => [['pace.first_day' => ['value' => 50, 'current' => 100]], null],
+        'named twice' => [['pace.first_day' => ['value' => 50, 'current' => 100], 'pace' => ['first_day' => ['value' => 5000, 'current' => 100]]], 'The setting pace.first_day can\'t be used: it is named twice in this call.'],
+        'a group that is a value' => [['pace' => 200], 'is an object of its settings, such as {"pace": {"first_day": {"value": ..., "current": ...}}}'],
+        'an empty group' => [['stop_loss' => []], 'such as {"stop_loss": {"early_until"'],
+        'an unknown group' => [['queue' => ['name' => ['value' => 'x', 'current' => 'campaigns']]], 'There is no setting "queue"'],
+        'an unknown setting of a group' => [['pace' => ['speed' => ['value' => 1, 'current' => 1]]], 'There is no setting "pace.speed"'],
+        'a setting that is a value' => [['pace' => ['first_day' => 200]], 'its change is an object'],
+        'a list' => [[['value' => 1]], 'There is no setting "0"'],
+    ]);
+
     it('refuses a change another made meanwhile, unreported', function (string $driver): void {
         useDatabase($driver);
         Exceptions::fake();
@@ -146,7 +172,7 @@ describe('update_settings', function (): void {
             }
         });
 
-        agent()->tool(UpdateSettingsTool::class, ['changes' => ['pace.first_day' => ['value' => 300, 'current' => 100]]])
+        agent()->tool(UpdateSettingsTool::class, ['changes' => settingChanges(['pace.first_day' => ['value' => 300, 'current' => 100]])])
             ->assertHasErrors(['A setting changed while this change was being made, so nothing was changed.']);
         Settings::current()->forget();
 
@@ -158,10 +184,10 @@ describe('update_settings', function (): void {
     it('mails every change to the alert address, and a changed alert address to the one it replaced', function (): void {
         config()->set('campaigns.alert_address', 'config@example.com');
 
-        agent()->tool(UpdateSettingsTool::class, ['changes' => [
+        agent()->tool(UpdateSettingsTool::class, ['changes' => settingChanges([
             'alert_address' => ['value' => 'New@Example.com', 'current' => 'config@example.com'],
             'stop_loss.complaints' => ['value' => 0, 'current' => 2, 'default' => 2],
-        ]])->assertOk();
+        ])])->assertOk();
 
         Mail::assertSentCount(2);
 
@@ -185,7 +211,7 @@ describe('update_settings', function (): void {
         config()->set('campaigns.alert_address', 'old@example.com');
         Mail::shouldReceive('to')->andThrow(new RuntimeException('550 5.1.1 <old@example.com>: Recipient address rejected'));
 
-        agent()->tool(UpdateSettingsTool::class, ['changes' => ['alert_address' => ['value' => 'new@example.com', 'current' => 'old@example.com']]])->assertOk();
+        agent()->tool(UpdateSettingsTool::class, ['changes' => settingChanges(['alert_address' => ['value' => 'new@example.com', 'current' => 'old@example.com']])])->assertOk();
 
         Exceptions::assertReported(fn (CampaignsException $exception): bool => str_starts_with($exception->getMessage(), 'The alert mail could not be sent (RuntimeException): 550 5.1.1')
             && ! str_contains($exception->getMessage(), 'old@example.com')
@@ -243,14 +269,14 @@ describe('update_settings', function (): void {
     })->with('databases');
 
     it('says nobody was told when no alert address is set', function (): void {
-        $answer = structuredContent(agent()->tool(UpdateSettingsTool::class, ['changes' => ['pace.first_day' => ['value' => 300, 'current' => 100]]])->assertOk());
+        $answer = structuredContent(agent()->tool(UpdateSettingsTool::class, ['changes' => settingChanges(['pace.first_day' => ['value' => 300, 'current' => 100]])])->assertOk());
 
         expect($answer['notes'])->toBe([UpdateSettingsTool::UNSEEN]);
         Mail::assertNothingSent();
     });
 
     it('is offered to full rights only, and asks the person first', function (): void {
-        agent(Rights::Read)->tool(UpdateSettingsTool::class, ['changes' => ['pace.first_day' => ['value' => 3, 'current' => 100]]])->assertNotRegistered();
+        agent(Rights::Read)->tool(UpdateSettingsTool::class, ['changes' => settingChanges(['pace.first_day' => ['value' => 3, 'current' => 100]])])->assertNotRegistered();
         agent(Rights::Read)->tool(SetHouseRulesTool::class, ['text' => 'x', 'replaces' => 0])->assertNotRegistered();
 
         expect(app(UpdateSettingsTool::class)->requiresApproval())->toBeTrue()
@@ -332,14 +358,14 @@ describe('the overview', function (): void {
     it('carries the settings with their sources, and the lists\' descriptions while they fit', function (): void {
         config()->set('campaigns.pace.per_minute', 25);
         CampaignList::factory()->create(['key' => 'readers', 'description' => 'Readers of the blog; mail them weekly at most.']);
-        agent()->tool(UpdateSettingsTool::class, ['changes' => ['pace.first_day' => ['value' => 300, 'current' => 100]]])->assertOk();
+        agent()->tool(UpdateSettingsTool::class, ['changes' => settingChanges(['pace.first_day' => ['value' => 300, 'current' => 100]])])->assertOk();
 
         $overview = structuredContent(agent(Rights::Read)->tool(OverviewTool::class)->assertOk());
 
-        expect($overview['settings'])->toHaveKeys(Settings::keys())
-            ->and($overview['settings']['pace.first_day'])->toBe(['value' => 300, 'source' => 'stored'])
-            ->and($overview['settings']['pace.per_minute'])->toBe(['value' => 25, 'source' => 'config'])
-            ->and($overview['settings']['pace.daily_growth'])->toBe(['value' => 20, 'source' => 'default'])
+        expect($overview['settings'])->toHaveKeys(['pace.first_day', 'engagement.sunset_emails', 'alert_address', 'mail.reply_to', 'stop_loss.complaints'])
+            ->and($overview['settings']['pace']['first_day'])->toBe(['value' => 300, 'source' => 'stored'])
+            ->and($overview['settings']['pace']['per_minute'])->toBe(['value' => 25, 'source' => 'config'])
+            ->and($overview['settings']['pace']['daily_growth'])->toBe(['value' => 20, 'source' => 'default'])
             ->and($overview['lists'][0]['description'])->toBe('Readers of the blog; mail them weekly at most.')
             ->and($overview['lists_note'])->toBeNull();
     });

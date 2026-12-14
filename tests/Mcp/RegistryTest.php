@@ -116,6 +116,28 @@ it('answers the readings and their warnings on exactly a start, a resume and a s
     expect($answering)->toBe([ResumeCampaignTool::class, SpeedUpCampaignTool::class, StartCampaignTool::class]);
 });
 
+it('names every argument as the strictest clients take a property\'s name', function (): void {
+    // Some clients have refused a dot or any other character in a property's
+    // name, dropping every tool of the server with it.
+    $names = function (array $node, string $path) use (&$names): array {
+        $bad = [];
+
+        foreach ($node['properties'] ?? [] as $key => $child) {
+            if (preg_match('/^[a-zA-Z0-9_-]{1,64}$/', (string) $key) !== 1) {
+                $bad[] = "{$path}.{$key}";
+            }
+
+            $bad = [...$bad, ...$names((array) $child, "{$path}.{$key}")];
+        }
+
+        return is_array($node['items'] ?? null) ? [...$bad, ...$names($node['items'], "{$path}[]")] : $bad;
+    };
+
+    foreach (toolClasses() as $class) {
+        expect($names(app($class)->toArray()['inputSchema'], ''))->toBe([], "{$class} names an argument a client may refuse.");
+    }
+});
+
 it('asks the person before exactly the risky calls', function (): void {
     $asking = array_values(array_filter(toolClasses(), fn (string $class): bool => app($class)->requiresApproval()));
     sort($asking);

@@ -122,6 +122,8 @@ describe('reading', function (): void {
         // The confirmation email's fallback before the migration ran, and
         // the note telling a config that can't be read from one that isn't
         // set; the reader itself names no key.
+        sort($found);
+
         expect(array_map(fn (string $at): string => strstr($at, ':', true), $found))->toBe([
             'src/Mail/ConfirmSubscriptionMail.php',
             'src/Support/Engagement.php',

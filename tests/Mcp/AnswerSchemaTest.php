@@ -444,23 +444,23 @@ it('answers every tool within its output schema, through a template\'s checks an
         'alert_address' => 'alerts-2@example.com', 'mail.reply_to' => 'replies@example.com',
         ...collect(StopLoss::KEYS)->mapWithKeys(fn (string $key): array => ['stop_loss.'.$key => in_array($key, StopLoss::RATES, true) ? 1.5 : 7])->all(),
     ];
-    answered(UpdateSettingsTool::class, ['changes' => collect($new)->map(fn (mixed $value, string $key): array => [
+    answered(UpdateSettingsTool::class, ['changes' => settingChanges(collect($new)->map(fn (mixed $value, string $key): array => [
         'value' => $value,
         'current' => Settings::value($key),
         ...str_starts_with($key, 'stop_loss.') ? ['default' => Settings::config($key)] : [],
-    ])->all()]);
+    ])->all())]);
     answered(SetHouseRulesTool::class, ['text' => "Ask before starting a campaign.\nNever mail the members list directly.", 'replaces' => 0]);
     answered(GetSettingsTool::class);
     answered(OverviewTool::class);
     answered(GetSettingsTool::class, ['setting' => 'pace.sending_hours']);
     answered(GetSettingsTool::class, ['setting' => 'house_rules']);
-    answered(UpdateSettingsTool::class, ['changes' => collect($new)->map(fn (mixed $value, string $key): array => [
+    answered(UpdateSettingsTool::class, ['changes' => settingChanges(collect($new)->map(fn (mixed $value, string $key): array => [
         'reset' => true,
         'current' => $value,
         'default' => Settings::config($key),
-    ])->all()]);
+    ])->all())]);
     config(['campaigns.pace.daily_cap' => null, 'campaigns.pace.sending_hours' => null, 'campaigns.engagement.sunset_emails' => null, 'campaigns.alert_address' => null]);
-    expect(answered(UpdateSettingsTool::class, ['changes' => ['pace.first_day' => ['value' => 120, 'current' => 100]]])['notes'])->toBe([UpdateSettingsTool::UNSEEN])
+    expect(answered(UpdateSettingsTool::class, ['changes' => settingChanges(['pace.first_day' => ['value' => 120, 'current' => 100]])])['notes'])->toBe([UpdateSettingsTool::UNSEEN])
         ->and(answered(SetHouseRulesTool::class, ['text' => null, 'replaces' => 1]))->text->toBeNull()->notes->toBe([UpdateSettingsTool::UNSEEN]);
     answered(GetSettingsTool::class, ['setting' => 'house_rules']);
 

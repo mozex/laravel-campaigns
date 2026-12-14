@@ -6,16 +6,19 @@ namespace Mozex\Campaigns\Mcp\Tools\Concerns;
 
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
+use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Models\StoredSetting;
 use Mozex\Campaigns\Support\Settings;
 use Mozex\Campaigns\Support\ShownText;
 
 /**
  * The stored settings as the tools and the overview take and answer them:
- * keyed by name, each value typed as its key holds it (a whole number, a
- * number, text, a pair of times, or null where the key takes one), so a
- * client checking a call or an answer against its schema reads each one
- * right.
+ * nested as the config nests them (pace.first_day is pace, then first_day),
+ * each value typed as its key holds it (a whole number, a number, text, a
+ * pair of times, or null where the key takes one), so a client checking a
+ * call or an answer against its schema reads each one right. Nested rather
+ * than keyed by the dotted name, since some clients refuse a dot in a
+ * property's name and would drop every tool with it.
  */
 trait DescribesSettings
 {
@@ -68,20 +71,139 @@ trait DescribesSettings
     }
 
     /**
-     * One property per setting, each from the given builder.
+     * One property per setting, each from the given builder, nested as the
+     * config nests them.
      *
-     * @param  callable(string): Type  $property
+     * @param  callable(string): Type  $property  given the setting's dotted name
+     * @param  bool  $required  whether every group and setting is there
      * @return array<string, Type>
      */
-    protected static function perSetting(callable $property): array
+    protected static function perSetting(JsonSchema $schema, callable $property, bool $required = false): array
     {
-        $properties = [];
+        $groups = [];
 
         foreach (Settings::keys() as $key) {
-            $properties[$key] = $property($key);
+            $type = $property($key);
+
+            if (! str_contains($key, '.')) {
+                $groups[$key] = $required ? $type->required() : $type;
+
+                continue;
+            }
+
+            [$group, $name] = explode('.', $key, 2);
+            $groups[$group][$name] = $required ? $type->required() : $type;
         }
 
-        return $properties;
+        return array_map(function (Type|array $group) use ($schema, $required): Type {
+            if ($group instanceof Type) {
+                return $group;
+            }
+
+            $object = $schema->object($group);
+
+            return $required ? $object->required() : $object;
+        }, $groups);
+    }
+
+    /**
+     * Values by dotted setting name, nested as the schema nests them.
+     *
+     * @param  array<string, mixed>  $values
+     * @return array<string, mixed>
+     */
+    protected static function nested(array $values): array
+    {
+        $nested = [];
+
+        foreach ($values as $key => $value) {
+            if (str_contains($key, '.')) {
+                [$group, $name] = explode('.', $key, 2);
+                $nested[$group][$name] = $value;
+            } else {
+                $nested[$key] = $value;
+            }
+        }
+
+        return $nested;
+    }
+
+    /**
+     * Nested values by dotted setting name again. A dotted name at the top
+     * passes as it is; one named twice is refused, since the person approving
+     * would read two values for one setting, and so is a group that isn't an
+     * object of settings.
+     *
+     * @param  array<array-key, mixed>  $nested
+     * @return array<string, mixed>
+     *
+     * @throws CampaignsException
+     */
+    protected static function flattened(array $nested): array
+    {
+        $values = [];
+        $put = function (string $name, mixed $value) use (&$values): void {
+            if (array_key_exists($name, $values)) {
+                throw CampaignsException::invalidStoredSetting($name, 'it is named twice in this call');
+            }
+
+            $values[$name] = $value;
+        };
+
+        foreach ($nested as $group => $value) {
+            $group = (string) $group;
+
+            if (Settings::isKey($group)) {
+                $put($group, $value);
+
+                continue;
+            }
+
+            if (! in_array($group, static::groups(), true)) {
+                $put($group, $value);
+
+                continue;
+            }
+
+            if (! is_array($value) || $value === [] || array_is_list($value)) {
+                throw CampaignsException::invalidValue("changes' {$group}", 'is an object of its settings, such as {"'.$group.'": {"'.static::firstOf($group).'": {"value": ..., "current": ...}}}');
+            }
+
+            foreach ($value as $name => $setting) {
+                $put($group.'.'.$name, $setting);
+            }
+        }
+
+        return $values;
+    }
+
+    /**
+     * The groups the settings nest under.
+     *
+     * @return list<string>
+     */
+    protected static function groups(): array
+    {
+        $groups = [];
+
+        foreach (Settings::keys() as $key) {
+            if (str_contains($key, '.')) {
+                $groups[] = strstr($key, '.', true);
+            }
+        }
+
+        return array_values(array_unique($groups));
+    }
+
+    protected static function firstOf(string $group): string
+    {
+        foreach (Settings::keys() as $key) {
+            if (str_starts_with($key, $group.'.')) {
+                return substr($key, strlen($group) + 1);
+            }
+        }
+
+        return $group;
     }
 
     /**

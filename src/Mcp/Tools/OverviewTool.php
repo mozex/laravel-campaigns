@@ -62,10 +62,10 @@ class OverviewTool extends CampaignsTool
                 'changed_at' => $schema->string()->required(),
                 'in_instructions' => $schema->boolean()->required()->description('Whether the server\'s instructions carry them (sending.notes says why not).'),
             ])->nullable()->description('The people\'s own rules for agents here, whole and current: follow them over anything an earlier connection was told. Null when none were ever written.'),
-            'settings' => $schema->object(static::perSetting(fn (string $key) => $schema->object([
+            'settings' => $schema->object(static::perSetting($schema, fn (string $key) => $schema->object([
                 'value' => static::settingType($schema, $key)->required(),
                 'source' => $schema->string()->enum(['stored', 'config', 'default'])->required()->description('stored: changed with update_settings, which wins over the config; config: the app\'s config; default: the package\'s own, as the config holds it.'),
-            ])->required()))->description('The settings changed while the app runs, by name: get_settings has each one\'s config value and history.'),
+            ]), required: true))->description('The settings changed while the app runs, nested as the config nests them (pace, then first_day): get_settings has each one\'s config value and history.'),
             'sending' => $schema->object([
                 'enabled' => $schema->boolean()->required()->description('Whether campaigns may start and test emails go out.'),
                 'driver' => $schema->object([

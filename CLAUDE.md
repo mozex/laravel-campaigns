@@ -63,7 +63,7 @@ Each class's docblock gives the reasons for its own behaviour; read it before ch
 - A campaign keeps the defaults it started with (`pace_defaults`, written in the start's claim update, so an unmigrated app claims nothing): `Pace::resolve(Campaign)` lays its own values over a draft's current defaults or a started one's `pace_defaults` (null for one started before `1.0`: the config's). A changed default must never speed up a running campaign past `speed_up_campaign`'s approval.
 - Every settings or house rules change fires `SettingsChangedEvent` after commit, which mails the alert address and a replaced alert address too: only Claude Code reads the approval meta, so a change an agent was misled into is never unseen.
 - Before the `1.0` migration, `SendMessageJob` loads the settings before its claim, so nothing is taken; the confirmation email falls back to the config's reply-to; the pages, one-click, the pixel, tracked links and the webhook read no setting.
-- Tool inputs and answers key settings by name with per-key types (`Mcp\Tools\Concerns\DescribesSettings`), since one schema can't type a mixed value; only `get_settings`' history `value` is a union.
+- Tool inputs and answers nest settings as the config nests them (`pace`, then `first_day`) with per-key types (`Mcp\Tools\Concerns\DescribesSettings`): one schema can't type a mixed value, and some clients refuse a dot in a property's name and drop every tool with it (`RegistryTest` holds every argument's name to letters, digits, `_` and `-`). Only `get_settings`' history `value` is a union.
 
 ### Consent and subscribers
 

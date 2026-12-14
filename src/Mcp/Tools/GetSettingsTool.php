@@ -46,13 +46,13 @@ class GetSettingsTool extends CampaignsTool
     protected function output(JsonSchema $schema): array
     {
         return [
-            'settings' => $schema->object(static::perSetting(fn (string $key) => $schema->object([
+            'settings' => $schema->object(static::perSetting($schema, fn (string $key) => $schema->object([
                 'value' => static::settingType($schema, $key)->required()->description('What holds.'),
                 'config' => static::settingType($schema, $key)->required()->description('The config\'s value, which a reset gives back.'),
                 'source' => $schema->string()->enum(['stored', 'config', 'default'])->required(),
                 'changed_by' => $schema->string()->nullable()->required()->description('Who stored the value that holds; null when it comes from the config.'),
                 'changed_at' => $schema->string()->nullable()->required(),
-            ])->required()))->description('Every setting, by name: its value and where it comes from.'),
+            ]), required: true))->description('Every setting, nested as the config nests them (pace, then first_day): its value and where it comes from.'),
             'house_rules' => $schema->object([
                 'text' => $schema->string()->nullable()->required(),
                 'version' => $schema->integer()->required()->description('What set_house_rules\' replaces names.'),
@@ -102,7 +102,7 @@ class GetSettingsTool extends CampaignsTool
         $rules = $settings->row(Settings::HOUSE_RULES);
 
         return Response::structured([
-            'settings' => $answer,
+            'settings' => static::nested($answer),
             'house_rules' => $rules === null ? null : [
                 'text' => $settings->houseRules(),
                 'version' => $rules->version,

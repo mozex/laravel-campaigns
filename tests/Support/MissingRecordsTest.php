@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Mozex\Campaigns\Support\MissingRecords;
 use Mozex\Campaigns\Tests\Fixtures\Member;
+use Ramsey\Uuid\Uuid;
 
 it('names the keys no record has, reading past global scopes, a soft-deleted record gone only when asked', function (string $driver): void {
     useDatabase($driver);
@@ -76,7 +77,9 @@ it('asks nothing of a table whose keys are stored otherwise than the model shows
     };
     $person::$cast = $cast;
     $person = new $person;
-    DB::table('people')->insert(['id' => Str::uuid()->getBytes()]);
+    // A fixed key: random bytes now and then decode as text, which the
+    // binary cast refuses, failing the run by chance.
+    DB::table('people')->insert(['id' => Uuid::fromString('3f2a9c1e-7b4d-4e8a-9c0f-2d6b8e1a5c37')->getBytes()]);
 
     expect(MissingRecords::unreadable($person))->toBe($readable ? null : "The people table's records can't be looked up by their key");
 })->with([
