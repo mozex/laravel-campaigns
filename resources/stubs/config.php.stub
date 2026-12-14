@@ -22,7 +22,10 @@ return [
     // What the pages and emails call the app; default APP_NAME.
     'name' => env('CAMPAIGNS_NAME'),
 
-    // The mailer campaigns go through, and the sender they start with.
+    // The mailer campaigns go through, and the sender they start with. The
+    // reply-to address, the alert address, the default pace, the sunset
+    // limits and the stop-loss can also be changed through the campaigns
+    // server (update_settings), and a stored value wins over this file.
     'mail' => [
         'mailer' => env('CAMPAIGNS_MAILER', 'campaigns'),
         'from' => [
@@ -54,7 +57,9 @@ return [
     // Read-only data agents may read: ['courses' => App\Campaigns\CourseResource::class].
     'resources' => [],
 
-    // Who may use the MCP server, tried in order, and your own text for agents.
+    // Who may use the MCP server, tried in order, and your own text for
+    // agents: what ships with the code (what the app is, its language),
+    // never a list, a count or a plan, which the house rules hold.
     'mcp' => [
         'guards' => ['campaigns'],
         'instructions' => null,

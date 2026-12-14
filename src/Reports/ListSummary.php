@@ -24,13 +24,19 @@ use Mozex\Campaigns\Support\ShownText;
 class ListSummary
 {
     /**
-     * How much of a description a row shows, so a page of lists stays short.
+     * The longest description a list takes, and the most a row shows of one
+     * saved longer before that limit, saying it is cut.
      */
     public const DESCRIPTION_LENGTH = 300;
 
     /**
+     * What follows a description cut to DESCRIPTION_LENGTH.
+     */
+    public const CUT = ' (cut: update_list with a shorter description shows it whole)';
+
+    /**
      * @param  iterable<CampaignList>  $lists
-     * @param  bool  $details  Add each list's description (cut to DESCRIPTION_LENGTH), its default basis, and when it was made and archived.
+     * @param  bool  $details  Add each list's description (description()), its default basis, and when it was made and archived.
      * @param  ?int  $nameLength  Cut each name to this many characters.
      * @param  bool  $activity  Add how each list fills and when it was last used (ListActivity).
      * @return list<array<string, mixed>>
@@ -72,7 +78,7 @@ class ListSummary
             return [
                 'key' => $list->key,
                 'name' => ShownText::of($list->name, $nameLength),
-                ...$details ? ['description' => ShownText::of($list->description, static::DESCRIPTION_LENGTH)] : [],
+                ...$details ? ['description' => static::description($list)] : [],
                 'kind' => $list->kind->value,
                 'is_default' => $list->is_default,
                 'double_opt_in' => $list->double_opt_in,
@@ -87,6 +93,21 @@ class ListSummary
                 ...$activities[$list->id] ?? [],
             ];
         })->all();
+    }
+
+    /**
+     * A list's description as a row shows it: whole, or one saved longer
+     * than a list takes now cut, saying so.
+     */
+    public static function description(CampaignList $list): ?string
+    {
+        $description = $list->description;
+
+        if ($description === null || mb_strlen($description) <= static::DESCRIPTION_LENGTH) {
+            return ShownText::of($description);
+        }
+
+        return ShownText::of($description, static::DESCRIPTION_LENGTH).static::CUT;
     }
 
     /**

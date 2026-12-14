@@ -252,17 +252,25 @@ class Engagement
     }
 
     /**
-     * campaigns.engagement.sunset_emails, or null when ignored emails stop
-     * nobody: unset, or anything but a whole number above 0.
+     * The sunset_emails setting (Settings: stored, else the config's), or
+     * null when ignored emails stop nobody: unset, or anything but a whole
+     * number above 0.
      */
     public static function sunsetEmails(): ?int
     {
-        $emails = config('campaigns.engagement.sunset_emails');
+        $emails = Settings::value('engagement.sunset_emails');
 
-        // filter_var() reads true as 1, which would stop people after one.
-        $emails = is_bool($emails) ? false : filter_var($emails, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        return is_int($emails) && $emails > 0 ? $emails : null;
+    }
 
-        return is_int($emails) ? $emails : null;
+    /**
+     * The sunset_months setting, or null when time sunsets nobody.
+     */
+    public static function sunsetMonths(): ?int
+    {
+        $months = Settings::value('engagement.sunset_months');
+
+        return $months === null ? null : (int) $months;
     }
 
     /**
@@ -273,12 +281,10 @@ class Engagement
      */
     public static function settings(): array
     {
-        $months = config('campaigns.engagement.sunset_months', 12);
-
         return [
             'engaged_days' => (int) config('campaigns.engagement.engaged_days', 90),
             'active_days' => (int) config('campaigns.engagement.active_days', 365),
-            'sunset_months' => $months === null ? null : (int) $months,
+            'sunset_months' => static::sunsetMonths(),
             'sunset_emails' => static::sunsetEmails(),
         ];
     }
@@ -293,8 +299,9 @@ class Engagement
             return null;
         }
 
-        return (config('campaigns.engagement.sunset_emails') === null
-            ? 'Nobody is dropped for the emails they ignore (campaigns.engagement.sunset_emails isn\'t set): with it, 3 say, a silent person who ignored that many campaign emails is no longer mailed, well before sunset_months.'
+        // A stored null is a choice; only the config's can be unreadable.
+        return (Settings::current()->source('engagement.sunset_emails') === 'stored' || config('campaigns.engagement.sunset_emails') === null
+            ? 'Nobody is dropped for the emails they ignore (engagement.sunset_emails isn\'t set): with it, 3 say, a silent person who ignored that many campaign emails is no longer mailed, well before sunset_months. update_settings sets it.'
             : 'campaigns.engagement.sunset_emails isn\'t a whole number above 0, so nobody is dropped for the emails they ignore.').Docs::see(Docs::ENGAGEMENT);
     }
 
@@ -442,9 +449,9 @@ class Engagement
 
     protected static function sunsetCutoff(): ?CarbonInterface
     {
-        $months = config('campaigns.engagement.sunset_months', 12);
+        $months = static::sunsetMonths();
 
-        return $months === null ? null : static::today()->subMonthsNoOverflow((int) $months);
+        return $months === null ? null : static::today()->subMonthsNoOverflow($months);
     }
 
     protected static function today(): CarbonInterface

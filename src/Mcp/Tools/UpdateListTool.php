@@ -21,7 +21,7 @@ use Mozex\Campaigns\Reports\ListSummary;
 
 #[Name('update_list')]
 #[Title('Change a list')]
-#[Description('Changes a static list\'s name or description (null clears it), and whether any list, a dynamic one included, is a default list (is_default): a campaign created without lists of its own goes to the default lists, while a list not marked default gets only the campaigns that name it. Marking or unmarking a list changes no campaign that already exists. An archived list can\'t be marked default. Its key never changes; a dynamic list\'s name and description come from the app.')]
+#[Description('Changes a static list\'s name, any list\'s description (null clears it; at most '.ListSummary::DESCRIPTION_LENGTH.' characters), and whether any list is a default list (is_default): a campaign created without lists of its own goes to the default lists, while a list not marked default gets only the campaigns that name it. Marking or unmarking a list changes no campaign that already exists. An archived list can\'t be marked default. Its key never changes, and a dynamic list\'s name comes from the app.')]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
 #[IsDestructive]
@@ -32,7 +32,7 @@ class UpdateListTool extends CampaignsTool
         return [
             'key' => $schema->string()->required(),
             'name' => $schema->string(),
-            'description' => $schema->string()->nullable(),
+            'description' => $schema->string()->nullable()->description('What the list is for and how campaigns may use it, which agents read in list_lists and the overview.'),
             'is_default' => $schema->boolean()->description('True makes it a default list, false takes the mark away.'),
         ];
     }

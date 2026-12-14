@@ -10,6 +10,7 @@ use Mozex\Campaigns\Enums\ConsentBasis;
 use Mozex\Campaigns\Enums\ListKind;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Models\CampaignList;
+use Mozex\Campaigns\Reports\ListSummary;
 use Mozex\Campaigns\Support\Keys;
 use Mozex\Campaigns\Support\TextValue;
 
@@ -45,7 +46,7 @@ class CreateListAction
         }
 
         $name = TextValue::required('name', $name, 255);
-        $description = TextValue::optional('description', $description, 5000);
+        $description = TextValue::optional('description', $description, ListSummary::DESCRIPTION_LENGTH);
 
         if (CampaignList::query()->where('key', $key)->exists()) {
             throw CampaignsException::keyTaken('list', $key);

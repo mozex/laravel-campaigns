@@ -41,7 +41,7 @@ class ChangePaceAction
 
             $new = [...$locked->pace ?? [], ...$pace];
 
-            if (! $faster && Pace::isFaster(Pace::resolve($locked->pace), Pace::resolve($new))) {
+            if (! $faster && Pace::isFaster(Pace::resolve($locked), Pace::resolve($locked, $new))) {
                 throw CampaignsException::paceFaster();
             }
 

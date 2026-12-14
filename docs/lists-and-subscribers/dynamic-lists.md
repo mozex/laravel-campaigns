@@ -91,6 +91,8 @@ class User extends Authenticatable
 
 The key is how campaigns and audiences name the list, so it takes lower-case letters, digits, dots, dashes and underscores. The list itself is created the first time it's needed, named by `name()`. Its people join on `soft_opt_in` (existing customers) unless you record their own choice.
 
+Its description is your people's, not your code's: an agent with full rights writes it with `update_list` (at most 300 characters), and nothing the sync does touches it. Use it for what agents should know about the list, such as "every account; mail it only through a campaign the person approves".
+
 ## A default list
 
 When most campaigns should reach your accounts, make the list a default list: a campaign created without lists of its own then goes to it ([Default lists](../campaigns/audiences.md#default-lists)). An agent with full rights does it with `update_list` and `is_default: true`. From your own code, in a seeder or a deploy command:

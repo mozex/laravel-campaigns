@@ -28,7 +28,7 @@ trait DescribesCampaignSettings
             'track_opens' => $schema->boolean(),
             'track_clicks' => $schema->boolean(),
             'pace' => $schema->object()->description(Schemas::PACE),
-            'thresholds' => $schema->object()->description('Its own stop-loss limits, by the keys of the app\'s campaigns.stop_loss config; left out, a limit follows the config.'),
+            'thresholds' => $schema->object()->description('Its own stop-loss limits, by the names get_settings gives them under stop_loss; left out, a limit follows the stop-loss settings.'),
         ])->description('Any of '.implode(', ', CampaignSettings::KEYS).'. utm takes true for the default UTM tags (source and medium from the config, the key as campaign), false for none, or {"source", "medium", "campaign", "content", "term"} to replace them.');
     }
 

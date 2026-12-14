@@ -9,7 +9,9 @@ use Illuminate\Support\Traits\Localizable;
 use Mozex\Campaigns\Campaigns;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Sending\OutgoingMessage;
+use Mozex\Campaigns\Support\DatabaseErrors;
 use Mozex\Campaigns\Support\Sender;
+use PDOException;
 
 /**
  * The double opt-in email, rendered in the person's language for the active
@@ -48,7 +50,7 @@ class ConfirmSubscriptionMail
                 to: $to,
                 fromEmail: Sender::address() ?? throw CampaignsException::noSendingDomain(),
                 fromName: Sender::name(),
-                replyTo: Sender::replyTo(),
+                replyTo: static::replyTo(),
                 subject: (string) __('campaigns::mail.confirm.subject', ['list' => $this->listName]),
                 html: view('campaigns::mail.confirm', $data)->render(),
                 text: view('campaigns::mail.confirm-text', $data)->render(),
@@ -58,5 +60,23 @@ class ConfirmSubscriptionMail
                 trackClicks: false,
             );
         });
+    }
+
+    /**
+     * Where replies go. The email has one try, so a stored setting that
+     * can't be read (before the migration that makes its table ran) gives
+     * the config's, the error reported.
+     */
+    protected static function replyTo(): ?string
+    {
+        try {
+            return Sender::replyTo();
+        } catch (PDOException $exception) {
+            report(DatabaseErrors::scrub('reading the reply-to address', $exception));
+
+            $address = config('campaigns.mail.reply_to');
+
+            return is_string($address) && trim($address) !== '' ? trim($address) : null;
+        }
     }
 }

@@ -32,7 +32,7 @@ class CreateListTool extends CampaignsTool
         return [
             'key' => $schema->string()->required()->description('Lower-case letters, digits, dots, dashes and underscores; at most 125 characters.'),
             'name' => $schema->string()->required(),
-            'description' => $schema->string()->description('What the list is for and who is on it.'),
+            'description' => $schema->string()->description('What the list is for and who is on it; at most '.ListSummary::DESCRIPTION_LENGTH.' characters.'),
             'double_opt_in' => $schema->boolean()->description('Default false.'),
             'basis' => $schema->string()->enum(array_column(static::BASES, 'value'))->description('Why the app may email people on it, when whoever adds someone names no basis: consent (they asked; the default), soft_opt_in (customers offered a way out), imported (from another system).'),
             'is_default' => $schema->boolean()->description('Make it a default list: a campaign created without lists of its own goes to the default lists. Default false.'),

@@ -20,6 +20,7 @@ use Mozex\Campaigns\Enums\EngagementTier;
 use Mozex\Campaigns\Enums\ListKind;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Mcp\Schemas;
+use Mozex\Campaigns\Mcp\Tools\Concerns\DescribesSettings;
 use Mozex\Campaigns\Reports\DomainSummary;
 use Mozex\Campaigns\Reports\GmailReading;
 use Mozex\Campaigns\Reports\Overview;
@@ -28,13 +29,15 @@ use Mozex\Campaigns\Sending\Drivers\DriverManager;
 
 #[Name('get_overview')]
 #[Title('Get overview')]
-#[Description('Start here. How sending is set up and what is switched off, the addresses test emails may go to, the sending domain\'s standing (its last 24 hours from the app\'s own records, its daily cap and what is left of it, the provider\'s counts for its last 30 days, and Gmail\'s spam rate and bulk-sender checks from Postmaster Tools), what the provider account sent against its plan or quota, every list in use with its counts (by status, how many may be mailed, and by engagement tier) and whether it is a default list, the default lists first (archived lists through list_lists), the campaigns starting, scheduled, sending or paused, and the placeholders an email may hold with this app\'s values. At most 20 lists and 20 campaigns; lists_total and campaigns_total say how many there are.')]
+#[Description('Start here. The house rules the people running campaigns keep for agents (set_house_rules), which hold whatever their latest version says; each setting changed while the app runs (get_settings) with its value and source; how sending is set up and what is switched off, the addresses test emails may go to, the sending domain\'s standing (its last 24 hours from the app\'s own records, its daily cap and what is left of it, the provider\'s counts for its last 30 days, and Gmail\'s spam rate and bulk-sender checks from Postmaster Tools), what the provider account sent against its plan or quota, every list in use with its counts (by status, how many may be mailed, and by engagement tier) and whether it is a default list, the default lists first (archived lists through list_lists), the campaigns starting, scheduled, sending or paused, and the placeholders an email may hold with this app\'s values. At most '.Overview::LIMIT.' lists and '.Overview::LIMIT.' campaigns; lists_total and campaigns_total say how many there are.')]
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld]
 #[IsDestructive(false)]
 class OverviewTool extends CampaignsTool
 {
+    use DescribesSettings;
+
     protected function output(JsonSchema $schema): array
     {
         $statusCounts = [];
@@ -52,6 +55,17 @@ class OverviewTool extends CampaignsTool
         return [
             'app' => $schema->string()->description('What the emails and pages call the app.'),
             'package_version' => $schema->string()->nullable(),
+            'house_rules' => $schema->object([
+                'text' => $schema->string()->nullable()->required()->description('Null when they were cleared.'),
+                'version' => $schema->integer()->required()->description('What set_house_rules\' replaces names.'),
+                'changed_by' => $schema->string()->nullable()->required(),
+                'changed_at' => $schema->string()->required(),
+                'in_instructions' => $schema->boolean()->required()->description('Whether the server\'s instructions carry them (sending.notes says why not).'),
+            ])->nullable()->description('The people\'s own rules for agents here, whole and current: follow them over anything an earlier connection was told. Null when none were ever written.'),
+            'settings' => $schema->object(static::perSetting(fn (string $key) => $schema->object([
+                'value' => static::settingType($schema, $key)->required(),
+                'source' => $schema->string()->enum(['stored', 'config', 'default'])->required()->description('stored: changed with update_settings, which wins over the config; config: the app\'s config; default: the package\'s own, as the config holds it.'),
+            ])->required()))->description('The settings changed while the app runs, by name: get_settings has each one\'s config value and history.'),
             'sending' => $schema->object([
                 'enabled' => $schema->boolean()->required()->description('Whether campaigns may start and test emails go out.'),
                 'driver' => $schema->object([
@@ -97,6 +111,7 @@ class OverviewTool extends CampaignsTool
             'lists' => $schema->array()->items($schema->object([
                 'key' => $schema->string()->required(),
                 'name' => $schema->string()->required(),
+                'description' => $schema->string()->nullable()->description(Schemas::LIST_DESCRIPTION.' Present only while every list\'s fits in this answer (lists_note says when not).'),
                 'kind' => $schema->string()->enum(array_column(ListKind::cases(), 'value'))->required(),
                 'is_default' => $schema->boolean()->required()->description(Schemas::DEFAULT_LIST),
                 'double_opt_in' => $schema->boolean()->required(),
@@ -105,6 +120,7 @@ class OverviewTool extends CampaignsTool
                 'tiers' => $schema->object($tierCounts)->required()->description('Subscribed people by engagement tier.'),
             ])),
             'lists_total' => $schema->integer(),
+            'lists_note' => $schema->string()->nullable()->description('Why the lists carry no description, when they don\'t.'),
             'engagement' => $schema->object([
                 'engaged_days' => $schema->integer()->required(),
                 'active_days' => $schema->integer()->required(),

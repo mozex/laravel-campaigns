@@ -3,10 +3,11 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Carbon;
+use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Sending\Pace;
 
 it('grows each day\'s volume from the first, up to the cap, without overflowing', function (array $pace, int $day, int $volume): void {
-    expect(Pace::dayVolume(Pace::resolve($pace), $day))->toBe($volume);
+    expect(Pace::dayVolume(Pace::resolve(Campaign::factory()->make(), $pace), $day))->toBe($volume);
 })->with([
     'the first day' => [['first_day' => 100, 'daily_growth' => 20], 1, 100],
     'the second' => [['first_day' => 100, 'daily_growth' => 20], 2, 120],
@@ -17,7 +18,7 @@ it('grows each day\'s volume from the first, up to the cap, without overflowing'
 ]);
 
 it('sends only within its hours, in its own timezone, across midnight too', function (?array $hours, string $timezone, string $utc, bool $sends): void {
-    $pace = Pace::resolve(['sending_hours' => $hours, 'timezone' => $timezone]);
+    $pace = Pace::resolve(Campaign::factory()->make(), ['sending_hours' => $hours, 'timezone' => $timezone]);
 
     expect(Pace::isSendingTime($pace, Carbon::parse("2026-03-02 {$utc}")))->toBe($sends);
 })->with([

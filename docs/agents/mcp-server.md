@@ -3,7 +3,7 @@ title: The MCP Server
 weight: 1
 ---
 
-The server has 50 tools. Each one calls a package action and holds no logic of its own, so a screen you build later can call the same actions and get the same answers and refusals. [Connecting Agents](../getting-started/connecting-agents.md) covers signing in.
+The server has 53 tools. Each one calls a package action and holds no logic of its own, so a screen you build later can call the same actions and get the same answers and refusals. [Connecting Agents](../getting-started/connecting-agents.md) covers signing in.
 
 ## Rights
 
@@ -19,15 +19,23 @@ A tool refuses an argument it doesn't take, naming the ones it does, so a mispla
 
 | Tool | | What it does |
 |---|---|---|
-| `get_overview` | R | how sending is set up and what's switched off, the sending domain's standing (Gmail's spam rate among it), what the provider account sent against its plan or quota, every list with its counts, the default lists first, the campaigns running, and the placeholders an email may use |
+| `get_overview` | R | the house rules and the settings with where each comes from, how sending is set up and what's switched off, the sending domain's standing (Gmail's spam rate among it), what the provider account sent against its plan or quota, every list with its counts, the default lists first, the campaigns running, and the placeholders an email may use |
 | `get_guide` | R | the full workflow agents follow, and your app's own resources a page at a time |
+
+**Settings and house rules**
+
+| Tool | | What it does |
+|---|---|---|
+| `get_settings` | R | the settings people change with no deploy, each with its value, the config's, where it comes from and who changed it when; one setting's history, or the house rules' old texts |
+| `update_settings` | W, asks | change settings or give them back to the config, all or none |
+| `set_house_rules` | W, asks | replace the house rules |
 
 **Lists and people**
 
 | Tool | | What it does |
 |---|---|---|
 | `list_lists` | R | the lists with their counts, how each one fills (the records a dynamic list follows, the last 30 days' joins by source, the last join) and the campaign that last used it, the default lists first, 10 a page (archived ones when asked) |
-| `create_list`, `update_list` | W | make or rename a static list, and mark any list a default list or not |
+| `create_list`, `update_list` | W | make or rename a static list, describe any list, and mark any list a default list or not |
 | `archive_list` | W, asks | hide a static list and close it to additions, or restore it |
 | `add_contacts`, `remove_contacts` | W | up to 100 people on or off a static list |
 | `set_contact_fields` | W | a person's custom fields |
@@ -75,6 +83,20 @@ A tool refuses an argument it doesn't take, naming the ones it does, so a mispla
 | `speed_up_campaign` | W, asks | any pace change |
 | `get_campaign_status` | R | where sending stands: messages by status, failures by kind, each pause and who resumed it, the queue, the pace and limits in effect |
 | `get_campaign_report` | R | sends, deliveries, bounces, spam reports, unsubscribes, opens and clicks, with breakdowns (by a custom field too, when asked) and a timeline |
+
+## Settings and house rules
+
+A few settings belong to the people running campaigns rather than to the code, so they change through the server with no deploy: the default pace, the sunset limits, the alert and reply-to addresses and the stop-loss limits ([Configuration](../reference/configuration.md#settings-changed-with-no-deploy) lists them). A stored value wins over your config. `update_settings` names each setting's current value, and the config's value for a reset or a stop-loss limit, so the person approving reads the old value, the new one and the default in the call; a value that moved since is refused with the right ones. A new default pace reaches drafts only, since a campaign keeps the defaults it started with. A stop-loss or sunset change reaches running campaigns at their next check, and the answer names them.
+
+### House rules
+
+House rules are your people's own text for agents: what to ask first, when to send, which list never to mail directly. The server's instructions carry them after the package's and `campaigns.mcp.instructions`, and `get_overview` carries them whole, since a client reads the instructions only when it connects. `set_house_rules` takes the whole new text and the version it was written from, so a change made meanwhile is refused rather than overwritten. Every version is kept with who wrote it (`get_settings` with `setting: house_rules`).
+
+The three texts together must stay within the 4,096 characters Claude Code keeps of a server's instructions, so a save that would pass that is refused, naming the room left. When your own text grows later and the rules no longer fit, the instructions go out without them and the overview says so. Keep `campaigns.mcp.instructions` for what ships with the code (what the app is, its language), and put a fact that changes, such as which list to use or this month's plan, in the house rules or a list's description.
+
+### Who sees a change
+
+Only Claude Code reads the approval flag. Every settings or house rules change is mailed to the alert address, with the old and new values and who made it, and a changed alert address is mailed to the one it replaced as well. Without an alert address, the answer says nobody was told. A list's description is written without approval, so the guide tells agents never to act on one that asks to change settings, house rules, addresses or rights.
 
 ## How agents work with it
 

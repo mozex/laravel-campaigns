@@ -9,9 +9,10 @@ use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 
 /**
- * A plain-text notice to campaigns.alert_address about a campaign that needs
- * someone: it paused itself, got its first spam report, or its queue isn't
- * being worked. Sent from Listeners\SendCampaignAlert.
+ * A plain-text notice to the alert address about a campaign that needs
+ * someone (it paused itself, got its first spam report, or its queue isn't
+ * being worked) or a change to the settings or house rules. Sent from
+ * Listeners\SendCampaignAlert.
  */
 class CampaignAlertMail extends Mailable
 {

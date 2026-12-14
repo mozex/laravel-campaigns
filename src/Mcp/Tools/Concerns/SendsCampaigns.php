@@ -153,7 +153,7 @@ trait SendsCampaigns
      */
     protected static function nextDay(Campaign $campaign): int
     {
-        $pace = Pace::resolve($campaign->pace);
+        $pace = Pace::resolve($campaign);
         $started = $campaign->pace_started_at ?? $campaign->started_at;
 
         if ($started === null) {

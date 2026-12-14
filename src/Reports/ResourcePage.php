@@ -18,7 +18,7 @@ use Throwable;
  */
 class ResourcePage
 {
-    /** How much of a resource's description a list shows. */
+    /** How much of a resource's description a list or a page shows. */
     public const DESCRIPTION_LENGTH = 300;
 
     /**
@@ -27,9 +27,10 @@ class ResourcePage
      * every request, and one broken resource must never stop an agent
      * pausing a campaign.
      *
+     * @param  int  $descriptionLength  how much of each description to show
      * @return list<array{name: string, description: ?string}>
      */
-    public static function list(): array
+    public static function list(int $descriptionLength = self::DESCRIPTION_LENGTH): array
     {
         $resources = [];
 
@@ -37,7 +38,7 @@ class ResourcePage
         // the server's resources and the guide's answer take as a string.
         foreach (app(Campaigns::class)->resources() as $key => $resource) {
             try {
-                $resources[] = ['name' => (string) $key, 'description' => ShownText::of($resource->description(), static::DESCRIPTION_LENGTH)];
+                $resources[] = ['name' => (string) $key, 'description' => ShownText::of($resource->description(), $descriptionLength)];
             } catch (Throwable $exception) {
                 report($exception);
             }

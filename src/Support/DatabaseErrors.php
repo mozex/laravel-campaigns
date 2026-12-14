@@ -6,9 +6,11 @@ namespace Mozex\Campaigns\Support;
 
 use Closure;
 use Illuminate\Database\DeadlockException;
+use Illuminate\Database\DetectsConcurrencyErrors;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\DatabaseFailedException;
 use PDOException;
+use Throwable;
 
 /**
  * Database errors without the person in them. A PDO error's message holds
@@ -23,6 +25,17 @@ use PDOException;
  */
 class DatabaseErrors
 {
+    use DetectsConcurrencyErrors;
+
+    /**
+     * Whether the error is two writers meeting (a deadlock, a lock wait or
+     * serialization failure, SQLite's busy database) rather than a fault.
+     */
+    public static function isConcurrency(Throwable $exception): bool
+    {
+        return (new self)->causedByConcurrencyError($exception);
+    }
+
     /**
      * Runs the work, a database error rethrown without its bindings.
      *

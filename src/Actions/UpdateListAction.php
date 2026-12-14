@@ -7,13 +7,17 @@ namespace Mozex\Campaigns\Actions;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Enums\ListKind;
 use Mozex\Campaigns\Models\CampaignList;
+use Mozex\Campaigns\Reports\ListSummary;
 use Mozex\Campaigns\Support\TextValue;
 
 /**
- * Renames a static list or changes its description, and marks any list a
- * default list or not. Its key never changes, since campaigns, filters and
- * saved audiences name it by its key; a dynamic list's name is its
- * source's. A default list receives every campaign created without lists,
+ * Renames a static list, changes any list's description, and marks any list
+ * a default list or not. Its key never changes, since campaigns, filters
+ * and saved audiences name it by its key; a dynamic list's name is its
+ * source's, while its description is the people's own, which nothing the
+ * app's sync writes touches. A description is at most
+ * ListSummary::DESCRIPTION_LENGTH characters, what an agent is shown, so a
+ * rule at its end is never cut away. A default list receives every campaign created without lists,
  * so an archived list can't be one: the row is locked while it is read, and
  * archiving takes the mark away.
  */
@@ -34,9 +38,8 @@ class UpdateListAction
             throw CampaignsException::invalidValue('change', 'can only be to '.implode(', ', static::FIELDS).($unknown === [] ? '' : ', not '.implode(', ', $unknown)));
         }
 
-        // A dynamic list takes only the mark; its name and description are
-        // the app's.
-        if ($list->kind === ListKind::Dynamic && array_diff(array_keys($changes), ['is_default']) !== []) {
+        // A dynamic list's name is its source's.
+        if ($list->kind === ListKind::Dynamic && array_key_exists('name', $changes)) {
             throw CampaignsException::dynamicListFixed($list->key);
         }
 
@@ -57,7 +60,7 @@ class UpdateListAction
                 throw CampaignsException::invalidValue('description', 'must be text or null');
             }
 
-            $values['description'] = TextValue::optional('description', $description, 5000);
+            $values['description'] = TextValue::optional('description', $description, ListSummary::DESCRIPTION_LENGTH);
         }
 
         if (array_key_exists('is_default', $changes)) {

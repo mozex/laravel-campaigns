@@ -120,7 +120,7 @@ class CampaignProgress
      */
     protected static function pace(Campaign $campaign, bool $stalled): array
     {
-        $pace = Pace::resolve($campaign->pace);
+        $pace = Pace::resolve($campaign);
 
         if (in_array($campaign->status, [CampaignStatus::Completed, CampaignStatus::Canceled], true)) {
             return [...$pace, 'rate_halved_until' => null, 'day' => null, 'day_volume' => null, 'in_sending_hours' => null, 'allowance_now' => null];

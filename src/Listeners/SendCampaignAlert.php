@@ -11,18 +11,27 @@ use Mozex\Campaigns\Events\CampaignFirstComplaintEvent;
 use Mozex\Campaigns\Events\CampaignPausedEvent;
 use Mozex\Campaigns\Events\CampaignQueueStalledEvent;
 use Mozex\Campaigns\Events\QueueStalledEvent;
+use Mozex\Campaigns\Events\SettingsChangedEvent;
 use Mozex\Campaigns\Mail\CampaignAlertMail;
 use Mozex\Campaigns\Sending\StopLoss;
+use Mozex\Campaigns\Support\EmailAddress;
+use Mozex\Campaigns\Support\Settings;
 use Throwable;
 
 /**
- * The package's own alert: a mail to campaigns.alert_address (nobody when it
- * is empty) when a campaign paused itself (never for a person's own pause),
- * got its first spam report, or has emails waiting on a queue nobody works,
- * and when the campaigns queue's oldest job has waited past
+ * The package's own alert: a mail to the alert address (the stored
+ * setting, else campaigns.alert_address; nobody when there is none) when a
+ * campaign paused itself (never for a person's own pause), got its first
+ * spam report, or has emails waiting on a queue nobody works, and when the
+ * campaigns queue's oldest job has waited past
  * campaigns.alerts.queue_minutes. The two stalls share one mark: at most one
  * mail every STALLED_HOURS hours, whichever campaign or the queue itself,
  * since a stopped worker fires both.
+ *
+ * A change to the settings or the house rules is never unseen, since only
+ * some clients ask the person before a call: each mails the alert address,
+ * and a changed alert address the one it replaced too, with every change of
+ * the call and who made it.
  *
  * Sent at once through the app's default mailer, never queued and never
  * through the campaigns mailer: a stalled queue would hold a queued alert,
@@ -101,6 +110,38 @@ class SendCampaignAlert
         ]);
     }
 
+    public function settingsChanged(SettingsChangedEvent $event): void
+    {
+        $recipients = [];
+        $replaced = $event->changes['alert_address']['from'] ?? null;
+
+        if (is_string($replaced) && trim($replaced) !== '') {
+            $recipients[] = EmailAddress::clean($replaced);
+        }
+
+        if (($address = $this->address()) !== null) {
+            $recipients[] = EmailAddress::clean($address);
+        }
+
+        if ($recipients === []) {
+            return;
+        }
+
+        $lines = [__('campaigns::mail.alert.settings', ['by' => $event->by ?? __('campaigns::mail.alert.settings_someone')])];
+
+        foreach ($event->changes as $key => $change) {
+            $lines[] = $key === Settings::HOUSE_RULES
+                ? __('campaigns::mail.alert.settings_rules')."\n\n".(is_string($change['to']) ? $change['to'] : __('campaigns::mail.alert.settings_no_rules'))
+                : __('campaigns::mail.alert.settings_change', ['setting' => $key, 'from' => static::shown($change['from']), 'to' => static::shown($change['to'])]);
+        }
+
+        $lines[] = __('campaigns::mail.alert.settings_next');
+
+        foreach (array_unique($recipients) as $recipient) {
+            $this->send(__('campaigns::mail.alert.settings_subject', ['app' => $this->app()]), $lines, $recipient);
+        }
+    }
+
     /**
      * Mails a stall unless one went out in the last STALLED_HOURS hours.
      *
@@ -126,13 +167,14 @@ class SendCampaignAlert
     }
 
     /**
-     * Returns whether the mail went out.
+     * Returns whether the mail went out. To the alert address unless
+     * another is given.
      *
      * @param  list<string>  $lines
      */
-    protected function send(string $subject, array $lines): bool
+    protected function send(string $subject, array $lines, ?string $to = null): bool
     {
-        $address = $this->address();
+        $address = $to ?? $this->address();
 
         if ($address === null) {
             return false;
@@ -151,9 +193,14 @@ class SendCampaignAlert
 
     protected function address(): ?string
     {
-        $address = config('campaigns.alert_address');
+        $address = Settings::value('alert_address');
 
-        return is_string($address) && trim($address) !== '' ? trim($address) : null;
+        return is_string($address) ? $address : null;
+    }
+
+    protected static function shown(mixed $value): string
+    {
+        return mb_strimwidth((string) json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 0, 300, '...');
     }
 
     protected function app(): string

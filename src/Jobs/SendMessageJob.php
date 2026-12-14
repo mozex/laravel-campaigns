@@ -29,6 +29,7 @@ use Mozex\Campaigns\Sending\Feedback;
 use Mozex\Campaigns\Sending\MessageComposer;
 use Mozex\Campaigns\Sending\SendFailed;
 use Mozex\Campaigns\Sending\SendReceipt;
+use Mozex\Campaigns\Support\Settings;
 use Mozex\Campaigns\Support\Token;
 use Throwable;
 
@@ -93,6 +94,12 @@ class SendMessageJob implements ShouldQueue
         // Built before the message is taken: a driver that can't be built
         // fails the job with the message still queued, so it waits again.
         $driver = $drivers->active();
+
+        // Read before the claim too, so a settings table the app hasn't
+        // migrated yet fails the job with nothing taken: the sunset check
+        // after it reads them, and a failure there would leave the email
+        // sending, never sent again.
+        Settings::current()->load();
 
         if (! $this->take($token, $trackingToken, $name)) {
             return;

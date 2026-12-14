@@ -32,6 +32,7 @@ use Mozex\Campaigns\Mcp\Tools\GetCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\GetCheckResultsTool;
 use Mozex\Campaigns\Mcp\Tools\GetGuideTool;
 use Mozex\Campaigns\Mcp\Tools\GetPreviewLinkTool;
+use Mozex\Campaigns\Mcp\Tools\GetSettingsTool;
 use Mozex\Campaigns\Mcp\Tools\GetSubscriberTool;
 use Mozex\Campaigns\Mcp\Tools\GetTemplateTool;
 use Mozex\Campaigns\Mcp\Tools\GetTestSendsTool;
@@ -55,6 +56,7 @@ use Mozex\Campaigns\Mcp\Tools\RunContactsImportTool;
 use Mozex\Campaigns\Mcp\Tools\SaveAudienceTool;
 use Mozex\Campaigns\Mcp\Tools\SendTestTool;
 use Mozex\Campaigns\Mcp\Tools\SetContactFieldsTool;
+use Mozex\Campaigns\Mcp\Tools\SetHouseRulesTool;
 use Mozex\Campaigns\Mcp\Tools\SlowDownCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\SpeedUpCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\StartCampaignTool;
@@ -62,8 +64,11 @@ use Mozex\Campaigns\Mcp\Tools\UnblockContactTool;
 use Mozex\Campaigns\Mcp\Tools\UnsubscribeContactTool;
 use Mozex\Campaigns\Mcp\Tools\UpdateCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\UpdateListTool;
+use Mozex\Campaigns\Mcp\Tools\UpdateSettingsTool;
 use Mozex\Campaigns\Mcp\Tools\UpdateTemplateTool;
 use Mozex\Campaigns\Reports\ResourcePage;
+use Mozex\Campaigns\Support\Settings;
+use Throwable;
 
 /**
  * The MCP server agents run the app's campaigns through, at
@@ -84,9 +89,17 @@ class CampaignsServer extends Server
 
     public const INSTRUCTIONS_PATH = __DIR__.'/../../resources/mcp/instructions.md';
 
+    /**
+     * The line above the house rules in the instructions.
+     */
+    public const HOUSE_RULES_HEADING = 'House rules from the people who run these campaigns (version :version; set_house_rules changes them, get_overview shows the latest):';
+
     /** @var array<int, class-string<Tool>> */
     protected array $tools = [
         OverviewTool::class,
+        GetSettingsTool::class,
+        UpdateSettingsTool::class,
+        SetHouseRulesTool::class,
         ListListsTool::class,
         CreateListTool::class,
         UpdateListTool::class,
@@ -182,11 +195,35 @@ class CampaignsServer extends Server
     }
 
     /**
-     * The package's instructions, then the app's own (campaigns.mcp.instructions).
+     * The package's instructions, then the app's own (campaigns.mcp.instructions),
+     * then the house rules (Settings) under a line saying whose they are.
+     * Stored text never stops the server: house rules that no longer fit
+     * beside the other two (a longer config text since) are left out, and so
+     * are rules that can't be read, the error reported; the overview carries
+     * them either way.
+     *
+     * @throws CampaignsException when the package's and the app's own text alone are longer than a client keeps
+     */
+    public static function instructions(): string
+    {
+        $text = static::fixedInstructions();
+        $rules = static::houseRules();
+
+        if ($rules === null) {
+            return $text;
+        }
+
+        $with = static::withHouseRules($text, $rules['text'], $rules['version']);
+
+        return mb_strlen($with) <= static::INSTRUCTIONS_LIMIT ? $with : $text;
+    }
+
+    /**
+     * The package's instructions, then the app's own.
      *
      * @throws CampaignsException when together they are longer than a client keeps
      */
-    public static function instructions(): string
+    public static function fixedInstructions(): string
     {
         $text = str_replace(':app', app(Campaigns::class)->name(), trim((string) file_get_contents(static::INSTRUCTIONS_PATH)));
 
@@ -201,5 +238,55 @@ class CampaignsServer extends Server
         }
 
         return $text;
+    }
+
+    /**
+     * The instructions with house rules of a version after them.
+     */
+    public static function withHouseRules(string $instructions, string $rules, int $version): string
+    {
+        return $instructions."\n\n".str_replace(':version', (string) $version, static::HOUSE_RULES_HEADING)."\n".$rules;
+    }
+
+    /**
+     * How long house rules of a version may be beside the package's and the
+     * app's own text.
+     *
+     * @throws CampaignsException when those two alone are longer than a client keeps
+     */
+    public static function houseRulesRoom(int $version): int
+    {
+        return max(0, static::INSTRUCTIONS_LIMIT - mb_strlen(static::withHouseRules(static::fixedInstructions(), '', $version)));
+    }
+
+    /**
+     * Whether the stored house rules are left out of the instructions, as
+     * too long beside the package's and the app's own text now.
+     */
+    public static function houseRulesLeftOut(): bool
+    {
+        $rules = static::houseRules();
+
+        return $rules !== null && mb_strlen($rules['text']) > static::houseRulesRoom($rules['version']);
+    }
+
+    /**
+     * The stored house rules, or null when there are none or they can't be
+     * read (reported).
+     *
+     * @return ?array{text: string, version: int}
+     */
+    protected static function houseRules(): ?array
+    {
+        try {
+            $settings = Settings::current();
+            $text = $settings->houseRules();
+
+            return $text === null ? null : ['text' => $text, 'version' => (int) $settings->row(Settings::HOUSE_RULES)?->version];
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return null;
+        }
     }
 }

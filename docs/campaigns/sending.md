@@ -28,9 +28,9 @@ The freeze sorts recipients by engagement tier (engaged, active, then silent), a
 | `sending_hours` | none | a daily window, such as `['09:00', '18:00']` |
 | `timezone` | `UTC` | the window's timezone |
 
-A campaign stores only what it was given; the rest follows `campaigns.pace` when read. Day n is the nth 24 hours from the campaign's start, or from a resume after a pause of more than a day.
+A campaign stores only what it was given; the rest follows the default pace: `campaigns.pace`, or the values an agent stored over it with `update_settings` ([Settings changed with no deploy](../reference/configuration.md#settings-changed-with-no-deploy)). A campaign keeps the defaults it started or was scheduled with, so a new default reaches drafts only and never speeds up or slows down a campaign already running; `speed_up_campaign` and `slow_down_campaign` change that one. Day n is the nth 24 hours from the campaign's start, or from a resume after a pause of more than a day.
 
-The pace belongs to the campaign, so the next one starts at `first_day` again, however many emails a day the last one reached: at the defaults, a list of 7,000 takes 15 days every time. That suits a new sending domain. Once a few campaigns have gone out with few bounces and spam reports, give the next one a `first_day` near what the domain has been sending in a day, or raise `campaigns.pace.first_day`.
+The pace belongs to the campaign, so the next one starts at `first_day` again, however many emails a day the last one reached: at the defaults, a list of 7,000 takes 15 days every time. That suits a new sending domain. Once a few campaigns have gone out with few bounces and spam reports, give the next one a `first_day` near what the domain has been sending in a day, or raise the default `first_day` with `update_settings`.
 
 Every minute, the pump works out what each sending campaign may hand out now, the least of:
 

@@ -43,6 +43,7 @@ use Mozex\Campaigns\Mcp\Tools\GetCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\GetCheckResultsTool;
 use Mozex\Campaigns\Mcp\Tools\GetGuideTool;
 use Mozex\Campaigns\Mcp\Tools\GetPreviewLinkTool;
+use Mozex\Campaigns\Mcp\Tools\GetSettingsTool;
 use Mozex\Campaigns\Mcp\Tools\GetSubscriberTool;
 use Mozex\Campaigns\Mcp\Tools\GetTemplateTool;
 use Mozex\Campaigns\Mcp\Tools\GetTestSendsTool;
@@ -66,6 +67,7 @@ use Mozex\Campaigns\Mcp\Tools\RunContactsImportTool;
 use Mozex\Campaigns\Mcp\Tools\SaveAudienceTool;
 use Mozex\Campaigns\Mcp\Tools\SendTestTool;
 use Mozex\Campaigns\Mcp\Tools\SetContactFieldsTool;
+use Mozex\Campaigns\Mcp\Tools\SetHouseRulesTool;
 use Mozex\Campaigns\Mcp\Tools\SlowDownCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\SpeedUpCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\StartCampaignTool;
@@ -73,6 +75,7 @@ use Mozex\Campaigns\Mcp\Tools\UnblockContactTool;
 use Mozex\Campaigns\Mcp\Tools\UnsubscribeContactTool;
 use Mozex\Campaigns\Mcp\Tools\UpdateCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\UpdateListTool;
+use Mozex\Campaigns\Mcp\Tools\UpdateSettingsTool;
 use Mozex\Campaigns\Mcp\Tools\UpdateTemplateTool;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
@@ -81,8 +84,10 @@ use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Sending\Feedback;
 use Mozex\Campaigns\Sending\OutgoingMessage;
 use Mozex\Campaigns\Sending\SendFailed;
+use Mozex\Campaigns\Sending\StopLoss;
 use Mozex\Campaigns\Sending\Suppression;
 use Mozex\Campaigns\Support\ConsentContext;
+use Mozex\Campaigns\Support\Settings;
 use Mozex\Campaigns\Tests\Fixtures\Mcp\SchemaCheckedServer;
 use Mozex\Campaigns\Tests\Fixtures\Member;
 use Mozex\Campaigns\Tests\Fixtures\MemberDirectory;
@@ -342,6 +347,7 @@ it('answers every tool within its output schema, through a template\'s checks an
         'reply_to' => 'help@example.com',
         'audience' => ['filters' => ['locales' => ['en', 'fr']]],
         'pace' => ['per_minute' => 10, 'daily_cap' => 500, 'sending_hours' => ['08:00', '20:00'], 'timezone' => 'UTC'],
+        'thresholds' => ['complaints' => 3],
         'utm' => ['campaign' => 'march'],
     ]]);
     answered(DuplicateCampaignTool::class, ['from' => 'march', 'key' => 'april', 'name' => 'April']);
@@ -419,6 +425,45 @@ it('answers every tool within its output schema, through a template\'s checks an
     answered(GetCampaignReportTool::class, ['key' => 'march']);
     answered(ListCampaignsTool::class, ['statuses' => ['sending']]);
     answered(OverviewTool::class);
+
+    // Settings changed with no deploy while it sends: each one first the
+    // config's, then stored over it, its history, given back, and the house
+    // rules written and cleared; with no alert address, the answers say
+    // nobody was told.
+    config([
+        'campaigns.pace.daily_cap' => 5000,
+        'campaigns.pace.sending_hours' => ['09:00', '17:00'],
+        'campaigns.engagement.sunset_emails' => 5,
+        'campaigns.alert_address' => 'alerts@example.com',
+    ]);
+    answered(GetSettingsTool::class);
+    $new = [
+        'pace.first_day' => 150, 'pace.daily_growth' => 25.5, 'pace.daily_cap' => 6000, 'pace.per_minute' => 12,
+        'pace.sending_hours' => ['08:00', '18:00'], 'pace.timezone' => 'Europe/Paris',
+        'engagement.sunset_months' => 24, 'engagement.sunset_emails' => 6,
+        'alert_address' => 'alerts-2@example.com', 'mail.reply_to' => 'replies@example.com',
+        ...collect(StopLoss::KEYS)->mapWithKeys(fn (string $key): array => ['stop_loss.'.$key => in_array($key, StopLoss::RATES, true) ? 1.5 : 7])->all(),
+    ];
+    answered(UpdateSettingsTool::class, ['changes' => collect($new)->map(fn (mixed $value, string $key): array => [
+        'value' => $value,
+        'current' => Settings::value($key),
+        ...str_starts_with($key, 'stop_loss.') ? ['default' => Settings::config($key)] : [],
+    ])->all()]);
+    answered(SetHouseRulesTool::class, ['text' => "Ask before starting a campaign.\nNever mail the members list directly.", 'replaces' => 0]);
+    answered(GetSettingsTool::class);
+    answered(OverviewTool::class);
+    answered(GetSettingsTool::class, ['setting' => 'pace.sending_hours']);
+    answered(GetSettingsTool::class, ['setting' => 'house_rules']);
+    answered(UpdateSettingsTool::class, ['changes' => collect($new)->map(fn (mixed $value, string $key): array => [
+        'reset' => true,
+        'current' => $value,
+        'default' => Settings::config($key),
+    ])->all()]);
+    config(['campaigns.pace.daily_cap' => null, 'campaigns.pace.sending_hours' => null, 'campaigns.engagement.sunset_emails' => null, 'campaigns.alert_address' => null]);
+    expect(answered(UpdateSettingsTool::class, ['changes' => ['pace.first_day' => ['value' => 120, 'current' => 100]]])['notes'])->toBe([UpdateSettingsTool::UNSEEN])
+        ->and(answered(SetHouseRulesTool::class, ['text' => null, 'replaces' => 1]))->text->toBeNull()->notes->toBe([UpdateSettingsTool::UNSEEN]);
+    answered(GetSettingsTool::class, ['setting' => 'house_rules']);
+
     answered(GetSubscriberTool::class, ['email' => 'reader-2@example.org']);
     answered(GetSubscriberTool::class, ['email' => (string) $messages[0]->email]);
     answered(ListSubscribersTool::class, ['filters' => ['lists' => ['readers']], 'per_page' => 3]);
@@ -470,7 +515,9 @@ it('answers every tool within its output schema, through a template\'s checks an
     // Every other field that may be null, and every list, held a value at
     // least once. These stay null on purpose: verdict reasons Google's
     // compliance answer here doesn't give, the reading's note (Gmail unread
-    // or reporting no day), the unblock check's error (the provider unread)
+    // or reporting no day), the unblock check's error (the provider unread),
+    // the overview's note on the lists' descriptions (only an answer at its
+    // limit leaves them out, which OverviewToolTest's size test reaches)
     // and the overview's oldest job (the queue is sync, which holds none;
     // the faked queue can't fill it, since Laravel 12's fake dates nothing,
     // so QueueHealthTest dates one on a real queue).
@@ -479,6 +526,7 @@ it('answers every tool within its output schema, through a template\'s checks an
         '.gmail.compliance.registrable_domain.one_click_unsubscribe.reason',
         '.gmail.compliance.subdomain.one_click_unsubscribe.reason',
         '.gmail.note',
+        '.lists_note',
         '.provider.error',
         '.sending.oldest_job_at',
     ]);

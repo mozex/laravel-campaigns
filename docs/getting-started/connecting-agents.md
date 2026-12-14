@@ -134,20 +134,22 @@ Under a token, the request's user is the token (`Mozex\Campaigns\Models\ApiToken
 
 ## What agents can do
 
-Each tool is either read-only or a write, and the rights decide which an agent sees. Nine writes carry Claude Code's approval flag, so Claude Code asks the person before every call even when it runs without prompts: starting, resuming and speeding up a campaign, sending a test email, adding a test address, archiving a list or a template, unblocking an address, and running a contacts import. Pausing and cancelling never ask, so stopping is never held up; the server's guidance still tells agents to cancel only when the person decides, since a cancelled campaign can't be resumed. The flag is a request to the client, never a check the server makes: a script that calls the server with a token gets no prompt, so keep a full token in the clients that ask, and don't let an agent call the server from code of its own with one. [The MCP Server](../agents/mcp-server.md) lists every tool.
+Each tool is either read-only or a write, and the rights decide which an agent sees. Eleven writes carry Claude Code's approval flag, so Claude Code asks the person before every call even when it runs without prompts: starting, resuming and speeding up a campaign, sending a test email, adding a test address, archiving a list or a template, unblocking an address, running a contacts import, changing settings and setting the house rules. Pausing and cancelling never ask, so stopping is never held up; the server's guidance still tells agents to cancel only when the person decides, since a cancelled campaign can't be resumed. The flag is a request to the client, never a check the server makes: a script that calls the server with a token gets no prompt, so keep a full token in the clients that ask, and don't let an agent call the server from code of its own with one. [The MCP Server](../agents/mcp-server.md) lists every tool.
 
 ## Your own instructions
 
-The server tells agents how to work with it in its instructions, about 1,950 characters, and a full guide they read on demand. Add your own rules after the package's:
+The server tells agents how to work with it in its instructions, about 1,950 characters, and a full guide they read on demand. Add your own text after the package's: what ships with your code and doesn't change between deploys, such as what the app is and the language its emails are in.
 
 ```php
 'mcp' => [
     // ...
-    'instructions' => 'Only start campaigns on weekdays. Our brand guide is the "brand" resource.',
+    'instructions' => 'Acme sells running shoes in France; write every email in French. Our brand guide is the "brand" resource.',
 ],
 ```
 
 Both together must stay under 4,096 characters, which is what Claude Code keeps, so you have room for about 2,100. The server refuses to start past that, naming the setting.
+
+Never put a list, a count or a plan here: when the lists change on the server, every session would be told the old fact until your next deploy. Rules your people change while running campaigns ("only start campaigns on weekdays", "never mail the members list directly") are the [house rules](../agents/mcp-server.md#house-rules), which an agent changes with `set_house_rules` after the person approves the text, and which the instructions carry after yours.
 
 ## Throttling
 

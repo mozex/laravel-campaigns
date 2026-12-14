@@ -33,7 +33,7 @@ class Allowance
 
     public static function for(Campaign $campaign, CarbonInterface $now): int
     {
-        $pace = Pace::resolve($campaign->pace);
+        $pace = Pace::resolve($campaign);
 
         if (! Pace::isSendingTime($pace, $now)) {
             return 0;
@@ -89,13 +89,13 @@ class Allowance
                 ->whereIn('status', [CampaignStatus::Sending, CampaignStatus::Paused])
                 ->orWhere('completed_at', '>=', $since)
                 ->orWhere('canceled_at', '>=', $since))
-            ->get(['id', 'status', 'from_email', 'pace'])
+            ->get(['id', 'status', 'from_email', 'pace', 'pace_defaults'])
             ->filter(fn (Campaign $other): bool => $other->sendingDomain() === $domain);
 
         // min() skips the campaigns with no daily cap.
         $cap = static::configuredCap($domain) ?? $onDomain
             ->filter(fn (Campaign $other): bool => $other->status === CampaignStatus::Sending)
-            ->min(fn (Campaign $other): ?int => Pace::resolve($other->pace)['daily_cap']);
+            ->min(fn (Campaign $other): ?int => Pace::resolve($other)['daily_cap']);
 
         if ($cap === null && ! $countWithoutCap) {
             return ['cap' => null, 'claimed' => 0, 'confirmations' => 0, 'left' => null];

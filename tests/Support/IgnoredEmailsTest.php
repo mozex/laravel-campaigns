@@ -21,6 +21,7 @@ use Mozex\Campaigns\Reports\ListSummary;
 use Mozex\Campaigns\Reports\SubscriberSummary;
 use Mozex\Campaigns\Support\ConsentContext;
 use Mozex\Campaigns\Support\Engagement;
+use Mozex\Campaigns\Support\Settings;
 use Mozex\Campaigns\Tests\Fixtures\Member;
 
 beforeEach(function (): void {
@@ -266,6 +267,8 @@ it('shows a person\'s ignored emails and why they are sunset, a page of them wit
     $load = fn () => Subscriber::query()->with('subscriptions')->orderBy('id')->get();
     $one = $load()->take(1);
     $all = $load();
+    // Read once a request, before either.
+    Settings::current()->load();
     DB::enableQueryLog();
     SubscriberSummary::rows($one);
     $forOne = count(DB::getQueryLog());

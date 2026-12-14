@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Testing\TestResponse;
 use Laravel\Mcp\Facades\Mcp;
+use Mozex\Campaigns\Actions\SetHouseRulesAction;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Mcp\CampaignsServer;
 use Mozex\Campaigns\Mcp\Tools\CampaignsTool;
@@ -353,6 +354,21 @@ it('sends the package\'s instructions with the app\'s own, and refuses a pair a 
 
     expect(fn (): string => CampaignsServer::instructions())
         ->toThrow(CampaignsException::class, 'Shorten campaigns.mcp.instructions');
+});
+
+it('sends the house rules after the app\'s own, and starts without rules that no longer fit', function (): void {
+    ApiToken::factory()->withToken('full-token')->create();
+    config(['app.name' => 'Acme', 'campaigns.mcp.instructions' => 'Acme sells shoes.']);
+    app(SetHouseRulesAction::class)->execute(str_repeat('r', CampaignsServer::houseRulesRoom(1)), 0, 'Ada');
+
+    expect(mcp('initialize', token: 'full-token')->assertOk()->json('result.instructions'))
+        ->toContain("Acme sells shoes.\n\n".str_replace(':version', '1', CampaignsServer::HOUSE_RULES_HEADING)."\nrrr")
+        ->toHaveLength(CampaignsServer::INSTRUCTIONS_LIMIT);
+
+    config(['campaigns.mcp.instructions' => 'Acme sells shoes and socks.']);
+
+    expect(mcp('initialize', token: 'full-token')->assertOk()->json('result.instructions'))->toEndWith("\n\nAcme sells shoes and socks.");
+    mcp('tools/call', ['name' => 'get_overview', 'arguments' => (object) []], 'full-token')->assertOk()->assertJsonPath('result.structuredContent.house_rules.in_instructions', false);
 });
 
 it('answers through routes cached the way route:cache stores them', function (): void {

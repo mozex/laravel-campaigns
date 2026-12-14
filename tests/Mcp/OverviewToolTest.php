@@ -7,6 +7,7 @@ use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Mozex\Campaigns\Actions\AddTestAddressAction;
+use Mozex\Campaigns\Actions\SetHouseRulesAction;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Contracts\Drivers\ChecksSetup;
 use Mozex\Campaigns\Contracts\Drivers\ReadsEvents;
@@ -18,6 +19,7 @@ use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Facades\Campaigns;
 use Mozex\Campaigns\Http\Controllers\WebhookController;
 use Mozex\Campaigns\Jobs\SendMessageJob;
+use Mozex\Campaigns\Mcp\CampaignsServer;
 use Mozex\Campaigns\Mcp\Tools\OverviewTool;
 use Mozex\Campaigns\Models\ApiToken;
 use Mozex\Campaigns\Models\Campaign;
@@ -128,6 +130,7 @@ it('reads every list\'s counts, the open campaigns and the placeholders with the
             [
                 'key' => 'members',
                 'name' => 'Members',
+                'description' => null,
                 'kind' => 'dynamic',
                 'is_default' => false,
                 'double_opt_in' => true,
@@ -140,6 +143,7 @@ it('reads every list\'s counts, the open campaigns and the placeholders with the
             [
                 'key' => 'readers',
                 'name' => 'Readers',
+                'description' => null,
                 'kind' => 'static',
                 'is_default' => false,
                 'double_opt_in' => false,
@@ -172,7 +176,7 @@ it('reads every list\'s counts, the open campaigns and the placeholders with the
 it('stays under the answer limit with every column at its longest', function (string $character): void {
     // Measured as JSON: a quote takes two characters, a control character six.
     foreach (range(1, Overview::LIMIT + 1) as $n) {
-        CampaignList::factory()->create(['key' => str_pad("list-{$n}-", 125, 'k'), 'name' => mb_substr(str_repeat($character, 255), 0, 255)]);
+        CampaignList::factory()->create(['key' => str_pad("list-{$n}-", 125, 'k'), 'name' => mb_substr(str_repeat($character, 255), 0, 255), 'description' => str_repeat($character, 5000)]);
         Campaign::factory()->create([
             'key' => str_pad("campaign-{$n}-", 125, 'k'),
             'name' => mb_substr(str_repeat($character, 255), 0, 255),
@@ -212,6 +216,11 @@ it('stays under the answer limit with every column at its longest', function (st
         "queue.connections.{$queue}" => ['driver' => 'failover', 'connections' => ["{$queue}-first"]],
         "queue.connections.{$queue}-first" => ['driver' => str_repeat($character, 60)],
     ]);
+
+    // The longest house rules a save allows, in quotes, the costliest
+    // characters they may hold, and the reply-to address at its longest.
+    app(SetHouseRulesAction::class)->execute(str_repeat('"', CampaignsServer::houseRulesRoom(1)), 0, str_repeat($character, 255));
+    config()->set('campaigns.mail.reply_to', str_pad('r', 64, 'r').'@'.str_repeat('d', 63).'.'.str_repeat('d', 63).'.'.str_repeat('d', 57).'.com');
 
     // Every test address an agent may add, each at the longest an address
     // can be: they cost more than the note their absence gives.
@@ -263,7 +272,12 @@ it('stays under the answer limit with every column at its longest', function (st
         ->and($content['lists_total'])->toBe(Overview::LIMIT + 1)
         ->and($content['campaigns'])->toHaveCount(Overview::LIMIT)
         ->and($content['campaigns_total'])->toBe(Overview::LIMIT + 1)
-        ->and(mb_strlen($content['campaigns'][0]['pause_reason']))->toBe(Overview::PAUSE_REASON_LENGTH + 3);
+        ->and(mb_strlen($content['campaigns'][0]['pause_reason']))->toBe(Overview::PAUSE_REASON_LENGTH + 3)
+        ->and(mb_strlen((string) $content['house_rules']['text']))->toBe(CampaignsServer::houseRulesRoom(1))
+        // Every list's description while they all fit, else none, with a
+        // word: in quotes they don't.
+        ->and(array_column($content['lists'], 'description'))->toHaveCount($character === '"' ? 0 : Overview::LIMIT)
+        ->and($content['lists_note'])->toBe($character === '"' ? Overview::LISTS_NOTE : null);
 })->with('costly characters');
 
 it('says what is switched off or missing, and what a driver without each ability can\'t do', function (): void {
@@ -302,7 +316,7 @@ it('says what is switched off or missing, and what a driver without each ability
         ->and($sending['notes'][5])->toEndWith('/docs/reference/events.md.')
         ->and($sending['notes'][6])->toStartWith('The spam score check is off')
         ->and($sending['notes'][6])->toEndWith('/docs/campaigns/emails.md.')
-        ->and($sending['notes'][7])->toBe('Nobody is dropped for the emails they ignore (campaigns.engagement.sunset_emails isn\'t set): with it, 3 say, a silent person who ignored that many campaign emails is no longer mailed, well before sunset_months. See '.Docs::url(Docs::ENGAGEMENT).'.')
+        ->and($sending['notes'][7])->toBe('Nobody is dropped for the emails they ignore (engagement.sunset_emails isn\'t set): with it, 3 say, a silent person who ignored that many campaign emails is no longer mailed, well before sunset_months. update_settings sets it. See '.Docs::url(Docs::ENGAGEMENT).'.')
         ->and($sending['notes'][8])->toBe('Chat apps (claude.ai, Claude\'s apps, ChatGPT, Claude Code) can\'t sign in here: the user model doesn\'t implement HasCampaignRights, which says who may use the campaigns server, so only the package\'s tokens sign in. See https://github.com/mozex/laravel-campaigns/blob/main/docs/getting-started/connecting-agents.md.');
 
     // Webhooks without logs: each missing ability on its own.

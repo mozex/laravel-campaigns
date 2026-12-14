@@ -158,7 +158,11 @@ return [
     /*
      * Who is told, through the app's default mailer, when a campaign pauses
      * itself, gets its first spam report, or has emails waiting on a queue
-     * no worker takes (at most once every six hours). Default: nobody.
+     * no worker takes (at most once every six hours), and of every change
+     * to the settings or the house rules through the campaigns server. It is
+     * one of the settings that can be stored there (update_settings), over
+     * this value; so are mail.reply_to, the pace, the sunset limits and the
+     * stop-loss. Default: nobody.
      */
     'alert_address' => env('CAMPAIGNS_ALERT_ADDRESS'),
 
@@ -334,7 +338,11 @@ return [
      * campaigns.mcp limiter, which you may redefine in a service provider).
      * "instructions" is your own text for agents, added after the package's
      * (both together stay under 4,096 characters, which is what Claude Code
-     * keeps). Default path: mcp/campaigns.
+     * keeps): what ships with the code, such as what the app is and its
+     * language, never a list, a count or a plan, which go stale between
+     * deploys. Rules your people change are the house rules, kept through
+     * the server (set_house_rules) and sent after this text. Default path:
+     * mcp/campaigns.
      */
     'mcp' => [
         'enabled' => (bool) env('CAMPAIGNS_MCP_ENABLED', true),

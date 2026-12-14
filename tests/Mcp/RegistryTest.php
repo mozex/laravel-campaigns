@@ -15,9 +15,11 @@ use Mozex\Campaigns\Mcp\Tools\CampaignsTool;
 use Mozex\Campaigns\Mcp\Tools\ResumeCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\RunContactsImportTool;
 use Mozex\Campaigns\Mcp\Tools\SendTestTool;
+use Mozex\Campaigns\Mcp\Tools\SetHouseRulesTool;
 use Mozex\Campaigns\Mcp\Tools\SpeedUpCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\StartCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\UnblockContactTool;
+use Mozex\Campaigns\Mcp\Tools\UpdateSettingsTool;
 
 it('lists every tool the package has on its server', function (): void {
     $listed = (fn (): array => $this->tools)->call(app(CampaignsServer::class, ['transport' => new FakeTransporter]));
@@ -125,9 +127,11 @@ it('asks the person before exactly the risky calls', function (): void {
         ResumeCampaignTool::class,
         RunContactsImportTool::class,
         SendTestTool::class,
+        SetHouseRulesTool::class,
         SpeedUpCampaignTool::class,
         StartCampaignTool::class,
         UnblockContactTool::class,
+        UpdateSettingsTool::class,
     ])
         ->and(app(ArchiveListTool::class)->toArray()['_meta'] ?? null)->toBe([CampaignsTool::APPROVAL_META => true]);
 });

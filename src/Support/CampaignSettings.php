@@ -11,6 +11,7 @@ use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Sending\Pace;
+use Mozex\Campaigns\Sending\StopLoss;
 
 /**
  * A campaign's settings as an agent gives them, checked and turned into its
@@ -205,7 +206,7 @@ class CampaignSettings
      */
     protected static function thresholds(mixed $value): array
     {
-        $known = array_keys((array) config('campaigns.stop_loss', []));
+        $known = StopLoss::KEYS;
         $thresholds = [];
 
         foreach (static::map('thresholds', $value) as $key => $threshold) {

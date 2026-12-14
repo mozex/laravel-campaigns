@@ -7,11 +7,15 @@ namespace Mozex\Campaigns\Sending;
 use Carbon\CarbonInterface;
 use DateTimeZone;
 use Mozex\Campaigns\CampaignsException;
+use Mozex\Campaigns\Enums\CampaignStatus;
+use Mozex\Campaigns\Models\Campaign;
+use Mozex\Campaigns\Support\Settings;
 
 /**
  * How fast a campaign sends. A campaign stores only the values it was given
- * (campaigns.pace), and campaigns.pace in the config fills in the rest when
- * it is read, so a value left unset follows the config. A null daily_cap or
+ * (campaigns.pace); the default pace fills in the rest when it is read: the
+ * stored settings over the config's for a draft, and for a started campaign
+ * the defaults it started with (defaults()). A null daily_cap or
  * sending_hours given on purpose means none.
  */
 class Pace
@@ -46,32 +50,83 @@ class Pace
     }
 
     /**
-     * Every value, the campaign's own over the config's.
+     * Every value: the campaign's own (or those given, for a change not yet
+     * saved) over its defaults (defaults()).
      *
-     * @param  ?array<string, mixed>  $stored
+     * @param  ?array<string, mixed>  $pace  values in place of the campaign's own
      * @return array{first_day: int, daily_growth: int|float, daily_cap: ?int, per_minute: int, sending_hours: ?array{0: string, 1: string}, timezone: string}
      */
-    public static function resolve(?array $stored): array
+    public static function resolve(Campaign $campaign, ?array $pace = null): array
     {
-        $config = (array) config('campaigns.pace', []);
-        $value = fn (string $key, mixed $default): mixed => array_key_exists($key, $stored ?? [])
-            ? $stored[$key]
-            : ($config[$key] ?? $default);
+        $own = $pace ?? $campaign->pace ?? [];
+        $defaults = static::defaults($campaign);
+        $value = fn (string $key): mixed => array_key_exists($key, $own) ? $own[$key] : $defaults[$key];
 
-        $growth = $value('daily_growth', 20);
-        $cap = $value('daily_cap', null);
+        $growth = $value('daily_growth');
+        $cap = $value('daily_cap');
 
         /** @var ?array{0: string, 1: string} $hours */
-        $hours = $value('sending_hours', null);
+        $hours = $value('sending_hours');
 
         return [
-            'first_day' => (int) $value('first_day', 100),
+            'first_day' => (int) $value('first_day'),
             'daily_growth' => is_int($growth) ? $growth : (float) $growth,
             'daily_cap' => $cap === null ? null : (int) $cap,
-            'per_minute' => (int) $value('per_minute', 10),
+            'per_minute' => (int) $value('per_minute'),
             'sending_hours' => $hours,
-            'timezone' => (string) $value('timezone', 'UTC'),
+            'timezone' => (string) $value('timezone'),
         ];
+    }
+
+    /**
+     * The values a campaign's own lie over. A draft's are the defaults as
+     * they stand (current()); a started one keeps those it started with
+     * (pace_defaults), so a later change to the defaults neither speeds up
+     * nor slows down a campaign already running; one started before they
+     * were kept follows the config's.
+     *
+     * @return array<string, mixed>
+     */
+    public static function defaults(Campaign $campaign): array
+    {
+        if ($campaign->status === CampaignStatus::Draft) {
+            return static::current();
+        }
+
+        return [...static::configured(), ...$campaign->pace_defaults ?? []];
+    }
+
+    /**
+     * The default pace as it stands: each stored setting over the config's.
+     *
+     * @return array<string, mixed>
+     */
+    public static function current(): array
+    {
+        $settings = Settings::current();
+        $pace = [];
+
+        foreach (static::KEYS as $key) {
+            $pace[$key] = $settings->get('pace.'.$key);
+        }
+
+        return $pace;
+    }
+
+    /**
+     * The config's default pace, as the package reads it.
+     *
+     * @return array<string, mixed>
+     */
+    protected static function configured(): array
+    {
+        $pace = [];
+
+        foreach (static::KEYS as $key) {
+            $pace[$key] = Settings::config('pace.'.$key);
+        }
+
+        return $pace;
     }
 
     /**

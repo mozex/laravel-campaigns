@@ -5,6 +5,12 @@ weight: 1
 
 `php artisan campaigns:install` publishes a short `config/campaigns.php` holding the settings apps usually change. Every key below works without being in it: the package reads your file key by key over its own defaults, merging nested groups (`pace`, `stop_loss`, `mcp` and the rest) while a list you set stands as written, so a key a later version adds takes its default. To change one that isn't in your file, copy it in; the package's own `config/campaigns.php` (in `vendor/mozex/laravel-campaigns`) has every key with a comment saying what it does.
 
+## Settings changed with no deploy
+
+The keys a person changes while campaigns run can also be stored in the database through the campaigns server, and a stored value wins over your config and its env variable. They are the default pace (`pace.*`), the sunset limits (`engagement.sunset_months`, `engagement.sunset_emails`), `alert_address`, `mail.reply_to` and the eleven `stop_loss` limits, each marked *stored* below. An agent reads them with `get_settings` and changes them with `update_settings`, which asks the person first and mails every change to the alert address. Every version is kept with who made it, and a reset gives a key back to your config.
+
+`get_overview` shows each one's value and where it comes from (stored, your config, or the package's default), so a config edit that seems to change nothing is easy to explain. Everything else stays in the config: keys and secrets, the driver, the domain, the queue, the cache store, paths, guards and who may connect.
+
 ## Sending
 
 | Key | Env | Default | What it does |
@@ -14,7 +20,7 @@ weight: 1
 | `name` | `CAMPAIGNS_NAME` | `APP_NAME` | what the pages and emails call your app |
 | `mail.mailer` | `CAMPAIGNS_MAILER` | `campaigns` | the mailer a driver sends through; for Mailgun and SES the package writes it from the driver's settings while `config/mail.php` defines no mailer of that name |
 | `mail.from.address`, `mail.from.name` | `CAMPAIGNS_FROM_ADDRESS`, `CAMPAIGNS_FROM_NAME` | the mailer's own sender | who campaigns come from |
-| `mail.reply_to` | `CAMPAIGNS_REPLY_TO` | none | where replies go |
+| `mail.reply_to` | `CAMPAIGNS_REPLY_TO` | none | where replies to new campaigns go (*stored*) |
 | `mail.domain` | `CAMPAIGNS_DOMAIN` | the sender's domain | the sending domain a From address must be on |
 | `driver` | `CAMPAIGNS_DRIVER` | `mailgun` | the driver that sends: `mailgun`, `ses`, `smtp`, `fake` or one you register ([Drivers](./drivers.md)) |
 | `drivers.<name>` | | | each driver's own settings, handed to a registered driver's creator |
@@ -32,7 +38,7 @@ weight: 1
 | `no_open_tracking_countries` | | `['FR']` | where opens are never tracked |
 | `postal_address` | `CAMPAIGNS_POSTAL_ADDRESS` | none | shown in the footer |
 | `privacy_url` | `CAMPAIGNS_PRIVACY_URL` | none | linked in the footer |
-| `alert_address` | `CAMPAIGNS_ALERT_ADDRESS` | none | gets the alert mail |
+| `alert_address` | `CAMPAIGNS_ALERT_ADDRESS` | none | gets the alert mail (*stored*) |
 | `alerts.queue_minutes` | | `15` | how long the campaigns queue's oldest job may wait before the alert address is mailed about it; `null` turns that alert off |
 | `pages.logo`, `pages.stylesheet`, `pages.accent`, `pages.home_url` | `CAMPAIGNS_PAGES_LOGO`, `CAMPAIGNS_PAGES_STYLESHEET`, `CAMPAIGNS_PAGES_ACCENT`, `CAMPAIGNS_PAGES_HOME_URL` | none | your app's look on the package's pages ([The pages](../lists-and-subscribers/subscriptions.md#the-pages)) |
 | `test_addresses` | `CAMPAIGNS_TEST_ADDRESSES` | none | addresses test emails may go to, comma-separated; an agent can add up to 10 more with `add_test_address` |
@@ -62,14 +68,14 @@ weight: 1
 | `mcp.path` (`CAMPAIGNS_MCP_PATH`) | `mcp/campaigns` | where it answers |
 | `mcp.guards` | `['campaigns']` | the guards it signs callers in with, in order (a list or a comma-separated string) |
 | `mcp.middleware` | `['throttle:campaigns.mcp']` | middleware after sign-in; the default allows each token and person 120 calls a minute ([Throttling](../getting-started/connecting-agents.md#throttling)) |
-| `mcp.instructions` | `null` | your own instructions for agents, added after the package's |
+| `mcp.instructions` | `null` | your own text for agents, added after the package's: what doesn't change between deploys, such as what the app is and its language; rules that do change are the [house rules](../agents/mcp-server.md#house-rules) |
 | `oauth.enabled` (`CAMPAIGNS_OAUTH`) | `null` | the [sign-in for chat apps](../getting-started/connecting-agents.md#signing-people-in-from-chat-apps): `null` turns it on by itself where it can run, `true` asks for it, `false` turns it off |
 | `oauth.guard` (`CAMPAIGNS_OAUTH_GUARD`) | the app's default guard | the session guard people sign in to the approval page with |
 | `oauth.login` (`CAMPAIGNS_OAUTH_LOGIN`) | the route named `login` | your login page, as a route name or an address |
 | `activity.sign_ins` | `true` | a person signing in to your app counts as activity, when their model feeds a dynamic list ([Engagement](../lists-and-subscribers/engagement.md)) |
 | `engagement.engaged_days`, `active_days` | `90`, `365` | how recently someone must have opened, clicked or been active to count as engaged or active |
-| `engagement.sunset_months` | `12` | how long an address may stay silent before it's no longer mailed; `null` never stops one |
-| `engagement.sunset_emails` | `null` | how many campaign emails a silent person may ignore before they're no longer mailed, whichever of the two comes first; a whole number above 0 ([3 is a good start](../lists-and-subscribers/engagement.md#counting-ignored-emails)) |
+| `engagement.sunset_months` | `12` | how long an address may stay silent before it's no longer mailed; `null` never stops one (*stored*) |
+| `engagement.sunset_emails` | `null` | how many campaign emails a silent person may ignore before they're no longer mailed, whichever of the two comes first; a whole number above 0 ([3 is a good start](../lists-and-subscribers/engagement.md#counting-ignored-emails)) (*stored*) |
 
 ## Running
 
@@ -84,6 +90,6 @@ weight: 1
 
 ## Pace and limits
 
-`pace` is what a campaign falls back to for any value it leaves unset: `first_day` (100 emails on day one), `daily_growth` (20% more each day), `daily_cap` (none), `per_minute` (10), `sending_hours` (none, or a window such as `['09:00', '18:00']`) and `timezone` (`UTC`). `domain_daily_caps` caps a sending domain across all its campaigns, `['news.example.com' => 5000]`. [Sending and Pace](../campaigns/sending.md) explains how they combine.
+`pace` is what a campaign falls back to for any value it leaves unset: `first_day` (100 emails on day one), `daily_growth` (20% more each day), `daily_cap` (none), `per_minute` (10), `sending_hours` (none, or a window such as `['09:00', '18:00']`) and `timezone` (`UTC`). Each is *stored*, and a campaign keeps the defaults it started with, so a new default reaches only drafts. `domain_daily_caps` caps a sending domain across all its campaigns, `['news.example.com' => 5000]`. [Sending and Pace](../campaigns/sending.md) explains how they combine.
 
-`stop_loss` sets when a campaign pauses itself. [Feedback and the Stop-Loss](../campaigns/feedback.md) lists each key and its default.
+`stop_loss` sets when a campaign pauses itself, each limit *stored*. [Feedback and the Stop-Loss](../campaigns/feedback.md) lists each key and its default.

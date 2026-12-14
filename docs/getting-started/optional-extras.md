@@ -38,7 +38,9 @@ Gmail tells no sender who marked its mail as spam, so no driver hears about thos
 CAMPAIGNS_ALERT_ADDRESS=ops@example.com
 ```
 
-The package mails it when the stop-loss pauses a campaign or a whole sending domain, when a campaign gets its first spam report, and when a campaign's queue stalls or the campaigns queue's oldest job has waited more than 15 minutes (at most once every six hours), through your app's default mailer rather than the campaigns mailer, since the sending domain may be what just failed. When your default mailer goes through the same domain or provider account, a failure there stops the alert too: listen to the events instead and send a message to a chat channel. [Events](../reference/events.md#the-alert-mail) has the details and the events behind it.
+The package mails it when the stop-loss pauses a campaign or a whole sending domain, when a campaign gets its first spam report, and when a campaign's queue stalls or the campaigns queue's oldest job has waited more than 15 minutes (at most once every six hours), through your app's default mailer rather than the campaigns mailer, since the sending domain may be what just failed. It also gets every change an agent makes to the settings or the house rules, so a change nobody approved is seen. When your default mailer goes through the same domain or provider account, a failure there stops the alert too: listen to the events instead and send a message to a chat channel. [Events](../reference/events.md#the-alert-mail) has the details and the events behind it.
+
+An agent can set or change it with `update_settings` instead of the env value, and a stored address wins ([Settings changed with no deploy](../reference/configuration.md#settings-changed-with-no-deploy)). It can't be cleared that way, which would silence the alerts.
 
 ## A sunset by ignored emails
 
@@ -49,7 +51,7 @@ The package mails it when the stop-loss pauses a campaign or a whole sending dom
 ],
 ```
 
-A silent person, someone with no open, click or activity in your app for a year, then stops getting campaigns once they've ignored three. It's off by default because turning it on takes people out of your next campaign: run `preview_audience` before and after to see how many. [Engagement and the Sunset](../lists-and-subscribers/engagement.md#counting-ignored-emails) says what counts as ignored.
+A silent person, someone with no open, click or activity in your app for a year, then stops getting campaigns once they've ignored three. It's off by default because turning it on takes people out of your next campaign: run `preview_audience` before and after to see how many. An agent can also set it with `update_settings`, with no deploy. [Engagement and the Sunset](../lists-and-subscribers/engagement.md#counting-ignored-emails) says what counts as ignored.
 
 ## The spam score check
 
@@ -74,5 +76,5 @@ Beyond setup, the package takes what your app knows:
 
 - [named audiences and resources](../agents/your-data.md), so agents can pick people by your own records and read your products or brand guide;
 - [your own activity](../lists-and-subscribers/dynamic-lists.md#your-own-activity-as-engagement), such as purchases (sign-ins count on their own), so a reader who never opens email still counts as engaged;
-- [your own instructions](./connecting-agents.md#your-own-instructions) for agents, and a [throttle](./connecting-agents.md#throttling) of your own on the MCP server in place of the default 120 calls a minute;
+- [your own instructions](./connecting-agents.md#your-own-instructions) for agents, the [house rules](../agents/mcp-server.md#house-rules) your people keep through the server, and a [throttle](./connecting-agents.md#throttling) of your own on the MCP server in place of the default 120 calls a minute;
 - [listeners](../reference/events.md) on its events, to tell your CRM about an unsubscribe or your chat about a pause.

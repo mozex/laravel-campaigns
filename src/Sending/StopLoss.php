@@ -11,6 +11,7 @@ use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\DeliveryFailure;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignMessage;
+use Mozex\Campaigns\Support\Settings;
 
 /**
  * The limits a campaign pauses itself at (campaigns.stop_loss, under the
@@ -40,19 +41,39 @@ class StopLoss
     public const DOMAIN_HOURS = 24;
 
     /**
-     * The limits a campaign is held to: the config's, under its own.
+     * Every limit, by its name under campaigns.stop_loss.
+     */
+    public const KEYS = [
+        'early_until', 'early_hard_bounces', 'early_hard_bounce_rate', 'early_min_sends', 'hard_bounce_rate',
+        'hard_bounce_window', 'complaints_until', 'complaints', 'complaint_rate', 'unsubscribe_rate', 'unsubscribe_min_sends',
+    ];
+
+    /**
+     * The limits that are percentages; the others count emails or reports.
+     */
+    public const RATES = ['early_hard_bounce_rate', 'hard_bounce_rate', 'complaint_rate', 'unsubscribe_rate'];
+
+    /**
+     * The limits a campaign is held to: the stored settings' or the
+     * config's, under its own.
      *
      * @return array<string, int|float>
      */
     public static function thresholds(?Campaign $campaign = null): array
     {
-        /** @var array<string, int|float> $config */
-        $config = (array) config('campaigns.stop_loss', []);
+        $settings = Settings::current();
+        $limits = [];
+
+        foreach (static::KEYS as $key) {
+            /** @var int|float $value */
+            $value = $settings->get('stop_loss.'.$key);
+            $limits[$key] = $value;
+        }
 
         /** @var array<string, int|float> $own */
         $own = $campaign->thresholds ?? [];
 
-        return [...$config, ...$own];
+        return [...$limits, ...$own];
     }
 
     /**

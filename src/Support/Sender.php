@@ -10,7 +10,8 @@ use Mozex\Campaigns\CampaignsException;
  * Who campaigns come from, read from the config: the package's own sender
  * (campaigns.mail.from), else the campaigns mailer's, else the app's. A
  * campaign's From address must be on the marketing domain, so its
- * reputation stays apart from the app's account emails.
+ * reputation stays apart from the app's account emails. The reply-to
+ * address is a setting (Settings), stored over the config's.
  */
 class Sender
 {
@@ -29,9 +30,14 @@ class Sender
         return static::first('name');
     }
 
+    /**
+     * Where replies go: the stored setting, else the config's.
+     */
     public static function replyTo(): ?string
     {
-        return static::configured('campaigns.mail.reply_to');
+        $address = Settings::value('mail.reply_to');
+
+        return is_string($address) ? $address : null;
     }
 
     /**

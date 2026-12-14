@@ -44,9 +44,9 @@ The package pauses a campaign on its own when its numbers say something is wrong
 | `complaint_rate` | 0.08 | more than this percent of spam reports after that |
 | `unsubscribe_rate`, `unsubscribe_min_sends` | 1.4, 500 | more than this percent of unsubscribes, once this many have gone |
 
-`campaigns.stop_loss` sets the defaults, and a campaign can set its own `thresholds` before it starts. A limit of 0 means "the first one".
+`campaigns.stop_loss` sets the defaults, an agent can change them with `update_settings` with no deploy (a stored limit wins over the config, and every change is mailed to the alert address), and a campaign can set its own `thresholds` before it starts, which win for it. A changed default reaches running campaigns at their next check. A limit of 0 means "the first one".
 
-The sending domain is measured too: its last 24 hours across all its campaigns are held to the config's bounce and spam report limits, whatever a campaign sets, and crossing them pauses every sending and scheduled campaign on the domain. Late bounces count, so a campaign that finished can still pause the others.
+The sending domain is measured too: its last 24 hours across all its campaigns are held to the default bounce and spam report limits, whatever a campaign sets, and crossing them pauses every sending and scheduled campaign on the domain. Late bounces count, so a campaign that finished can still pause the others.
 
 What paused a campaign counts again from that pause, so a campaign someone resumes after a look isn't paused again by the same numbers. The pause's reason names the numbers and the limit's key, and `CampaignPausedEvent` fires with `automatic` set. Each pause is kept through the campaign's completion, with its reason, whether the package made it and who resumed it, so `get_campaign_status` still shows why a campaign paused after it was resumed, and `pauses.automatic` in it and in the report counts the pauses the package made itself. A pause with no record (one made before the app ran `0.4`'s migration) reads as `pauses.unrecorded`: unknown, never as no pause. A campaign's first spam report, while it keeps sending, fires `CampaignFirstComplaintEvent`. The alert address hears about both.
 

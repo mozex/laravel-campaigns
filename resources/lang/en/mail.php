@@ -23,6 +23,13 @@ return [
         'stalled_next' => 'Check that a worker runs that queue. This notice comes at most once every :hours hours.',
         'queue_stalled_subject' => ':app: jobs are waiting on the campaigns queue',
         'queue_stalled' => 'The oldest job on the ":queue" queue (connection ":connection") has waited since :since. Double opt-in emails, the sending service\'s feedback, campaign starts and their emails all wait behind it.',
+        'settings_subject' => ':app: campaign settings changed',
+        'settings' => ':by changed these campaign settings through the campaigns server:',
+        'settings_someone' => 'Someone',
+        'settings_change' => ':setting, from :from to :to',
+        'settings_rules' => 'The house rules every agent session follows now read:',
+        'settings_no_rules' => '(none: they were cleared)',
+        'settings_next' => 'Every change to these settings or the house rules is mailed to the alert address, and a changed alert address to the one it replaced. If nobody you know made it, put the old values back (get_settings shows each one\'s history) and revoke the token or connection that made it (php artisan campaigns:token, campaigns:connections).',
     ],
 
     'footer' => [

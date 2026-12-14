@@ -106,7 +106,7 @@ it('marks lists default, a dynamic one included, which the lists show first and 
         ->and($listed())->toBe(['members' => true, 'news' => false])
         ->and(Campaign::forKey('march')->target_lists)->toHaveCount(2);
 
-    agent()->tool(UpdateListTool::class, ['key' => 'members', 'name' => 'Accounts', 'is_default' => false])->assertHasErrors(['can\'t be renamed, described or archived']);
+    agent()->tool(UpdateListTool::class, ['key' => 'members', 'name' => 'Accounts', 'is_default' => false])->assertHasErrors(['can\'t be renamed or archived']);
     agent()->tool(UpdateListTool::class, ['key' => 'alpha', 'is_default' => true])->assertHasErrors(['The list "alpha" is archived, so it can\'t be a default list: restore it first.']);
     agent(Rights::Read)->tool(UpdateListTool::class, ['key' => 'news', 'is_default' => true])->assertNotRegistered();
 
@@ -233,7 +233,7 @@ it('answers a list the tools can\'t change as a refusal', function (): void {
     CampaignList::factory()->create(['key' => 'readers']);
 
     agent()->tool(CreateListTool::class, ['key' => 'readers', 'name' => 'Again'])->assertHasErrors(['A list with the key "readers" already exists.']);
-    agent()->tool(UpdateListTool::class, ['key' => 'members', 'name' => 'Accounts'])->assertHasErrors(['can\'t be renamed, described or archived']);
+    agent()->tool(UpdateListTool::class, ['key' => 'members', 'name' => 'Accounts'])->assertHasErrors(['can\'t be renamed or archived']);
     agent()->tool(ArchiveListTool::class, ['key' => 'nope'])->assertHasErrors(['No list has the key "nope".']);
     agent()->tool(CreateListTool::class, ['key' => 'x', 'name' => 'X', 'basis' => 'legacy'])->assertHasErrors(['basis']);
 });
@@ -296,7 +296,7 @@ it('pages the lists so the longest page stays under the limit', function (string
 
     expect($first)->pages->toBe(2)->total->toBe($count)
         ->and($first['lists'])->toHaveCount(ListListsTool::PER_PAGE)
-        ->and(mb_strlen($first['lists'][0]['description']))->toBe(ListSummary::DESCRIPTION_LENGTH + 3)
+        ->and(mb_strlen($first['lists'][0]['description']))->toBe(ListSummary::DESCRIPTION_LENGTH + 3 + mb_strlen(ListSummary::CUT))
         ->and($first['lists'][0]['recent_joins'])->total->toBe(ListActivity::SOURCES + 1)->other->toBe(1)
         ->and($first['lists'][0]['recent_joins']['by_source'])->toHaveCount(ListActivity::SOURCES)
         ->and(mb_strlen($first['lists'][0]['recent_joins']['by_source'][0]['source']))->toBe(ListActivity::SOURCE_LENGTH + 3)

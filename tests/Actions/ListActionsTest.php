@@ -5,11 +5,13 @@ declare(strict_types=1);
 use Mozex\Campaigns\Actions\ArchiveListAction;
 use Mozex\Campaigns\Actions\CreateListAction;
 use Mozex\Campaigns\Actions\UpdateListAction;
+use Mozex\Campaigns\Campaigns;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Enums\ConsentBasis;
 use Mozex\Campaigns\Enums\ListKind;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Models\CampaignList;
+use Mozex\Campaigns\Reports\ListSummary;
 use Mozex\Campaigns\Tests\Fixtures\MemberList;
 
 describe('creating a list', function (): void {
@@ -63,15 +65,32 @@ describe('changing a list', function (): void {
             ->and(app(ArchiveListAction::class)->execute($list, archived: false))->toBeFalse();
     });
 
-    it('leaves a dynamic list to the app, all but its mark as a default list', function (): void {
+    it('leaves a dynamic list\'s name and archiving to the app, its description and mark to the people', function (): void {
         $list = CampaignList::factory()->dynamic()->create(['key' => 'members', 'name' => 'Members']);
 
-        expect(fn () => app(UpdateListAction::class)->execute($list, ['name' => 'Accounts']))->toThrow(CampaignsException::class, 'can\'t be renamed, described or archived here, only marked default or not')
-            ->and(fn () => app(UpdateListAction::class)->execute($list, ['description' => 'Everyone', 'is_default' => true]))->toThrow(CampaignsException::class, 'can\'t be renamed, described or archived')
-            ->and(fn () => app(ArchiveListAction::class)->execute($list))->toThrow(CampaignsException::class, 'can\'t be renamed, described or archived')
+        expect(fn () => app(UpdateListAction::class)->execute($list, ['name' => 'Accounts', 'description' => 'Everyone']))->toThrow(CampaignsException::class, 'can\'t be renamed or archived here, only described and marked default or not')
+            ->and(fn () => app(ArchiveListAction::class)->execute($list))->toThrow(CampaignsException::class, 'can\'t be renamed or archived')
             ->and($list->fresh())->name->toBe('Members')->description->toBeNull()->is_default->toBeFalse()->archived_at->toBeNull()
-            ->and(app(UpdateListAction::class)->execute($list, ['is_default' => true])->is_default)->toBeTrue()
-            ->and($list->fresh()->is_default)->toBeTrue();
+            ->and(app(UpdateListAction::class)->execute($list, ['description' => 'Every account; mail it only through a campaign.', 'is_default' => true]))
+            ->description->toBe('Every account; mail it only through a campaign.')->is_default->toBeTrue();
+
+        // The app's sync writes its name, never the description.
+        app(Campaigns::class)->list('members');
+
+        expect($list->fresh())->name->toBe('Members')->description->toBe('Every account; mail it only through a campaign.')->is_default->toBeTrue();
+    });
+
+    it('takes a description no longer than an agent is shown, and says so of an older one cut', function (): void {
+        $static = app(CreateListAction::class)->execute('news', 'News', str_repeat('d', ListSummary::DESCRIPTION_LENGTH));
+
+        expect(fn () => app(CreateListAction::class)->execute('more', 'More', str_repeat('d', ListSummary::DESCRIPTION_LENGTH + 1)))->toThrow(CampaignsException::class, 'may be at most '.ListSummary::DESCRIPTION_LENGTH.' characters long')
+            ->and(fn () => app(UpdateListAction::class)->execute($static, ['description' => str_repeat('d', ListSummary::DESCRIPTION_LENGTH + 1)]))->toThrow(CampaignsException::class, 'may be at most')
+            ->and(ListSummary::description($static))->toBe(str_repeat('d', ListSummary::DESCRIPTION_LENGTH));
+
+        // Saved before the limit: shown cut, saying so.
+        $static->forceFill(['description' => str_repeat('d', 5000)])->save();
+
+        expect(ListSummary::description($static))->toBe(str_repeat('d', ListSummary::DESCRIPTION_LENGTH).'...'.ListSummary::CUT);
     });
 });
 

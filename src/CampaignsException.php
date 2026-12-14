@@ -235,6 +235,47 @@ class CampaignsException extends RuntimeException
         return new self("The pace's {$setting} can't be used: {$reason}.");
     }
 
+    /**
+     * @param  list<string>  $keys
+     */
+    public static function unknownSetting(string $key, array $keys): self
+    {
+        return new self('There is no setting "'.mb_strimwidth($key, 0, 64, '...').'" that can be changed here; the settings are '.implode(', ', $keys).'. Everything else stays in the app\'s config.');
+    }
+
+    public static function invalidStoredSetting(string $key, string $reason): self
+    {
+        return new self("The setting {$key} can't be used: {$reason}.");
+    }
+
+    public static function settingsChangedMeanwhile(): self
+    {
+        return new self('A setting changed while this change was being made, so nothing was changed. Read them again with get_settings and ask the person again.');
+    }
+
+    /**
+     * @param  list<string>  $wrong
+     */
+    public static function settingsNotAsRead(array $wrong): self
+    {
+        return new self('Nothing was changed: the settings don\'t hold what the change was written against. Now '.implode('; ', $wrong).'. Show the person these values and ask again.');
+    }
+
+    public static function houseRulesChangedMeanwhile(int $version): self
+    {
+        return new self("The house rules are at version {$version}, not the one this text was written from, so nothing was changed. Read them again (get_overview's house_rules), write from them and ask the person again.");
+    }
+
+    public static function houseRulesTooLong(int $length, int $room, int $limit): self
+    {
+        return new self("The house rules are {$length} characters long, and the server's instructions, the package's, the app's own (campaigns.mcp.instructions) and the house rules together, must stay within the {$limit} a client keeps: they can be at most {$room} characters now. Shorten them, and move what is long into a list's description or a resource.");
+    }
+
+    public static function invalidHouseRules(string $reason): self
+    {
+        return new self("The house rules can't be used: {$reason}.");
+    }
+
     public static function audienceOutOfReach(string $key): self
     {
         return new self("The named audience \"{$key}\" reads a model the package's own database can't (on another server, or in another database or schema), and a campaign's audience is one query there: keep what it picks people by in custom fields, which the filters read.");
@@ -519,7 +560,7 @@ class CampaignsException extends RuntimeException
 
     public static function dynamicListFixed(string $key): self
     {
-        return new self("The list \"{$key}\" follows the app's records and config (campaigns.list_sources), so it can't be renamed, described or archived here, only marked default or not.");
+        return new self("The list \"{$key}\" follows the app's records and config (campaigns.list_sources), so it can't be renamed or archived here, only described and marked default or not.");
     }
 
     public static function archivedListDefault(string $key): self

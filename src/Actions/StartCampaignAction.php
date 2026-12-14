@@ -81,11 +81,15 @@ class StartCampaignAction
 
         $run = (string) Str::uuid();
 
+        // The default pace it starts with, which it keeps while it runs: a
+        // later change to the defaults reaches only campaigns not started.
+        $defaults = Pace::current();
+
         // Stored in the app's timezone, which Eloquent writes a date in as
         // its own: a time given in another would land hours off.
         $at = $at !== null && $at->isFuture() ? Carbon::instance($at)->setTimezone((string) config('app.timezone')) : null;
 
-        $campaign->getConnection()->transaction(function () use ($campaign, $at, $pace, $run): void {
+        $campaign->getConnection()->transaction(function () use ($campaign, $at, $pace, $run, $defaults): void {
             // The lock AddRevisionAction and UpdateCampaignAction take, so an
             // edit lands before the claim or is refused after it.
             $locked = Campaign::query()->whereKey($campaign->getKey())->lockForUpdate()->first()
@@ -101,6 +105,7 @@ class StartCampaignAction
                 'start_run' => $run,
                 'scheduled_at' => $at,
                 'pace' => [...$locked->pace ?? [], ...$pace],
+                'pace_defaults' => $defaults,
             ])->save();
         });
 

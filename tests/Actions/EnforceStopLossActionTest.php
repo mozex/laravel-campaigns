@@ -18,6 +18,7 @@ use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignPause;
 use Mozex\Campaigns\Reports\PauseHistory;
 use Mozex\Campaigns\Sending\AppliedFeedback;
+use Mozex\Campaigns\Support\Settings;
 
 beforeEach(function (): void {
     $this->travelTo(Carbon::parse('2026-03-02 12:00:00'));
@@ -262,7 +263,13 @@ it('never throws, and a listener that fails stops no other pause', function (): 
 
     // A campaign that is gone, and a check that fails, end quietly.
     app(EnforceStopLossAction::class)->execute(new AppliedFeedback(999_999, DeliveryFailure::HardBounce));
-    config()->set('campaigns.stop_loss', []);
+    app()->instance(Settings::class, new class extends Settings
+    {
+        public function get(string $key): mixed
+        {
+            throw new ErrorException("The {$key} setting can't be read.");
+        }
+    });
     $broken = Campaign::factory()->sending()->create(['key' => 'broken']);
     sends($broken, 1, hardBounce(), now()->addMinute());
 

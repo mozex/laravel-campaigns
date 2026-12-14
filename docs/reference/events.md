@@ -15,8 +15,9 @@ Listen to these to hook campaigns into the rest of your app: a Slack message whe
 | `CampaignFirstComplaintEvent` | a campaign's first spam report, while it keeps sending | `campaign` |
 | `SubscriberUnsubscribedEvent` | a person is opted out of everything, or leaves the sign-up box unticked | `subscriber`, `context` |
 | `SubscriberBlockedEvent` | an address is blocked | `subscriber`, `reason`, `context` |
+| `SettingsChangedEvent` | an agent changed the [settings or the house rules](../agents/mcp-server.md#settings-and-house-rules) through the campaigns server | `changes` (each setting, or `house_rules`, with its `from` and `to` values), `by` (the token or person) |
 
-All of them live in `Mozex\Campaigns\Events`. The campaign events and both subscriber events fire after the database transaction commits, so a listener sees the change saved, and each carries a model loaded on its own, so reading its relations is safe under strict models.
+All of them live in `Mozex\Campaigns\Events`. The campaign events, both subscriber events and the settings event fire after the database transaction commits, so a listener sees the change saved, and each carries a model loaded on its own, so reading its relations is safe under strict models.
 
 A queued listener gets the subscriber back by id: neither subscriber event puts the address or details into the queue payload. The `context` still carries the person's IP address and browser when they acted themselves, so a queued listener should leave those out of anything it stores.
 
@@ -24,6 +25,6 @@ A listener that throws is reported to your error tracker rather than thrown: by 
 
 ## The alert mail
 
-The package listens to its own events and mails `campaigns.alert_address` for an automatic pause, a first spam report and a stalled queue, through your app's default mailer and never the queue: a stalled queue would hold it, and the sending domain may be the thing the sending service just refused. Leave the address empty to send none.
+The package listens to its own events and mails the alert address (`campaigns.alert_address`, or the one an agent stored with `update_settings`) for an automatic pause, a first spam report, a stalled queue and every change to the settings or the house rules, through your app's default mailer and never the queue: a stalled queue would hold it, and the sending domain may be the thing the sending service just refused. A changed alert address is also mailed to the address it replaced, so a change nobody approved can't move the alerts away unseen. Leave the address empty to send none.
 
 A stalled queue is either event: a campaign's emails waiting more than five minutes, or the queue's oldest job waiting past `campaigns.alerts.queue_minutes`. The second catches a stopped worker while no campaign sends, when double opt-in emails and the sending service's feedback are what wait. Both share one notice, sent at most once every six hours whichever fired, since a stopped worker sets off both. Set `queue_minutes` to `null` to drop the second. On SQS, beanstalkd and other drivers that can't tell how long a job has waited, it never fires, and `get_overview` says so in `sending.notes`.

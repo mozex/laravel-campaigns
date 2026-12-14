@@ -35,6 +35,7 @@ use Mozex\Campaigns\Events\CampaignFirstComplaintEvent;
 use Mozex\Campaigns\Events\CampaignPausedEvent;
 use Mozex\Campaigns\Events\CampaignQueueStalledEvent;
 use Mozex\Campaigns\Events\QueueStalledEvent;
+use Mozex\Campaigns\Events\SettingsChangedEvent;
 use Mozex\Campaigns\Listeners\RecordSignInActivity;
 use Mozex\Campaigns\Listeners\RevokeDeletedPersonConnections;
 use Mozex\Campaigns\Listeners\SendCampaignAlert;
@@ -55,6 +56,7 @@ use Mozex\Campaigns\Models\ProviderEvent;
 use Mozex\Campaigns\Models\Revision;
 use Mozex\Campaigns\Models\RevisionContent;
 use Mozex\Campaigns\Models\SavedAudience;
+use Mozex\Campaigns\Models\StoredSetting;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\Subscription;
 use Mozex\Campaigns\Models\Template;
@@ -67,6 +69,7 @@ use Mozex\Campaigns\OAuth\SignIn;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
 use Mozex\Campaigns\Support\HorizonSupervisor;
 use Mozex\Campaigns\Support\Install;
+use Mozex\Campaigns\Support\Settings;
 use Mozex\Campaigns\Support\Token;
 use Spatie\LaravelPackageTools\Commands\InstallCommand;
 use Spatie\LaravelPackageTools\Package;
@@ -80,7 +83,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
      * The migration stubs, oldest first. A published migration has already
      * run, so a change to the tables after a release is a new stub here.
      */
-    public const MIGRATIONS = ['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_2', 'upgrade_campaigns_tables_to_0_3', 'upgrade_campaigns_tables_to_0_4', 'upgrade_campaigns_tables_to_0_6', 'upgrade_campaigns_tables_to_0_7'];
+    public const MIGRATIONS = ['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_2', 'upgrade_campaigns_tables_to_0_3', 'upgrade_campaigns_tables_to_0_4', 'upgrade_campaigns_tables_to_0_6', 'upgrade_campaigns_tables_to_0_7', 'upgrade_campaigns_tables_to_1_0'];
 
     protected string $repository = 'https://github.com/mozex/laravel-campaigns';
 
@@ -158,6 +161,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
             'campaigns.oauth_token' => OAuthToken::class,
             'campaigns.oauth_code' => OAuthCode::class,
             'campaigns.kept_consent' => KeptConsent::class,
+            'campaigns.stored_setting' => StoredSetting::class,
         ]);
 
         // The config file campaigns:install publishes: the settings apps
@@ -197,11 +201,12 @@ class CampaignsServiceProvider extends PackageServiceProvider
         }
 
         // The package's own alert mail; an app adds its own listeners beside
-        // it, and an empty campaigns.alert_address switches it off.
+        // it, and no alert address (stored or configured) switches it off.
         Event::listen(CampaignPausedEvent::class, [SendCampaignAlert::class, 'paused']);
         Event::listen(CampaignFirstComplaintEvent::class, [SendCampaignAlert::class, 'firstComplaint']);
         Event::listen(CampaignQueueStalledEvent::class, [SendCampaignAlert::class, 'stalled']);
         Event::listen(QueueStalledEvent::class, [SendCampaignAlert::class, 'queueStalled']);
+        Event::listen(SettingsChangedEvent::class, [SendCampaignAlert::class, 'settingsChanged']);
 
         // A link's POSTs, counted per link: enough for a person and their
         // mail app, too few to hammer one address's consent records.
@@ -268,6 +273,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
         // Scoped, so a consent context can never carry over to the next
         // request or queued job in a long-running worker.
         $this->app->scoped(Campaigns::class);
+        $this->app->scoped(Settings::class);
 
         // A singleton, since it keeps the drivers it built and the ones apps
         // register; the active driver resolved afresh each time, so a switch

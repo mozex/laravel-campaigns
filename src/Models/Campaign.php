@@ -32,6 +32,7 @@ use Mozex\Campaigns\Models\Concerns\HasRevisions;
  * @property ?list<int> $target_lists
  * @property ?array<string, mixed> $audience
  * @property ?array<string, mixed> $pace
+ * @property ?array<string, mixed> $pace_defaults
  * @property ?array<string, mixed> $thresholds
  * @property ?int $recipient_count
  * @property ?string $pause_reason
@@ -80,6 +81,7 @@ class Campaign extends Model
         'target_lists',
         'audience',
         'pace',
+        'pace_defaults',
         'thresholds',
         'recipient_count',
         'pause_reason',
@@ -119,7 +121,7 @@ class Campaign extends Model
     }
 
     /**
-     * @return array{status: class-string<CampaignStatus>, track_opens: 'boolean', track_clicks: 'boolean', utm: 'array', target_lists: 'array', audience: 'array', pace: 'array', thresholds: 'array', recipient_count: 'integer', report: 'array', scheduled_at: 'datetime', pace_started_at: 'datetime', rate_halved_until: 'datetime', limits_reset_at: 'datetime', domain_limits_reset_at: 'datetime', events_read_until: 'datetime', pixel_seen_at: 'datetime', started_at: 'datetime', paused_at: 'datetime', completed_at: 'datetime', canceled_at: 'datetime'}
+     * @return array{status: class-string<CampaignStatus>, track_opens: 'boolean', track_clicks: 'boolean', utm: 'array', target_lists: 'array', audience: 'array', pace: 'array', pace_defaults: 'array', thresholds: 'array', recipient_count: 'integer', report: 'array', scheduled_at: 'datetime', pace_started_at: 'datetime', rate_halved_until: 'datetime', limits_reset_at: 'datetime', domain_limits_reset_at: 'datetime', events_read_until: 'datetime', pixel_seen_at: 'datetime', started_at: 'datetime', paused_at: 'datetime', completed_at: 'datetime', canceled_at: 'datetime'}
      */
     protected function casts(): array
     {
@@ -131,6 +133,7 @@ class Campaign extends Model
             'target_lists' => 'array',
             'audience' => 'array',
             'pace' => 'array',
+            'pace_defaults' => 'array',
             'thresholds' => 'array',
             'recipient_count' => 'integer',
             'report' => 'array',

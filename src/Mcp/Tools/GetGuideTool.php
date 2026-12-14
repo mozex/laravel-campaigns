@@ -32,6 +32,12 @@ class GetGuideTool extends CampaignsTool
      */
     public const RESOURCES = 25;
 
+    /**
+     * How much of each resource's description the guide's list shows,
+     * shorter than a resource's own list, since the guide shares its answer.
+     */
+    public const DESCRIPTION_LENGTH = 200;
+
     public function schema(JsonSchema $schema): array
     {
         return [
@@ -79,7 +85,7 @@ class GetGuideTool extends CampaignsTool
             ]);
         }
 
-        $resources = ResourcePage::list();
+        $resources = ResourcePage::list(static::DESCRIPTION_LENGTH);
 
         return Response::structured([
             'guide' => GuideResource::text(),

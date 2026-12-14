@@ -1,0 +1,43 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+/*
+ * What 1.0 adds to the tables the earlier migrations made. Published
+ * migrations already ran, so each version's changes come as a migration of
+ * their own.
+ */
+return new class extends Migration
+{
+    public function up(): void
+    {
+        // Settings changed while the app runs (the default pace, the sunset
+        // limits, the alert and reply-to addresses, the stop-loss limits)
+        // and the app's house rules for agents, over the config's. Rows are
+        // only ever added: a key's highest version is what holds, so the
+        // table is its history too. value holds {"value": ...}, so a stored
+        // null differs from none; a null value gives the key back to the
+        // config. changed_by names the token or person.
+        Schema::create('campaign_stored_settings', function (Blueprint $table): void {
+            $table->id();
+            $table->string('key', 64);
+            $table->jsonb('value')->nullable();
+            $table->unsignedInteger('version');
+            $table->string('changed_by', 255)->nullable();
+            $table->timestamp('created_at')->useCurrent();
+
+            $table->unique(['key', 'version']);
+        });
+
+        Schema::table('campaigns', function (Blueprint $table): void {
+            // The default pace values a campaign started with, so a later
+            // change to the defaults doesn't speed up or slow down one
+            // already running. Its own values (pace) stay over these.
+            $table->jsonb('pace_defaults')->nullable();
+        });
+    }
+};

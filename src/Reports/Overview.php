@@ -13,6 +13,8 @@ use Mozex\Campaigns\Contracts\Drivers\ReadsEvents;
 use Mozex\Campaigns\Contracts\Drivers\ReceivesWebhooks;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Http\Controllers\WebhookController;
+use Mozex\Campaigns\Mcp\CampaignsServer;
+use Mozex\Campaigns\Mcp\Tools\CampaignsTool;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\OAuth\SignIn;
@@ -21,11 +23,13 @@ use Mozex\Campaigns\Support\CampaignsQueue;
 use Mozex\Campaigns\Support\Docs;
 use Mozex\Campaigns\Support\Engagement;
 use Mozex\Campaigns\Support\Sender;
+use Mozex\Campaigns\Support\Settings;
 use Mozex\Campaigns\Support\ShownText;
 use Mozex\Campaigns\Support\TestAddresses;
 
 /**
- * What an agent reads first: how sending is set up and what is switched
+ * What an agent reads first: the house rules and the settings changed
+ * while the app runs (Settings), how sending is set up and what is switched
  * off, the sending domain's standing (DomainSummary), what the account
  * sent against its plan or quota (ProviderUsage), the lists with their
  * counts and the windows behind their tiers and the sunset, the campaigns running or waiting, and the placeholders an email
@@ -40,11 +44,16 @@ class Overview
      * CampaignsTool::RESULT_LIMIT, counted as JSON, with every column at its
      * longest and every free character a quote.
      */
-    public const LIMIT = 20;
+    public const LIMIT = 15;
 
     public const NAME_LENGTH = 100;
 
     public const PAUSE_REASON_LENGTH = 150;
+
+    /**
+     * What lists_note says when the lists' descriptions don't fit.
+     */
+    public const LISTS_NOTE = 'The lists\' descriptions are left out to keep this answer within its limit; list_lists has them, and they may hold rules about each list.';
 
     /** The statuses of a campaign that is running or waiting to. */
     public const OPEN_STATUSES = [
@@ -123,6 +132,10 @@ class Overview
     }
 
     /**
+     * The answer, with each list's description while it still fits within
+     * CampaignsTool::RESULT_LIMIT measured as JSON; otherwise without any,
+     * lists_note saying list_lists has them, never one cut without a word.
+     *
      * @return array<string, mixed>
      */
     public static function build(): array
@@ -135,19 +148,88 @@ class Overview
             $sending['notes'] = [...$sending['notes'], ...$notes];
         }
 
-        return [
+        $lists = CampaignList::query()->active()->orderByDesc('is_default')->orderBy('key')->limit(static::LIMIT)->get();
+        $rows = ListSummary::rows($lists, nameLength: static::NAME_LENGTH);
+
+        $answer = [
             'app' => app(Campaigns::class)->name(),
             'package_version' => static::version(),
+            'house_rules' => static::houseRules(),
+            'settings' => static::settings(),
             'sending' => $sending,
             'domain' => $domain,
             'usage' => ProviderUsage::read(),
-            'lists' => static::lists(),
+            'lists' => $rows,
             'lists_total' => CampaignList::query()->active()->count(),
+            'lists_note' => null,
             'engagement' => Engagement::settings(),
             'campaigns' => static::campaigns(),
             'campaigns_total' => Campaign::query()->whereIn('status', static::OPEN_STATUSES)->count(),
             'placeholders' => static::placeholders(),
         ];
+
+        $described = $answer;
+
+        foreach ($lists->values() as $index => $list) {
+            $described['lists'][$index] = [
+                'key' => $rows[$index]['key'],
+                'name' => $rows[$index]['name'],
+                'description' => ListSummary::description($list),
+                ...$rows[$index],
+            ];
+        }
+
+        if (mb_strlen((string) json_encode($described, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) <= CampaignsTool::RESULT_LIMIT) {
+            return $described;
+        }
+
+        $answer['lists_note'] = static::LISTS_NOTE;
+
+        return $answer;
+    }
+
+    /**
+     * The house rules whole, with their version and who wrote them, since a
+     * client reads the server's instructions only when it connects.
+     *
+     * @return ?array{text: ?string, version: int, changed_by: ?string, changed_at: string, in_instructions: bool}
+     */
+    protected static function houseRules(): ?array
+    {
+        $settings = Settings::current();
+        $row = $settings->row(Settings::HOUSE_RULES);
+
+        if ($row === null) {
+            return null;
+        }
+
+        $text = $settings->houseRules();
+
+        return [
+            'text' => $text,
+            'version' => $row->version,
+            'changed_by' => ShownText::of($row->changed_by, static::NAME_LENGTH),
+            'changed_at' => $row->created_at->toIso8601String(),
+            'in_instructions' => $text !== null && ! CampaignsServer::houseRulesLeftOut(),
+        ];
+    }
+
+    /**
+     * Each setting's value and where it comes from, so nobody edits the
+     * config and wonders why nothing changed.
+     *
+     * @return array<string, array{value: mixed, source: string}>
+     */
+    protected static function settings(): array
+    {
+        $settings = Settings::current();
+        $answer = [];
+
+        foreach (Settings::keys() as $key) {
+            $answer[$key] = ['value' => $settings->get($key), 'source' => $settings->source($key)];
+        }
+
+        return $answer;
     }
 
     /**
@@ -215,8 +297,12 @@ class Overview
             $notes[] = 'No test addresses are set (campaigns.test_addresses) or added (add_test_address), so no test email can go out.';
         }
 
-        if (! filled(config('campaigns.alert_address'))) {
-            $notes[] = 'No alert address is set (campaigns.alert_address, CAMPAIGNS_ALERT_ADDRESS), so nobody is mailed when the stop-loss pauses a campaign or its domain, a campaign gets its first spam report, or the queue stalls.'.Docs::see(Docs::EVENTS);
+        if (Settings::value('alert_address') === null) {
+            $notes[] = 'No alert address is set (update_settings, or campaigns.alert_address in the config), so nobody is mailed when the stop-loss pauses a campaign or its domain, a campaign gets its first spam report, or the queue stalls.'.Docs::see(Docs::EVENTS);
+        }
+
+        if (CampaignsServer::houseRulesLeftOut()) {
+            $notes[] = 'The house rules are left out of the server\'s instructions: beside the package\'s and the app\'s own (campaigns.mcp.instructions) they pass the '.CampaignsServer::INSTRUCTIONS_LIMIT.' characters a client keeps. house_rules here has them; shorten them with set_house_rules.';
         }
 
         if (! config('campaigns.checks.spam_score')) {
@@ -266,17 +352,6 @@ class Overview
         $last = array_pop($items);
 
         return $items === [] ? (string) $last : implode(', ', $items).' and '.$last;
-    }
-
-    /**
-     * The lists in use with their counts, the default lists first; archived
-     * ones only through the list tool.
-     *
-     * @return list<array<string, mixed>>
-     */
-    protected static function lists(): array
-    {
-        return ListSummary::rows(CampaignList::query()->active()->orderByDesc('is_default')->orderBy('key')->limit(static::LIMIT)->get(), nameLength: static::NAME_LENGTH);
     }
 
     /**
