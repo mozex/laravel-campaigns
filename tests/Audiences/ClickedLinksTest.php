@@ -220,7 +220,7 @@ it('tells two addresses apart by case, and refuses two it can\'t tell apart', fu
         ->and(whoClicked(['https://shop.test/?for=[address]']))->toBe([])
         // One the email doesn't hold, though its clicks would be stored alike.
         ->and(fn (): array => whoClicked(['https://shop.test/?for=ada@example.org']))
-        ->toThrow(CampaignsException::class, 'has no tracked link with the label or address "https://shop.test/?for=[address]"');
+        ->toThrow(CampaignsException::class, 'has no link to the address given; "https://shop.test/?for=[address]" is how it keeps clicks on another of its links');
 })->with('databases');
 
 it('refuses a link it can\'t tell, naming the ones the campaign has', function (string $link, string $message): void {
@@ -254,6 +254,16 @@ it('reads a cut address as the one link that starts so', function (): void {
         ->and($of('https://shop.test/?q=xxx...'))->toBe([substr($past, 0, 1997).'...'])
         ->and($of(substr($past, 0, 1997).'...'))->toBe([substr($past, 0, 1997).'...'])
         ->and(fn (): array => $of($past.'1'))->toThrow(CampaignsException::class, 'several of its links are kept as that one');
+});
+
+it('names a long link in a form it then takes, though another starts the same', function (): void {
+    $start = 'https://shop.test/?'.str_repeat('part-', 50);
+    campaignWithHtml('<a href="'.$start.'&amp;u=@brand&amp;to=one">A</a><a href="'.$start.'&amp;u=@brand&amp;to=two">B</a>{{footer}}');
+    $links = ClickedLinks::of(Campaign::forKey('spring'));
+    $kept = $start.'&u=[address]&to=one';
+
+    expect(fn (): array => $links->addresses([$start.'&u=@brand&to=one']))->toThrow(CampaignsException::class, "keeps clicks on that link as \"{$kept}\"")
+        ->and($links->addresses([$kept]))->toBe([$kept]);
 });
 
 it('refuses the links of a campaign whose clicks say nothing', function (Closure $campaign, string $message): void {
