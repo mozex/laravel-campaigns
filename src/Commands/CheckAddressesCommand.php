@@ -91,9 +91,9 @@ class CheckAddressesCommand extends Command
             ));
         } catch (CampaignsException|DeadlockException $exception) {
             // A setting it can't use is the operator's to read; a database
-            // error goes to the error tracker too, since a scheduled run's
-            // output is lost.
-            if (! $exception instanceof CampaignsException || $exception instanceof DatabaseFailedException) {
+            // error goes to the error tracker too, and everything that stops
+            // a scheduled run does, since its output is lost.
+            if ($scheduled || ! $exception instanceof CampaignsException || $exception instanceof DatabaseFailedException) {
                 report($exception);
             }
 

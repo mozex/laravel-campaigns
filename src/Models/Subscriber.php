@@ -23,6 +23,7 @@ use Mozex\Campaigns\Support\EmailAddress;
 use Mozex\Campaigns\Support\Engagement;
 use Mozex\Campaigns\Support\Rows;
 use Mozex\Campaigns\Support\Stubs;
+use Throwable;
 
 /**
  * One email address in the app, optionally linked to the app record it
@@ -211,8 +212,7 @@ class Subscriber extends Model
      * Every address is stored trimmed and lower-cased, whichever code
      * writes it, with its domain and Gmail inbox beside it. A row given
      * another address loses what the checks read in the old one. An app
-     * that hasn't run the 1.1 migration has only the address, and so has a
-     * model made where there is no database at all (a plain unit test).
+     * that hasn't run the 1.1 migration has only the address.
      *
      * @return Attribute<string, string>
      */
@@ -222,7 +222,7 @@ class Subscriber extends Model
             $address = Address::parse($value);
             $written = ['email' => $address->email];
 
-            if (static::getConnectionResolver() === null || ! Stubs::ran('1.1', $this->getConnection())) {
+            if (! $this->keepsFacts()) {
                 return $written;
             }
 
@@ -232,6 +232,22 @@ class Subscriber extends Model
                 ? $written + static::UNCHECKED
                 : $written;
         });
+    }
+
+    /**
+     * Whether there is somewhere to write what is known about an address.
+     * Any failure to ask is a no: a model is also made where no database is
+     * in reach (an app's plain unit test), and where one should be, the
+     * save itself says what is wrong with it. The next address check fills
+     * in what was left out.
+     */
+    protected function keepsFacts(): bool
+    {
+        try {
+            return Stubs::ran('1.1', $this->getConnection());
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /** @return MorphTo<Model, $this> */

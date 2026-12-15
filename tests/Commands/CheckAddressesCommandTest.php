@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Container\BindingResolutionException;
+use Illuminate\Database\ConnectionResolverInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Schema\Blueprint;
@@ -22,6 +24,7 @@ use Mozex\Campaigns\Addresses\Dns\DnsAnswer;
 use Mozex\Campaigns\Addresses\Dns\Resolver;
 use Mozex\Campaigns\Addresses\Dns\StaticResolver;
 use Mozex\Campaigns\Addresses\ThrowawayList;
+use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\CampaignsServiceProvider;
 use Mozex\Campaigns\Contracts\AddressCheck;
 use Mozex\Campaigns\DatabaseFailedException;
@@ -429,27 +432,32 @@ it('never writes one address\'s facts beside another that took its place, nor br
     expect($changed->refresh()->address_state)->toBe(AddressState::Pass);
 })->with('databases');
 
-it('leaves a domain whose row changed while it was looked up', function (string $driver): void {
+it('leaves a domain whose row changed while it was looked up, whichever part of it', function (string $driver, array $news): void {
     useDatabase($driver);
     olderSubscriber('lee@gone.io');
     $domain = Domain::factory()->due()->create(['domain' => 'gone.io', 'state' => DomainState::DeadOnce, 'dead_at' => now()->subDays(2), 'checked_at' => now()->subDays(2)]);
     resolveDomains(['gone.io' => []], ['gone.io' => []]);
-    $reopened = false;
+    $changed = false;
 
-    // News of a delivery there, once the run has read the row and before
-    // it writes.
-    DB::listen(function (QueryExecuted $query) use ($domain, &$reopened): void {
-        if (! $reopened && str_starts_with($query->sql, 'select *') && str_contains($query->sql, 'campaign_domains')) {
-            $reopened = true;
-            Domain::query()->whereKey($domain->id)->update(['state' => DomainState::Unknown, 'dead_at' => null, 'check_after' => null]);
+    // News of the domain (a delivery there, another run), once this run has
+    // read the row and before it writes.
+    DB::listen(function (QueryExecuted $query) use ($domain, $news, &$changed): void {
+        if (! $changed && str_starts_with($query->sql, 'select *') && str_contains($query->sql, 'campaign_domains')) {
+            $changed = true;
+            Domain::query()->whereKey($domain->id)->update($news);
         }
     });
 
     checkAddresses(['--force' => true]);
 
-    expect($reopened)->toBeTrue()
-        ->and($domain->refresh())->state->toBe(DomainState::Unknown)->dead_at->toBeNull()->check_after->toBeNull();
-})->with('databases');
+    expect($changed)->toBeTrue()
+        ->and($domain->refresh()->state)->not->toBe(DomainState::Dead)
+        ->and($domain->reason)->toBeNull();
+})->with('databases')->with([
+    'its state' => [['state' => DomainState::Unknown]],
+    'its first answer' => [['dead_at' => null]],
+    'its last look' => [['checked_at' => '2026-01-01 00:00:00']],
+]);
 
 it('checks one subscriber, or one list\'s, marking their domains by what the whole table taught', function (): void {
     Cache::forever(ThrowawayList::CACHE_KEY, ['date' => '2999-01-01', 'text' => "throw1.io\nthrow2.io"]);
@@ -511,6 +519,12 @@ it('says what is wrong with its settings, and reports a database error without t
         // The schedule has nothing to look up yet, so it isn't refused.
         ->and(checkAddresses(['--force' => true, '--scheduled' => true])[0])->toBe(0);
     Exceptions::assertNothingReported();
+
+    // Once it runs, nobody sees what it prints.
+    AddressRun::factory()->create();
+
+    expect(checkAddresses(['--force' => true, '--scheduled' => true])[0])->toBe(1);
+    Exceptions::assertReported(fn (CampaignsException $exception): bool => str_contains($exception->getMessage(), 'names "cloudflare"'));
 
     resolveDomains();
     DB::connection()->beforeExecuting(function (string $query, array $bindings): void {
@@ -592,6 +606,15 @@ describe('an app that hasn\'t run the 1.1 migration', function (): void {
 
         expect($elsewhere)->toBeFalse()->and(Stubs::ran('1.1'))->toBeTrue();
 
+        // As apps from before search_path name it.
+        config()->set(['database.connections.pgsql.search_path' => null, 'database.connections.pgsql.schema' => 'a_tenant_not_migrated']);
+        DB::purge('pgsql');
+        $elsewhere = Stubs::ran('1.1');
+        config()->set(['database.connections.pgsql.search_path' => 'public', 'database.connections.pgsql.schema' => null]);
+        DB::purge('pgsql');
+
+        expect($elsewhere)->toBeFalse()->and(Stubs::ran('1.1'))->toBeTrue();
+
         DB::connection()->setTablePrefix('tenant_');
 
         expect(Stubs::ran('1.1'))->toBeFalse();
@@ -600,10 +623,29 @@ describe('an app that hasn\'t run the 1.1 migration', function (): void {
 
 it('makes a model where there is no database at all, as an app\'s plain unit test does', function (): void {
     $resolver = Model::getConnectionResolver();
-    Model::unsetConnectionResolver();
 
     try {
+        Model::unsetConnectionResolver();
+
         expect(new Subscriber(['email' => ' Mia@Company.io ']))->getAttributes()->toBe(['email' => 'mia@company.io']);
+
+        // Left over from a test whose app is gone.
+        Model::setConnectionResolver(new class implements ConnectionResolverInterface
+        {
+            public function connection($name = null): never
+            {
+                throw new BindingResolutionException('Target class [config] does not exist.');
+            }
+
+            public function getDefaultConnection(): string
+            {
+                return 'testing';
+            }
+
+            public function setDefaultConnection($name): void {}
+        });
+
+        expect(new Subscriber(['email' => 'mia@company.io']))->getAttributes()->toBe(['email' => 'mia@company.io']);
     } finally {
         Model::setConnectionResolver($resolver);
     }

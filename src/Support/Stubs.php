@@ -6,7 +6,6 @@ namespace Mozex\Campaigns\Support;
 
 use Illuminate\Database\Connection;
 use Mozex\Campaigns\Models\Subscriber;
-use PDOException;
 
 /**
  * Whether the app has run a version's migration yet. An app updates the
@@ -55,8 +54,10 @@ class Stubs
     public function has(string $version, Connection $connection): bool
     {
         // By database, schema and prefix too: an app that gives each tenant
-        // its own switches them under one connection name.
-        $key = implode('|', [$version, $connection->getName(), $connection->getDatabaseName(), $connection->getTablePrefix(), json_encode($connection->getConfig('search_path'))]);
+        // its own switches them under one connection name. PostgreSQL's
+        // schema is search_path, or the older schema key.
+        $schema = $connection->getConfig('search_path') ?: $connection->getConfig('schema');
+        $key = implode('|', [$version, $connection->getName(), $connection->getDatabaseName(), $connection->getTablePrefix(), json_encode($schema)]);
         $answer = $this->answers[$key] ?? null;
 
         if ($answer === true || (is_float($answer) && microtime(true) - $answer < static::ASK_AGAIN)) {
@@ -65,14 +66,7 @@ class Stubs
 
         [$table, $column] = static::LAST[$version];
 
-        // A model built with no database in reach (an app's own unit test)
-        // asks here too. Not kept, so the next write asks again.
-        try {
-            $ran = $connection->getSchemaBuilder()->hasColumn($table, $column);
-        } catch (PDOException) {
-            return false;
-        }
-
+        $ran = $connection->getSchemaBuilder()->hasColumn($table, $column);
         $this->answers[$key] = $ran ?: microtime(true);
 
         return $ran;
