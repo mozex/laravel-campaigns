@@ -408,6 +408,20 @@ it('reads an address again when nothing but the address itself says it changed',
         ->and($copy->refresh()->address_state)->toBe(AddressState::Pass);
 })->with('databases');
 
+it('puts back a domain or an inbox that went missing beside an address it has read', function (): void {
+    $gmail = olderSubscriber('jane.doe@gmail.com');
+    $company = olderSubscriber('mia@company.io');
+    resolveDomains();
+    checkAddresses(['--force' => true]);
+
+    Subscriber::query()->whereKey($gmail->id)->toBase()->update(['inbox' => null]);
+    Subscriber::query()->whereKey($company->id)->toBase()->update(['domain' => null]);
+    checkAddresses(['--force' => true]);
+
+    expect($gmail->refresh()->inbox)->toBe('janedoe@gmail.com')
+        ->and($company->refresh()->domain)->toBe('company.io');
+});
+
 it('never writes one address\'s facts beside another that took its place, nor brings back a person deleted meanwhile', function (string $driver): void {
     useDatabase($driver);
     $changed = olderSubscriber('jd@gmail.com');
