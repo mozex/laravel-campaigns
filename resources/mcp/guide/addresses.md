@@ -1,6 +1,6 @@
 # Address checks
 
-A part of the guide for running this app's email campaigns: read it before the first campaign to any list, and before you ask for a check. The main guide's rules hold here too.
+A part of the guide for running this app's email campaigns: read it before the first campaign to any list, when a forecast has a warning, and before you ask for a check. The main guide's rules hold here too.
 
 A check reads each address and looks up in DNS whether its domain takes mail. It mails nobody and asks no mail server about a person, so it finds the addresses that can't work, never whether a mailbox is still open: an old Gmail or Yahoo address nobody has mailed yet can pass every check and bounce. Say so when the person asks whether a list is clean.
 
@@ -35,7 +35,22 @@ A verdict changes nothing about who a campaign mails: `preview_audience` counts 
 - Every number but `targeted` counts the people not opted out, blocked or sunset.
 - `shared_inboxes` are Gmail inboxes that several of the addresses reach, since Gmail ignores dots and anything after a `+`: those people get a campaign more than once.
 - `domains` names only domains that at least 5 of these people are on, with `typo_of` for what a misspelled one probably meant. Never change an address on that guess: only the person can correct theirs.
+- `expected_hard_bounces` is how many would bounce hard if each were mailed once, people on dead domains left out.
 - `due` is what a check would do now. Its `undeliverable` and `unconfirmed` together are the most of these people that check can make undeliverable. A domain found to take no mail takes everyone on it, on your other lists too.
+
+## The bounce forecast
+
+`preview_audience` answers a `forecast` for a draft campaign or lists not saved on one, and `forecast_campaign` the whole of it. It gives each recipient a chance of a hard bounce, puts them in the order they would be mailed, and works out how likely the campaign is to pause itself. `get_subscriber` shows one address's `bounce_chance`.
+
+- Give the person `expected_hard_bounces` with its range, and `pause_chance`. Say they are estimates: while `own_emails` is small, the rates are the package's starting ones, not this app's.
+- `pause_chance` null means nobody can tell, and `warning` says why. When people are `unchecked`, ask for a check first, then read the forecast again. With many `domains_due`, do the same.
+- `worst_window` is where the trouble sits: which emails in the send order, on which day, and how many bounces pause it there.
+- `on_dead_domains` are people no mail can reach. A second check at least 20 hours after the first settles the ones that said so once.
+- `groups` are the recipients by what their rate goes by: a provider with a verdict, or a reason such as `gibberish`.
+- `advice` comes only while the campaign may pause: what the same campaign would risk without the undeliverable, the risky, the unchecked, or the unknown at one provider. Put the choices to the person with their numbers. Never block or remove people to lower the chance.
+- It counts no other campaign on the same domain, and it can't see a closed mailbox.
+
+The report's `bounces_by_group` shows afterwards what was expected of each group beside what came.
 
 ## Asking for a check
 

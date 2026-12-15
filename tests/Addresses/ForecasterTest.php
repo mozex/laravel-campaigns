@@ -1,0 +1,303 @@
+<?php
+
+declare(strict_types=1);
+
+use Mozex\Campaigns\Addresses\BounceRates;
+use Mozex\Campaigns\Addresses\Forecaster;
+use Mozex\Campaigns\Addresses\Risk;
+use Mozex\Campaigns\Enums\AddressVerdict;
+use Mozex\Campaigns\Enums\CampaignStatus;
+use Mozex\Campaigns\Enums\EngagementTier;
+use Mozex\Campaigns\Enums\MailboxProvider;
+use Mozex\Campaigns\Models\Campaign;
+use Mozex\Campaigns\Reports\CheckSummary;
+use Mozex\Campaigns\Sending\Pace;
+use Mozex\Campaigns\Sending\StopLoss;
+
+/**
+ * An empty forecaster by the default limits and pace, or with some replaced.
+ *
+ * @param  array<string, int|float>  $limits
+ * @param  array<string, mixed>  $pace
+ * @param  ?array<string, int|float>  $domain  the domain's limits, when not the campaign's
+ */
+function forecaster(array $limits = [], array $pace = [], ?array $domain = null, bool $heard = true, ?BounceRates $rates = null): Forecaster
+{
+    $campaign = (new Campaign)->forceFill(['status' => CampaignStatus::Draft, 'pace' => $pace]);
+
+    return new Forecaster(
+        $rates ?? new BounceRates,
+        [...StopLoss::thresholds(), ...$limits],
+        [...StopLoss::thresholds(), ...$domain ?? $limits],
+        Pace::resolve($campaign),
+        $heard,
+    );
+}
+
+/**
+ * So many people who share a risk.
+ */
+function people(Forecaster $forecaster, int $count, Risk $risk, EngagementTier $tier = EngagementTier::Silent): Forecaster
+{
+    for ($i = 0; $i < $count; $i++) {
+        $forecaster->add($tier, $risk);
+    }
+
+    return $forecaster;
+}
+
+/**
+ * A risk of this many hundredths of a percent.
+ */
+function chanceOf(int $chance, AddressVerdict $verdict = AddressVerdict::Unknown, MailboxProvider $provider = MailboxProvider::Other): Risk
+{
+    return new Risk($provider, $verdict, null, $chance);
+}
+
+/** Limits no campaign reaches, to hold one of the two rules apart. */
+const NO_LIMITS = ['early_hard_bounces' => 1_000_000, 'early_hard_bounce_rate' => 100, 'hard_bounce_rate' => 100];
+
+/**
+ * How often a campaign pauses, in percent, by the stop-loss's rules as its
+ * docblock states them, counted again from the sends at every bounce.
+ * Written apart from the forecaster on purpose, email by email.
+ *
+ * @param  list<int>  $order  chances in hundredths of a percent
+ * @param  list<int>  $days  how many each day sends
+ */
+function playedOut(array $order, array $days, int $runs): float
+{
+    $limits = StopLoss::thresholds();
+    $pauses = 0;
+    mt_srand(20261215);
+
+    $trips = function (array $bounces, int $first, int $last) use ($limits): bool {
+        $sends = $last - $first + 1;
+        $among = fn (int $from): int => count(array_filter($bounces, fn (int $bounce): bool => $bounce >= $from));
+
+        if ($sends < $limits['early_until']) {
+            return $among($first) >= $limits['early_hard_bounces']
+                || ($sends >= $limits['early_min_sends'] && $among($first) * 100 / $sends >= $limits['early_hard_bounce_rate']);
+        }
+
+        $window = min($sends, $limits['hard_bounce_window']);
+
+        return $among($last - $window + 1) * 100 / $window > $limits['hard_bounce_rate'];
+    };
+
+    for ($run = 0; $run < $runs; $run++) {
+        $bounces = [];
+        $day = $sentToday = $before = 0;
+
+        foreach ($order as $i => $chance) {
+            if ($sentToday === $days[$day]) {
+                $before = $days[$day++];
+                $sentToday = 0;
+            }
+
+            $sentToday++;
+
+            if (mt_rand(1, 10_000) > $chance) {
+                continue;
+            }
+
+            $bounces[] = $i + 1;
+            $recent = array_slice($bounces, -60);
+
+            // Its own sends, then its domain's last 24 hours.
+            if ($trips($recent, 1, $i + 1) || $trips($recent, $i + 2 - max($sentToday, $before), $i + 1)) {
+                $pauses++;
+
+                break;
+            }
+        }
+    }
+
+    return 100 * $pauses / $runs;
+}
+
+it('expects the chances added up, within the range of every group\'s rate', function (): void {
+    $forecaster = forecaster();
+    $rates = new BounceRates;
+    people($forecaster, 100, $rates->risk(MailboxProvider::Gmail, AddressVerdict::Unknown));
+    people($forecaster, 50, $rates->risk(MailboxProvider::Yahoo, AddressVerdict::Risky, ['gibberish']));
+    people($forecaster, 10, $rates->risk(MailboxProvider::Gmail, AddressVerdict::Risky, ['gibberish']));
+    people($forecaster, 20, $rates->risk(MailboxProvider::Other, AddressVerdict::Risky, noMail: 'dead_once'));
+    $forecaster->domainsDue(3);
+
+    // 2.8 and 25.2; 1.423% to 5.438% of 100, 36.4% to 47.8% of 60.
+    expect($forecaster->forecast())
+        ->recipients->toBe(180)
+        ->expected->toBe(28.0)
+        ->low->toBe(23.3)
+        ->high->toBe(34.1)
+        ->ownEmails->toBe(0)
+        ->onDeadDomains->toBe(20)
+        ->domainsDue->toBe(3)
+        ->unchecked->toBe(0)
+        ->and($forecaster->byVerdict())->toBe(['proven' => 0, 'likely' => 0, 'unknown' => 100, 'risky' => 80, 'undeliverable' => 0, 'unchecked' => 0])
+        // A reason's group holds every provider's people.
+        ->and($forecaster->groups())->toBe([
+            ['provider' => null, 'verdict' => 'risky', 'reason' => 'gibberish', 'people' => 60, 'expected_hard_bounces' => 25.2, 'rate' => 42.0, 'rate_low' => 36.4, 'rate_high' => 47.81, 'own_emails' => 0],
+            ['provider' => 'gmail', 'verdict' => 'unknown', 'reason' => null, 'people' => 100, 'expected_hard_bounces' => 2.8, 'rate' => 2.8, 'rate_low' => 1.42, 'rate_high' => 5.44, 'own_emails' => 0],
+            ['provider' => null, 'verdict' => 'risky', 'reason' => 'dead_once', 'people' => 20, 'expected_hard_bounces' => null, 'rate' => null, 'rate_low' => null, 'rate_high' => null, 'own_emails' => null],
+        ]);
+});
+
+it('gives the chance the whole campaign pauses, not its worst stretch\'s', function (int $people, int $chance, array $days): void {
+    $forecast = people(forecaster(), $people, chanceOf($chance))->forecast();
+
+    // Both are samples: 3 points either way for each.
+    expect($forecast->pauseChance)->toEqualWithDelta(playedOut(array_fill(0, $people, $chance), $days, 1500), 7);
+})->with([
+    'a thousand at 1.5%' => [1000, 150, [100, 120, 144, 172, 207, 248, 298]],
+    'two thousand at 1%' => [2000, 100, [100, 120, 144, 172, 207, 248, 298, 358, 429]],
+    'a small list' => [150, 300, [100, 120]],
+    'fewer than a stop-loss judges' => [40, 800, [100]],
+]);
+
+it('gives the same people the same chance every time', function (): void {
+    $chances = array_map(fn (): ?int => people(forecaster(), 2000, chanceOf(100))->forecast()->pauseChance, range(1, 3));
+
+    expect(array_unique($chances))->toHaveCount(1)->and($chances[0])->toBeGreaterThan(40)->toBeLessThan(80);
+});
+
+it('holds the campaign\'s own limits and its domain\'s apart', function (): void {
+    $chance = fn (array $campaign, array $domain): ?int => people(forecaster($campaign, domain: $domain), 2000, chanceOf(100))->forecast()->pauseChance;
+    $both = $chance([], []);
+    $domain = $chance(NO_LIMITS, []);
+    $campaign = $chance([], NO_LIMITS);
+
+    // At this pace a day sends fewer than the campaign's window holds, so
+    // fewer bounces pass the domain's 2%.
+    expect($domain)->toBeGreaterThan($campaign)
+        ->and($both)->toBeGreaterThanOrEqual($domain)
+        ->and($chance(NO_LIMITS, NO_LIMITS))->toBe(0);
+});
+
+it('names the stretch where the most is expected against what pauses it, and its day', function (): void {
+    // Ten hopeless people in the middle of 1,000 fine ones.
+    $forecaster = people(forecaster(domain: NO_LIMITS), 600, chanceOf(10));
+    people($forecaster, 10, chanceOf(5000));
+    people($forecaster, 390, chanceOf(10));
+
+    expect($forecaster->forecast()->window)->toMatchArray(['emails' => 500, 'from' => 111, 'to' => 610, 'expected' => 5.5, 'pauses_at' => 11, 'day' => 5, 'limits' => 'campaign'])
+        // The days send 100, 120, 144, 172, 207, 248 and 298.
+        ->and($forecaster->forecast()->days)->toBe(7);
+
+    // The same held to the domain's 24 hours: day 5 has sent 207 by its end,
+    // the first day to hold the 200 its 2% counts from.
+    $forecaster = people(forecaster(NO_LIMITS, domain: []), 600, chanceOf(10));
+    people($forecaster, 10, chanceOf(5000));
+    people($forecaster, 390, chanceOf(10));
+
+    expect($forecaster->forecast()->window)->toMatchArray(['emails' => 207, 'from' => 537, 'to' => 743, 'pauses_at' => 5, 'day' => 5, 'limits' => 'domain']);
+});
+
+it('sends in the order the freeze gives: the tiers in turn, the providers in turn within each', function (): void {
+    // Two engaged Yahoo people who will bounce, added last, go first, after
+    // a Gmail one each.
+    $forecaster = people(forecaster(), 300, chanceOf(0, provider: MailboxProvider::Gmail));
+    people($forecaster, 2, chanceOf(0, provider: MailboxProvider::Gmail), EngagementTier::Engaged);
+    people($forecaster, 2, chanceOf(10_000, provider: MailboxProvider::Yahoo), EngagementTier::Engaged);
+
+    expect($forecaster->forecast()->window)->toMatchArray(['from' => 1, 'to' => 50, 'pauses_at' => 3, 'expected' => 2.0]);
+
+    $forecaster = people(forecaster(['early_min_sends' => 1]), 300, chanceOf(0, provider: MailboxProvider::Gmail));
+    people($forecaster, 2, chanceOf(0, provider: MailboxProvider::Gmail), EngagementTier::Engaged);
+    people($forecaster, 2, chanceOf(10_000, provider: MailboxProvider::Yahoo), EngagementTier::Engaged);
+
+    // Gmail, Yahoo, Gmail, Yahoo: one bounce pauses at any count, and the
+    // second email brings it.
+    expect($forecaster->forecast())->window->toMatchArray(['to' => 4, 'expected' => 2.0, 'pauses_at' => 1])->pauseChance->toBe(100);
+});
+
+it('can\'t tell while only people no check has read would pause it', function (): void {
+    $unread = chanceOf(800, AddressVerdict::Unchecked);
+    $forecast = people(people(forecaster(), 1000, chanceOf(50)), 500, $unread)->forecast();
+
+    expect($forecast)->pauseChance->toBeNull()->isLikelyToPause()->toBeNull()->mayPause()->toBeNull()->unchecked->toBe(500)
+        ->warning->toContain('can\'t be told', '500 of its 1,500 people', 'check_addresses');
+
+    // Others would pause it without them, or too few would to matter.
+    expect(people(people(forecaster(), 1000, chanceOf(400)), 500, $unread)->forecast())->isLikelyToPause()->toBeTrue()->warning->toContain('likely to pause it')
+        ->and(people(people(forecaster(), 1000, chanceOf(10)), 20, $unread)->forecast())->mayPause()->toBeFalse()->warning->toBeNull();
+});
+
+it('can\'t tell while the driver hears nothing back', function (): void {
+    expect(people(forecaster(heard: false), 1000, chanceOf(400))->forecast())
+        ->pauseChance->toBeNull()
+        ->expected->toBe(40.0)
+        ->warning->toContain('driver hears of few bounces')
+        ->and(people(forecaster(heard: false), 1000, chanceOf(10))->forecast())->pauseChance->toBeNull()->warning->toBeNull();
+});
+
+it('says what leaving each group out would change', function (): void {
+    $rates = new BounceRates;
+    $forecaster = people(forecaster(), 900, $rates->risk(MailboxProvider::Gmail, AddressVerdict::Proven), EngagementTier::Engaged);
+    people($forecaster, 300, $rates->risk(MailboxProvider::Other, AddressVerdict::Risky, ['gibberish']), EngagementTier::Engaged);
+    people($forecaster, 300, $rates->risk(MailboxProvider::Yahoo, AddressVerdict::Unknown));
+    people($forecaster, 400, $rates->risk(MailboxProvider::Gmail, AddressVerdict::Unknown));
+
+    expect($forecaster->forecast())->isLikelyToPause()->toBeTrue();
+    $advice = $forecaster->advice();
+
+    expect(array_column($advice, 'leave_out'))->toBe([
+        [['provider' => null, 'verdict' => 'risky']],
+        [['provider' => 'yahoo', 'verdict' => 'unknown']],
+        [['provider' => null, 'verdict' => 'risky'], ['provider' => 'yahoo', 'verdict' => 'unknown']],
+    ])
+        ->and(array_column($advice, 'people'))->toBe([300, 300, 600])
+        ->and(array_column($advice, 'recipients'))->toBe([1600, 1600, 1300])
+        ->and($advice[0]['expected_hard_bounces'])->toBe(50.8)
+        ->and($advice[2]['expected_hard_bounces'])->toBe(15.7)
+        ->and($advice[2]['pause_chance'])->toBeLessThan($advice[0]['pause_chance']);
+
+    // Nothing to advise while it won't pause, or with nobody in it.
+    expect(people(forecaster(), 900, $rates->risk(MailboxProvider::Gmail, AddressVerdict::Proven))->advice())->toBe([])
+        ->and(forecaster()->advice())->toBe([])
+        ->and(forecaster()->forecast())->recipients->toBe(0)->expected->toBe(0.0)->pauseChance->toBe(0)->window->toBeNull()->days->toBe(0);
+});
+
+it('warns of the spam sign-ups and the block of never-mailed addresses an average hides', function (): void {
+    // A list mailed for years. The most active on it are accounts made by
+    // machines, and a block nobody ever mailed came in together.
+    $rates = new BounceRates;
+    $list = function () use ($rates): Forecaster {
+        $forecaster = people(forecaster(), 4300, $rates->risk(MailboxProvider::Gmail, AddressVerdict::Proven), EngagementTier::Active);
+        people($forecaster, 400, $rates->risk(MailboxProvider::Yahoo, AddressVerdict::Unknown));
+
+        return people($forecaster, 1500, $rates->risk(MailboxProvider::Gmail, AddressVerdict::Proven));
+    };
+
+    $clean = $list()->forecast();
+    $forecaster = $list();
+    people($forecaster, 120, $rates->risk(MailboxProvider::Other, AddressVerdict::Risky, ['gibberish']), EngagementTier::Engaged);
+    $spammed = $forecaster->forecast();
+
+    // Under 2% over the whole campaign, and still a pause in its first days.
+    expect($spammed->expected / $spammed->recipients)->toBeLessThan(0.02)
+        ->and($spammed)->isLikelyToPause()->toBeTrue()
+        ->and($spammed->window)->day->toBeLessThanOrEqual(3)
+        ->and($clean)->isLikelyToPause()->toBeTrue()
+        ->and($clean->window['day'])->toBeGreaterThan(9);
+});
+
+it('counts the days a pace takes by what its minutes and hours let it send', function (): void {
+    $days = fn (int $people, array $pace): int => people(forecaster(pace: $pace), $people, chanceOf(10))->forecast()->days;
+
+    expect($days(220, []))->toBe(2)
+        ->and($days(221, []))->toBe(3)
+        // 600 a day by the minute, for all that the day may hold more.
+        ->and($days(1800, ['first_day' => 5000, 'per_minute' => 10, 'sending_hours' => ['09:00', '10:00']]))->toBe(3)
+        ->and($days(1801, ['first_day' => 5000, 'per_minute' => 10, 'sending_hours' => ['23:30', '00:30']]))->toBe(4);
+});
+
+it('warns in words a check\'s row shows whole, for a campaign to nine million', function (): void {
+    $read = ['recipients' => 9_999_999, 'expected' => 999_999.9, 'pause' => 100, 'window' => ['emails' => 9_999, 'from' => 8_999_999, 'to' => 9_999_999, 'expected' => 9_999.9, 'pauses_at' => 9_999, 'day' => 9_999, 'limits' => 'campaign'], 'days' => 9_999];
+    $words = fn (bool $heard, bool $guessed, int $pause): string => (new ReflectionMethod(Forecaster::class, 'warning'))->invoke(forecaster(heard: $heard), [...$read, 'pause' => $pause], $guessed, 9_999_998);
+
+    foreach ([[true, true, 100], [false, false, 100], [true, false, 100], [true, false, 25]] as $wording) {
+        expect(strlen($words(...$wording)))->toBeLessThanOrEqual(CheckSummary::MESSAGE_LENGTH);
+    }
+});

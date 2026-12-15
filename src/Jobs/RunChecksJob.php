@@ -9,6 +9,7 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Foundation\Queue\Queueable;
 use Mozex\Campaigns\Checks\PreSendChecks;
 use Mozex\Campaigns\Enums\CheckStatus;
+use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\Revision;
 use Throwable;
 
@@ -31,6 +32,13 @@ class RunChecksJob implements ShouldQueue
     public int $timeout = 300;
 
     /**
+     * The campaign whose recipients are judged too. Declared here with its
+     * default, not in the constructor: a job queued before a deploy that
+     * brought it holds no value for it.
+     */
+    public ?int $campaignId = null;
+
+    /**
      * @param  ?list<string>  $locales
      */
     public function __construct(
@@ -38,7 +46,9 @@ class RunChecksJob implements ShouldQueue
         public string $run,
         public ?array $locales = null,
         public bool $clickTracking = true,
+        ?int $campaignId = null,
     ) {
+        $this->campaignId = $campaignId;
         $this->onConnection(config('campaigns.queue.connection'));
         $this->onQueue(config('campaigns.queue.name'));
     }
@@ -51,7 +61,8 @@ class RunChecksJob implements ShouldQueue
             return;
         }
 
-        $results = $checks->run($revision, $this->locales, $this->clickTracking);
+        $campaign = $this->campaignId === null ? null : Campaign::query()->find($this->campaignId);
+        $results = $checks->run($revision, $this->locales, $this->clickTracking, $campaign);
         $count = fn (CheckStatus $status): int => count(array_filter($results, fn (array $result): bool => $result['status'] === $status->value));
 
         // How many checks passed and how many failed; the rest were skipped.

@@ -180,7 +180,8 @@ it('checks the links, images, size, unsubscribe and privacy links, languages and
         ->status->toBe('passed')
         ->score->toBe(2.3)
         ->rules->toBe([['score' => 1.4, 'description' => 'Missing Date: header']])
-        ->and(array_values(array_unique(array_column($results['checks'], 'check'))))->toEqualCanonicalizing(PreSendChecks::CHECKS);
+        // Nobody to judge without a campaign.
+        ->and(array_values(array_unique(array_column($results['checks'], 'check'))))->toEqualCanonicalizing(array_values(array_diff(PreSendChecks::CHECKS, ['list_health'])));
 
     Http::assertSent(function (Request $request): bool {
         return $request->url() === PreSendChecks::SPAM_CHECKER

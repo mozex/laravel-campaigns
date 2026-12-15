@@ -34,6 +34,7 @@ class ReportSummary
         $labels = is_array($report['labels'] ?? null) ? $report['labels'] : null;
         $timeline = is_array($report['timeline'] ?? null) ? $report['timeline'] : [];
         $campaign = is_array($report['campaign'] ?? null) ? $report['campaign'] : [];
+        $groups = is_array($report['bounces_by_group'] ?? null) ? $report['bounces_by_group'] : null;
 
         return [
             ...$report,
@@ -55,6 +56,10 @@ class ReportSummary
             'labels_total' => is_int($report['labels_total'] ?? null) ? $report['labels_total'] : null,
             ...static::largest($report, 'by_list', 'lists_total'),
             ...static::largest($report, 'by_locale', 'locales_total'),
+            // Null where nothing was estimated: a campaign that started
+            // before its emails were, or a report kept before then.
+            'bounces_by_group' => $groups === null ? null : array_slice($groups, 0, static::BREAKDOWN),
+            'bounce_groups_total' => $groups === null ? null : count($groups),
             'timeline' => (object) array_slice($timeline, -static::DAYS, preserve_keys: true),
             'days_total' => count($timeline),
         ];

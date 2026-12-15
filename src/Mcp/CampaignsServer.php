@@ -27,6 +27,7 @@ use Mozex\Campaigns\Mcp\Tools\CreateListTool;
 use Mozex\Campaigns\Mcp\Tools\CreateTemplateTool;
 use Mozex\Campaigns\Mcp\Tools\CreateUploadLinkTool;
 use Mozex\Campaigns\Mcp\Tools\DuplicateCampaignTool;
+use Mozex\Campaigns\Mcp\Tools\ForecastCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\GetCampaignReportTool;
 use Mozex\Campaigns\Mcp\Tools\GetCampaignStatusTool;
 use Mozex\Campaigns\Mcp\Tools\GetCampaignTool;
@@ -140,6 +141,7 @@ class CampaignsServer extends Server
         ListAudiencesTool::class,
         SaveAudienceTool::class,
         PreviewAudienceTool::class,
+        ForecastCampaignTool::class,
         AddTestAddressTool::class,
         RemoveTestAddressTool::class,
         SendTestTool::class,

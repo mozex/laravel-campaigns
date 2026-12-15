@@ -53,11 +53,7 @@ class Stubs
      */
     public function has(string $version, Connection $connection): bool
     {
-        // By database, schema and prefix too: an app that gives each tenant
-        // its own switches them under one connection name. PostgreSQL's
-        // schema is search_path, or the older schema key.
-        $schema = $connection->getConfig('search_path') ?: $connection->getConfig('schema');
-        $key = implode('|', [$version, $connection->getName(), $connection->getDatabaseName(), $connection->getTablePrefix(), json_encode($schema)]);
+        $key = $version.'|'.static::tables($connection);
         $answer = $this->answers[$key] ?? null;
 
         if ($answer === true || (is_float($answer) && microtime(true) - $answer < static::ASK_AGAIN)) {
@@ -70,6 +66,19 @@ class Stubs
         $this->answers[$key] = $ran ?: microtime(true);
 
         return $ran;
+    }
+
+    /**
+     * Whose tables the connection reads: its database, schema and prefix
+     * beside its name, since an app that gives each tenant its own switches
+     * them under one connection name. PostgreSQL's schema is search_path, or
+     * the older schema key.
+     */
+    public static function tables(Connection $connection): string
+    {
+        $schema = $connection->getConfig('search_path') ?: $connection->getConfig('schema');
+
+        return implode('|', [$connection->getName(), $connection->getDatabaseName(), $connection->getTablePrefix(), json_encode($schema)]);
     }
 
     /**

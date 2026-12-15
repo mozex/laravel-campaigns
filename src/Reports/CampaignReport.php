@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Queue;
 use Mozex\Campaigns\Actions\FreezeCampaignAction;
 use Mozex\Campaigns\Actions\PumpCampaignsAction;
 use Mozex\Campaigns\Actions\UnsubscribeAction;
+use Mozex\Campaigns\Addresses\Risk;
 use Mozex\Campaigns\Audiences\SubscriberFilters;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Content\TrackedLinks;
@@ -28,6 +29,7 @@ use Mozex\Campaigns\Models\ProviderEvent;
 use Mozex\Campaigns\Models\Revision;
 use Mozex\Campaigns\Models\RevisionContent;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
+use Mozex\Campaigns\Support\Stubs;
 
 /**
  * A campaign's numbers, in counts only (no address ever appears): its
@@ -41,8 +43,9 @@ use Mozex\Campaigns\Sending\Drivers\DriverManager;
  * rates, spam reports and unsubscribes per send as the stop-loss measures
  * them, opens and clicks per delivery, machines left out; the same numbers
  * by list, language, engagement tier (as it stood at the start) and mailbox
- * provider; a timeline by day in the app's timezone; and the queue as it
- * stands now.
+ * provider; the hard bounces each group of addresses was expected to bring
+ * beside those it did; a timeline by day in the app's timezone; and the
+ * queue as it stands now.
  *
  * An email sent through a driver that reads nothing back (no webhooks, no
  * logs) never shows as delivered: it ends at sent. Its opens and clicks are
@@ -157,6 +160,8 @@ class CampaignReport
         // reached someone as far as the package can tell: delivered, or sent
         // through one that doesn't.
         $confirmable = $unconfirmable = $reached = 0;
+        $byGroup = [];
+        $estimated = Stubs::ran('1.1', $campaign->getConnection()) ? ['reads_back', 'risk_group', 'bounce_risk'] : [];
 
         // Plain rows, not models: hydrating each message and its dates
         // outlasts a request's time limit once a campaign reaches hundreds
@@ -164,7 +169,7 @@ class CampaignReport
         $messages = CampaignMessage::query()
             ->where('campaign_id', $campaign->id)
             ->toBase()
-            ->select(['id', 'uuid', 'list_ids', 'email', 'locale', 'position', 'status', 'driver', 'sent_at', 'delivered_at', 'opened_at', 'clicked_at', 'unsubscribed_at', 'complained_at', 'failed_at', 'failure_reason'])
+            ->select(['id', 'uuid', 'list_ids', 'email', 'locale', 'position', 'status', 'driver', 'sent_at', 'delivered_at', 'opened_at', 'clicked_at', 'unsubscribed_at', 'complained_at', 'failed_at', 'failure_reason', ...$estimated])
             ->lazyById(static::CHUNK, 'id');
 
         foreach ($messages as $message) {
@@ -212,6 +217,18 @@ class CampaignReport
 
             $provider = $message->email === null ? static::UNKNOWN_PROVIDER : MailboxProvider::fromEmail((string) $message->email)->value;
             static::add($byProvider[$provider], $row);
+
+            // Only an email whose driver would hear of its bounce: one that
+            // reads nothing back would show none, whatever came of them.
+            if ($estimated !== [] && $message->risk_group !== null) {
+                $byGroup[$message->risk_group] ??= ['sends' => 0, 'expected' => 0, 'hard_bounces' => 0, 'told' => $message->bounce_risk !== null];
+
+                if ($message->sent_at !== null && (bool) $message->reads_back) {
+                    $byGroup[$message->risk_group]['sends']++;
+                    $byGroup[$message->risk_group]['expected'] += (int) $message->bounce_risk;
+                    $byGroup[$message->risk_group]['hard_bounces'] += $row['hard_bounces'];
+                }
+            }
 
             $timeline = static::timeline($timeline, $message, $row, $days);
 
@@ -269,10 +286,37 @@ class CampaignReport
             'by_locale' => $byLocale,
             'by_tier' => $byTier,
             'by_provider' => $byProvider,
+            'bounces_by_group' => $byGroup === [] ? null : static::bouncesByGroup($byGroup),
             'timeline' => $timeline,
             'computed_at' => now()->toIso8601String(),
             'frozen_at' => null,
         ];
+    }
+
+    /**
+     * Each group the freeze put recipients in (Addresses\Risk), the one
+     * sent the most first: how many hard bounces its emails were expected to
+     * bring, null where nobody could say, beside those they did.
+     *
+     * @param  non-empty-array<array-key, array{sends: int, expected: int, hard_bounces: int, told: bool}>  $groups
+     * @return list<array{provider: ?string, verdict: string, reason: ?string, sends: int, expected_hard_bounces: ?float, hard_bounces: int}>
+     */
+    protected static function bouncesByGroup(array $groups): array
+    {
+        $rows = [];
+
+        foreach ($groups as $name => $group) {
+            $rows[] = [
+                ...Risk::named((string) $name),
+                'sends' => $group['sends'],
+                'expected_hard_bounces' => $group['told'] ? round($group['expected'] / 10_000, 1) : null,
+                'hard_bounces' => $group['hard_bounces'],
+            ];
+        }
+
+        usort($rows, fn (array $a, array $b): int => [$b['sends'], $a['verdict'], $a['provider'], $a['reason']] <=> [$a['sends'], $b['verdict'], $b['provider'], $b['reason']]);
+
+        return $rows;
     }
 
     /**

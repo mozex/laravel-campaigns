@@ -90,6 +90,12 @@ return new class extends Migration
         Schema::table('campaign_messages', function (Blueprint $table): void {
             $table->string('failure_status', 16)->nullable();
             $table->boolean('failure_no_mail')->nullable();
+            // What the freeze took the recipient for: the group its estimate
+            // goes by (yahoo:unknown, risky:gibberish) and its chance of a
+            // hard bounce in hundredths of a percent, null where nobody can
+            // say (its domain takes no mail).
+            $table->string('risk_group', 64)->nullable();
+            $table->unsignedSmallInteger('bounce_risk')->nullable();
         });
 
         Schema::table('campaign_subscribers', function (Blueprint $table) use ($binary): void {

@@ -304,6 +304,11 @@ class CampaignsException extends RuntimeException
         return new self("A {$status} campaign can't be {$action}.");
     }
 
+    public static function forecastStarted(): self
+    {
+        return new self('The campaign has started, so what is known of its recipients holds its own results already. get_campaign_report shows the hard bounces expected beside those that came.');
+    }
+
     public static function reportStillMoving(string $status): self
     {
         return new self("A {$status} campaign's report can't be frozen: only a completed or cancelled campaign's numbers settle.");

@@ -96,6 +96,8 @@ it('counts a list\'s people by verdict and reason, and names only domains enough
         'people' => 22,
         'by_verdict' => ['proven' => 0, 'likely' => 0, 'unknown' => 0, 'risky' => 0, 'undeliverable' => 0, 'unchecked' => 22],
         'by_reason' => [],
+        // 5 Gmail addresses by name and 17 others, all unread.
+        'expected_hard_bounces' => 1.5,
         'shared_inboxes' => null,
         'domains' => [],
         'domains_total' => 0,
@@ -120,6 +122,10 @@ it('counts a list\'s people by verdict and reason, and names only domains enough
             ['reason' => 'ip_domain', 'people' => 1],
             ['reason' => 'reserved', 'people' => 1],
         ],
+        // 4 unknown at Gmail, mia@, info@ by its name, 6 on a domain with no
+        // mail server, and jd@ and x@, whom no mailbox can have; nobody on
+        // the domains that take no mail.
+        'expected_hard_bounces' => round((4 * 2.8 + 8 + 9 + 6 * 39 + 200) / 100, 1),
         'shared_inboxes' => ['inboxes' => 1, 'addresses' => 3],
         'domains' => [
             ['domain' => 'gmal.com', 'people' => 6, 'verdict' => 'risky', 'reasons' => ['a_only', 'typo'], 'typo_of' => 'gmail.com'],

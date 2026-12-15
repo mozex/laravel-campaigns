@@ -78,9 +78,30 @@ A dead domain comes with why as well: `no_records` (no mail server and no addres
 
 `campaigns.addresses.checks` lists the rules for the address itself. Drop one, or add [a rule of your own](../reference/configuration.md#address-checks), such as your students' numbered addresses.
 
+## The bounce forecast
+
+A campaign can average few bounces and still pause on its third day, when its first few hundred emails go to the worst addresses on the list. So before a start, the package forecasts the whole campaign: `preview_audience` gives the short form and `forecast_campaign` all of it, for a draft or for lists and an audience you haven't saved yet.
+
+Each recipient gets a chance of a hard bounce, from the provider their address names and its verdict, or from a reason that goes with more bounces, such as a name typed at random. The package puts the recipients in the order the campaign would mail them, at its pace, and plays the sending up to a thousand times against the [stop-loss](../campaigns/feedback.md#the-stop-loss): the campaign's own limits, and its sending domain's over 24 hours. What comes back:
+
+| Field | What it says |
+|---|---|
+| `expected_hard_bounces` | how many emails would bounce hard, with the range from `expected_low` to `expected_high` |
+| `pause_chance` | how often, in percent, the bounces paused the campaign |
+| `worst_window` | the stretch of emails with the most bounces expected against its limit, and the day the pace reaches it |
+| `own_emails` | how many of your own campaign emails the rates rest on |
+| `on_dead_domains` | recipients whose domain takes no mail, left out of the expected number because services disagree on whether that's a hard bounce |
+| `warning` | what to tell the person deciding, from a 20% chance of a pause up |
+
+`forecast_campaign` adds the groups the bounces come from and, when the campaign may pause, the same forecast without the risky, the unchecked or another group, so you can see what leaving them out would buy.
+
+The rates start as estimates (`campaigns.addresses.rates`). Each campaign you send replaces them a little: once a day the package counts which emails were delivered and which bounced, by group, and lets those counts outweigh the estimate as they grow. A campaign's report then shows the hard bounces expected of each group beside the ones that came.
+
+`pause_chance` is `null` when nobody can tell. That happens when only addresses no check has read would cause the pause, which is the whole list until your first run, and when your driver hears nothing back from its service. The forecast leaves out your other campaigns on the same domain, and it can't see a closed mailbox any better than a check can. It refuses nothing: `start_campaign` repeats the warning, and the decision stays with you.
+
 ## What agents see
 
-`get_list_health` answers for a campaign, a list, an audience or everyone: the people by verdict and by reason, the Gmail inboxes that several of your addresses reach (`jane.doe@gmail.com` and `janedoe+shop@gmail.com` are one), and the domains behind the trouble with what a misspelled one was probably meant to be. It names a domain only when at least 5 of those people are on it, since a family's domain names the family. The server's guide tells an agent to read it before proposing a first campaign to any list.
+`get_list_health` answers for a campaign, a list, an audience or everyone: the people by verdict and by reason, how many of them would bounce hard, the Gmail inboxes that several of your addresses reach (`jane.doe@gmail.com` and `janedoe+shop@gmail.com` are one), and the domains behind the trouble with what a misspelled one was probably meant to be. It names a domain only when at least 5 of those people are on it, since a family's domain names the family. The server's guide tells an agent to read it before proposing a first campaign to any list.
 
 A suggestion stays a suggestion. Nothing in the package changes an address because it looks misspelled.
 
@@ -88,7 +109,7 @@ An agent can ask for a check with `check_addresses`, after you approve, for a li
 
 ## Seeing one person's facts
 
-The facts sit on the subscriber (`address_state`, `address_reasons`, `domain`, `inbox`, and the evidence: `proven_at`, `proven_by`, `failed_at`, `failure_status`, `real_person_at`) and on `Mozex\Campaigns\Models\Domain`, one row per domain. They are about the address, so a new address starts without them. `get_subscriber` shows them to agents. `Mozex\Campaigns\Addresses\Verdicts` turns them into a verdict, for subscribers in hand or for a query:
+The facts sit on the subscriber (`address_state`, `address_reasons`, `domain`, `inbox`, and the evidence: `proven_at`, `proven_by`, `failed_at`, `failure_status`, `real_person_at`) and on `Mozex\Campaigns\Models\Domain`, one row per domain. They are about the address, so a new address starts without them. `get_subscriber` shows them to agents, with the address's own `bounce_chance`. `Mozex\Campaigns\Addresses\Verdicts` turns them into a verdict, for subscribers in hand or for a query:
 
 ```php
 use Mozex\Campaigns\Addresses\Verdicts;

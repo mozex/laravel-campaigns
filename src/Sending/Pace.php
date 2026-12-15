@@ -194,6 +194,22 @@ class Pace
         return (int) min($pace['daily_cap'] ?? 100_000_000, floor(round($volume, 6)));
     }
 
+    /**
+     * The most a day of the pace can really send: its volume, held to what
+     * per_minute allows while its sending hours are open.
+     *
+     * @param  array{first_day: int, daily_growth: int|float, daily_cap: ?int, per_minute: int, sending_hours: ?array{0: string, 1: string}, timezone: string}  $pace
+     * @param  int  $day  counted from 1
+     */
+    public static function dayMost(array $pace, int $day): int
+    {
+        $minutes = $pace['sending_hours'] === null
+            ? 1440
+            : array_sum(array_map(fn (array $range): int => $range[1] - $range[0], static::minutes($pace['sending_hours'])));
+
+        return min(static::dayVolume($pace, $day), $pace['per_minute'] * $minutes);
+    }
+
     protected static function whole(string $key, mixed $value, int $min, int $max): int
     {
         if (! is_int($value) || $value < $min || $value > $max) {

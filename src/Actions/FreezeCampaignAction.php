@@ -7,6 +7,9 @@ namespace Mozex\Campaigns\Actions;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Mozex\Campaigns\Addresses\BounceRates;
+use Mozex\Campaigns\Addresses\Risk;
+use Mozex\Campaigns\Addresses\Risks;
 use Mozex\Campaigns\Audiences\CampaignAudience;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Content\ContentRules;
@@ -25,6 +28,7 @@ use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Support\AfterCommit;
 use Mozex\Campaigns\Support\DatabaseErrors;
 use Mozex\Campaigns\Support\Engagement;
+use Mozex\Campaigns\Support\Stubs;
 use PDOException;
 use Throwable;
 
@@ -59,8 +63,13 @@ class FreezeCampaignAction
      */
     public function execute(Campaign $campaign, int $expectedRecipients, string $run): Campaign
     {
+        // The rates are read before the transaction: what stops them from
+        // being read only makes the estimates the configured ones, and inside
+        // it a failed query or a cache kept in the database would undo it.
+        $risks = new Risks(BounceRates::current());
+
         try {
-            $frozen = $campaign->getConnection()->transaction(fn (): ?Campaign => $this->freeze($campaign, $expectedRecipients, $run));
+            $frozen = $campaign->getConnection()->transaction(fn (): ?Campaign => $this->freeze($campaign, $expectedRecipients, $run, $risks));
         } catch (CampaignsException|ValidationException $exception) {
             static::refuse($campaign, static::reason($exception), $run);
 
@@ -137,7 +146,7 @@ class FreezeCampaignAction
             ]) === 1;
     }
 
-    protected function freeze(Campaign $campaign, int $expected, string $run): ?Campaign
+    protected function freeze(Campaign $campaign, int $expected, string $run, Risks $risks): ?Campaign
     {
         $locked = Campaign::query()->whereKey($campaign->getKey())->lockForUpdate()->first();
 
@@ -148,7 +157,7 @@ class FreezeCampaignAction
 
         $revision = $this->revision($locked);
         CampaignLink::writeFor($revision);
-        $count = $this->messages($locked);
+        $count = $this->messages($locked, $risks);
 
         if ($count !== $expected) {
             throw CampaignsException::recipientCountChanged($expected, $count);
@@ -207,9 +216,10 @@ class FreezeCampaignAction
     }
 
     /**
-     * Writes one pending message per recipient and returns how many.
+     * Writes one pending message per recipient, with what the email was
+     * taken to risk, and returns how many.
      */
-    protected function messages(Campaign $campaign): int
+    protected function messages(Campaign $campaign, Risks $risks): int
     {
         $tiers = EngagementTier::cases();
         $providers = count(MailboxProvider::cases());
@@ -217,10 +227,11 @@ class FreezeCampaignAction
         $rows = [];
         $now = now();
         $tierOf = Engagement::tiers();
+        $migrated = Stubs::ran('1.1', $campaign->getConnection());
 
-        $count = CampaignAudience::for($campaign)->each(function (Subscriber $subscriber, array $lists) use ($campaign, $tiers, $providers, &$ranks, &$rows, $now, $tierOf): void {
+        $count = CampaignAudience::for($campaign)->each(function (Subscriber $subscriber, array $lists, Risk $risk) use ($campaign, $tiers, $providers, &$ranks, &$rows, $now, $tierOf, $migrated): void {
             $tier = $tierOf($subscriber);
-            $provider = MailboxProvider::fromEmail($subscriber->email);
+            $provider = $risk->provider;
             $rank = $ranks[$tier->value][$provider->value] ?? 0;
             $ranks[$tier->value][$provider->value] = $rank + 1;
 
@@ -233,6 +244,7 @@ class FreezeCampaignAction
                 'locale' => $subscriber->locale,
                 'position' => (int) array_search($tier, $tiers, true) * static::TIER_STEP + $rank * $providers + $provider->index(),
                 'status' => MessageStatus::Pending->value,
+                ...$migrated ? ['risk_group' => $risk->group(), 'bounce_risk' => $risk->chance] : [],
                 'created_at' => $now,
                 'updated_at' => $now,
             ];
@@ -241,7 +253,7 @@ class FreezeCampaignAction
                 CampaignMessage::query()->insert($rows);
                 $rows = [];
             }
-        }, static::CHUNK);
+        }, static::CHUNK, $risks);
 
         if ($rows !== []) {
             CampaignMessage::query()->insert($rows);

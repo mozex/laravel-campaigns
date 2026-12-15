@@ -2,21 +2,27 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Arr;
 use Mozex\Campaigns\Actions\StartCampaignAction;
+use Mozex\Campaigns\Addresses\Risk;
 use Mozex\Campaigns\Audiences\AudienceDefinition;
 use Mozex\Campaigns\Audiences\CampaignAudience;
 use Mozex\Campaigns\Audiences\SubscriberFilters;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Enums\CampaignStatus;
+use Mozex\Campaigns\Enums\DomainState;
 use Mozex\Campaigns\Enums\MessageStatus;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
+use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Revision;
 use Mozex\Campaigns\Models\SavedAudience;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\Subscription;
+use Mozex\Campaigns\Reports\CampaignReport;
+use Mozex\Campaigns\Sending\StopLoss;
 use Mozex\Campaigns\Tests\Fixtures\Member;
 use Mozex\Campaigns\Tests\Fixtures\MembersInCountry;
 
@@ -49,7 +55,7 @@ describe('the audience', function (): void {
         $byList = [$news->key => 2, $offers->key => 2, 'members' => 1];
         ksort($byList);
 
-        expect($preview->toArray())->toBe([
+        expect(Arr::except($preview->toArray(), 'forecast'))->toBe([
             'recipients' => 4,
             'targeted' => 7,
             'dropped' => ['blocked' => 1, 'opted_out' => 1, 'sunset' => 1],
@@ -58,6 +64,7 @@ describe('the audience', function (): void {
             'by_locale' => ['en' => 1, 'fr' => 2, 'none' => 1],
             'by_tier' => ['engaged' => 1, 'active' => 1, 'silent' => 2],
             'by_provider' => ['gmail' => 1, 'microsoft' => 1, 'yahoo' => 1, 'apple' => 1, 'other' => 0],
+            'by_verdict' => ['proven' => 0, 'likely' => 0, 'unknown' => 0, 'risky' => 0, 'undeliverable' => 0, 'unchecked' => 4],
             'unmatched_emails' => 0,
         ])
             ->and($campaign->fresh())
@@ -69,6 +76,111 @@ describe('the audience', function (): void {
             ->email->toBe('both@gmail.com')
             ->locale->toBe('fr')
             ->status->toBe(MessageStatus::Pending);
+    })->with('databases');
+
+    it('forecasts the emails a start freezes, each with the risk the freeze keeps, in the order they go', function (string $driver): void {
+        useDatabase($driver);
+        config()->set('campaigns.pace.first_day', 40);
+        [$news, $offers] = CampaignList::factory()->count(2)->create();
+        Domain::factory()->dead()->create(['domain' => 'old-shop.io']);
+        Domain::factory()->create(['domain' => 'typo.io', 'state' => DomainState::AddressOnly]);
+        Domain::factory()->create(['domain' => 'company.io', 'check_after' => now()->subHour()]);
+        Domain::factory()->create(['domain' => 'yahoo.com', 'provider' => 'yahoo']);
+        mt_srand(5);
+
+        // People of every tier, provider, verdict and reason, in no order.
+        foreach (range(1, 150) as $i) {
+            $person = subscriberOn(mt_rand(0, 1) ? [$news] : [$news, $offers], [
+                'email' => "p{$i}@".['gmail.com', 'yahoo.com', 'outlook.com', 'company.io', 'old-shop.io', 'typo.io'][mt_rand(0, 5)],
+                'last_clicked_at' => [null, now()->subDays(10), now()->subDays(200)][mt_rand(0, 2)],
+            ]);
+            $state = ['pass', 'pass', 'warn', 'fail', null][mt_rand(0, 4)];
+            $person->forceFill([
+                'address_state' => $state,
+                'address_reasons' => $state === 'warn' ? [['role', 'gibberish', 'test_name'][mt_rand(0, 2)]] : ($state === 'fail' ? ['gmail_name'] : []),
+                'address_checked_at' => $state === null ? null : now(),
+                'proven_at' => mt_rand(0, 3) ? null : now()->subDays(mt_rand(1, 900)),
+                'failed_at' => mt_rand(0, 9) ? null : now()->subDays(mt_rand(1, 900)),
+            ])->save();
+        }
+
+        $campaign = Campaign::factory()->create(['target_lists' => [$news->id, $offers->id]]);
+        Revision::factory()->of($campaign)->withContent()->create();
+        $preview = CampaignAudience::for($campaign)->preview();
+        $groups = CampaignAudience::for($campaign)->forecaster()->groups();
+
+        app(StartCampaignAction::class)->execute($campaign, $preview->recipients);
+        $messages = CampaignMessage::query()->orderBy('position')->get();
+        $window = $preview->forecast->window;
+        $stretch = $messages->slice($window['from'] - 1, $window['emails']);
+
+        expect($messages)->toHaveCount(150)
+            ->and($preview->forecast->expected)->toBe(round($messages->sum('bounce_risk') / 10_000, 1))
+            ->and($window['expected'])->toBe(round($stretch->sum('bounce_risk') / 10_000, 1))
+            ->and($preview->forecast->onDeadDomains)->toBe($messages->whereNull('bounce_risk')->count())
+            ->and($preview->forecast->unchecked)->toBe($messages->filter(fn (CampaignMessage $message): bool => Risk::named((string) $message->risk_group)['verdict'] === 'unchecked')->count())
+            ->and($preview->forecast->domainsDue)->toBe(3)
+            ->and(array_sum($preview->byVerdict))->toBe(150)
+            ->and(min($preview->byVerdict))->toBe(0)
+            ->and(count(array_filter($preview->byVerdict)))->toBe(5);
+
+        // No other stretch of the campaign's own is nearer its limit.
+        $chances = $messages->pluck('bounce_risk')->map(fn (?int $chance): int => $chance ?? 0)->all();
+        $limits = StopLoss::thresholds();
+        $nearest = 0.0;
+
+        foreach (range(1, 150) as $sent) {
+            $size = StopLoss::window($sent, $limits);
+            $nearest = max($nearest, array_sum(array_slice($chances, $sent - $size, $size)) / 10_000 / StopLoss::pausingBounces($sent, $limits));
+        }
+
+        expect($window['expected'] / $window['pauses_at'])->toBeGreaterThanOrEqual(round($nearest, 1) - 0.1);
+
+        // The groups the freeze kept are the forecast's.
+        $frozen = $messages->countBy('risk_group')->sortKeys()->all();
+        $forecast = collect($groups)->mapWithKeys(fn (array $group): array => [$group['reason'] === null ? "{$group['provider']}:{$group['verdict']}" : "{$group['verdict']}:{$group['reason']}" => $group['people']])->sortKeys()->all();
+
+        expect($frozen)->toBe($forecast)->and(count($frozen))->toBeGreaterThan(12);
+    })->with('databases');
+
+    it('has no forecast for a campaign that has started', function (): void {
+        $list = CampaignList::factory()->create();
+        subscriberOn([$list]);
+        $campaign = Campaign::factory()->sending()->create(['target_lists' => [$list->id]]);
+
+        expect(CampaignAudience::for($campaign)->preview())->forecast->toBeNull()->recipients->toBe(1)->byVerdict->toMatchArray(['unchecked' => 1])
+            ->and(CampaignAudience::for($campaign)->hasStarted())->toBeTrue();
+    });
+
+    it('stops reading once its time is up', function (): void {
+        $list = CampaignList::factory()->create();
+        subscriberOn([$list]);
+
+        expect((new CampaignAudience([$list->id], AudienceDefinition::fromStored(null)))->forecaster(0))->toBeNull()
+            ->and((new CampaignAudience([$list->id], AudienceDefinition::fromStored(null)))->forecaster(60)?->forecast()->recipients)->toBe(1);
+    });
+
+    it('previews, forecasts and freezes as before in an app that hasn\'t run the 1.1 migration', function (string $driver): void {
+        useDatabase($driver);
+        $list = CampaignList::factory()->create();
+
+        foreach (['mia@yahoo.com', 'sam@gmail.com', 'jd@gmail.com'] as $email) {
+            subscriberOn([$list], ['email' => $email]);
+        }
+
+        $campaign = Campaign::factory()->create(['target_lists' => [$list->id]]);
+        Revision::factory()->of($campaign)->withContent()->create();
+        withoutAddressStub();
+        $preview = CampaignAudience::for($campaign)->preview();
+
+        expect($preview)->recipients->toBe(3)->byVerdict->toMatchArray(['unchecked' => 3])
+            ->and($preview->forecast)->expected->toBe(0.2)->unchecked->toBe(3)->domainsDue->toBe(0)->pauseChance->toBe(0);
+
+        app(StartCampaignAction::class)->execute($campaign, 3);
+
+        expect($campaign->refresh()->status)->toBe(CampaignStatus::Sending)
+            ->and(CampaignMessage::query()->count())->toBe(3)
+            ->and(CampaignReport::build($campaign)['bounces_by_group'])->toBeNull();
     })->with('databases');
 
     it('counts languages as written, as the report does, whatever the database\'s collation', function (string $driver): void {

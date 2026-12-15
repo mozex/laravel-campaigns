@@ -3,7 +3,7 @@ title: The MCP Server
 weight: 1
 ---
 
-The server has 55 tools. Each one calls a package action and holds no logic of its own, so a screen you build later can call the same actions and get the same answers and refusals. [Connecting Agents](../getting-started/connecting-agents.md) covers signing in.
+The server has 56 tools. Each one calls a package action and holds no logic of its own, so a screen you build later can call the same actions and get the same answers and refusals. [Connecting Agents](../getting-started/connecting-agents.md) covers signing in.
 
 ## Rights
 
@@ -41,7 +41,7 @@ A tool refuses an argument it doesn't take, naming the ones it does, so a mispla
 | `set_contact_fields` | W | a person's custom fields |
 | `list_subscribers` | R | people a page at a time, with filters, or only how many (`per_page` 0) |
 | `get_subscriber` | R | one person, whether mail can reach their address, their lists and their latest consent records |
-| `get_list_health` | R | how reachable a campaign's, a list's, an audience's or everyone's people are: counts by verdict and reason, shared Gmail inboxes, the domains behind the trouble, and what a check would do now |
+| `get_list_health` | R | how reachable a campaign's, a list's, an audience's or everyone's people are: counts by verdict and reason, the hard bounces to expect, shared Gmail inboxes, the domains behind the trouble, and what a check would do now |
 | `check_addresses` | W, asks | ask for a check of those addresses, which the app's scheduler starts within 5 minutes ([Address Checks](../lists-and-subscribers/address-checks.md)) |
 | `unsubscribe_contact`, `block_contact` | W | opt a person out of everything, or block an address |
 | `unblock_contact` | W, asks | clear a block, and say whether the sending service still holds the address |
@@ -68,7 +68,8 @@ A tool refuses an argument it doesn't take, naming the ones it does, so a mispla
 | `list_campaigns`, `get_campaign` | R | campaigns by status, and one with its settings and current email |
 | `create_campaign`, `update_campaign`, `duplicate_campaign` | W | a draft from a template, an upload or inline content; its settings; a copy |
 | `list_audiences`, `save_audience` | R, W | your named audiences and saved ones; save a set of filters under a name |
-| `preview_audience` | R | how many a campaign would reach, who was dropped and why, and the breakdowns |
+| `preview_audience` | R | how many a campaign would reach, who was dropped and why, the breakdowns, and how likely its hard bounces are to pause it |
+| `forecast_campaign` | R | that forecast whole: which addresses the bounces would come from, and what leaving some out would change ([The bounce forecast](../lists-and-subscribers/address-checks.md#the-bounce-forecast)) |
 | `add_test_address` | W, asks | an address test emails may go to, beside the configured ones, up to 10 |
 | `remove_test_address` | W | take an added test address off |
 | `send_test` | W, asks | the email to the app's test addresses |

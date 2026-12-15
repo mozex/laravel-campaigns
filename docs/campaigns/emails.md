@@ -71,6 +71,7 @@ A revision that breaks any of these is refused, with every problem listed in one
 | `size` | the HTML's size with its open pixel and, when the campaign tracks clicks, its tracked links |
 | `images` | alt text and https |
 | `links` | every link fetched from the server (up to 100 addresses or two minutes), the package's own token pages left out, and any label on a link whose clicks aren't tracked |
+| `list_health` | for a draft campaign with lists, whether its recipients' hard bounces may pause it ([The bounce forecast](../lists-and-subscribers/address-checks.md#the-bounce-forecast)); skipped when that can't be told |
 | `spam_score` | a SpamAssassin score from Postmark's free checker, with each filter rule the email trips, when `campaigns.checks.spam_score` is on ([why turn it on](../getting-started/optional-extras.md#the-spam-score-check)) |
 
 ## Previews and test emails

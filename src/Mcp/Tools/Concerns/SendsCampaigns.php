@@ -8,6 +8,7 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
+use Mozex\Campaigns\Audiences\CampaignAudience;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\MessageStatus;
 use Mozex\Campaigns\Mcp\Schemas;
@@ -19,6 +20,8 @@ use Mozex\Campaigns\Reports\Overview;
 use Mozex\Campaigns\Reports\ProviderUsage;
 use Mozex\Campaigns\Sending\Allowance;
 use Mozex\Campaigns\Sending\Pace;
+use Mozex\Campaigns\Support\DatabaseErrors;
+use PDOException;
 use Throwable;
 
 /**
@@ -26,12 +29,20 @@ use Throwable;
  * showing where its sending stands after the call (as get_campaign_status
  * shows it). Starting, resuming and speeding up also answer the readings an
  * agent checks (Gmail's spam rate for the sending domain, the provider's
- * usage) and what they warn of, starting and resuming also when the driver
+ * usage) and what they warn of, a start with what its hard bounces are
+ * forecast to do, starting and resuming also when the driver
  * reads nothing back from its service, which the stop-loss and the blocks
  * depend on.
  */
 trait SendsCampaigns
 {
+    /**
+     * How long a start's answer may spend reading who it goes to again for
+     * the forecast: the start is already made, and a web server that gives up
+     * on the answer would read as one that failed.
+     */
+    protected const FORECAST_SECONDS = 10;
+
     /**
      * @return array<string, Type>
      */
@@ -52,7 +63,7 @@ trait SendsCampaigns
         return [
             'campaign' => Schemas::progress($schema),
             'readings' => Schemas::readings($schema),
-            'warnings' => $schema->array()->items($schema->string())->description('What the readings and the driver warn of, in words: Gmail\'s spam rate at or above 0.1% (at or above 0.3%, Google\'s stop line), a campaign that would take the account past its plan or quota, and, for a start or a resume, a driver that reads nothing back from its service. Tell the person you work for.'),
+            'warnings' => $schema->array()->items($schema->string())->description('What the readings and the driver warn of, in words: Gmail\'s spam rate at or above 0.1% (at or above 0.3%, Google\'s stop line), a campaign that would take the account past its plan or quota, for a start hard bounces that may pause it, and, for a start or a resume, a driver that reads nothing back from its service. Tell the person you work for.'),
         ];
     }
 
@@ -78,7 +89,7 @@ trait SendsCampaigns
      * read after the change, which is already made, so one that fails is a
      * warning, never a refusal.
      *
-     * @param  ?int  $approved  the recipients a start was approved for, which its freeze makes into messages
+     * @param  ?int  $approved  the recipients a start was approved for, which its freeze makes into messages; null for anything but a start
      */
     protected static function checked(Campaign $campaign, bool $readBack, ?int $approved = null): ResponseFactory
     {
@@ -103,11 +114,41 @@ trait SendsCampaigns
             $warnings[] = 'The readings couldn\'t be read ('.class_basename($exception).'), so nothing here says how Gmail\'s spam rate, the provider\'s usage or the driver stand: read get_overview before going on.';
         }
 
+        if ($approved !== null) {
+            $warnings[] = static::forecastWarning($campaign);
+        }
+
         return Response::structured([
             'campaign' => CampaignProgress::of($campaign),
             'readings' => $readings,
             'warnings' => array_values(array_filter($warnings, is_string(...))),
         ]);
+    }
+
+    /**
+     * What the forecast of a campaign just started warns of. It reads the
+     * audience the freeze reads, whose facts no email of its own has changed
+     * yet.
+     */
+    protected static function forecastWarning(Campaign $campaign): ?string
+    {
+        // Handed back to a draft on a sync queue: start_error says why.
+        if ($campaign->status === CampaignStatus::Draft) {
+            return null;
+        }
+
+        try {
+            $forecaster = CampaignAudience::for($campaign)->forecaster(static::FORECAST_SECONDS);
+        } catch (Throwable $exception) {
+            // The query holds the domains it asked about.
+            report($exception instanceof PDOException ? DatabaseErrors::scrub('forecasting a campaign\'s hard bounces', $exception) : $exception);
+
+            return 'Its hard bounces couldn\'t be forecast ('.class_basename($exception).'): go by the forecast preview_audience gave before the start.';
+        }
+
+        return $forecaster === null
+            ? 'Its hard bounces weren\'t forecast again here, since reading so many recipients takes too long: go by the forecast preview_audience gave before the start.'
+            : $forecaster->forecast()->warning;
     }
 
     /**

@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Audiences;
 
+use Mozex\Campaigns\Addresses\Forecast;
+
 /**
  * Who a campaign would reach, in counts only: no address ever appears.
  * The breakdowns count the recipients; a person on two target lists counts
  * once in each list's number. The dropped reasons don't overlap: someone
  * blocked counts as blocked whatever else holds, then opted out, then
  * sunset, so recipients and the dropped add up to the targeted. The sunset
- * splits by its reason the same way, and the two add up to it.
+ * splits by its reason the same way, and the two add up to it. The
+ * forecast is of a campaign not started yet; null for one that has.
  */
 readonly class AudiencePreview
 {
@@ -21,6 +24,7 @@ readonly class AudiencePreview
      * @param  array<string, int>  $byTier
      * @param  array<string, int>  $byProvider
      * @param  array{time: int, ignored_emails: int}  $sunsetBy  the dropped sunset, by SunsetReason
+     * @param  array<string, int>  $byVerdict  by the verdict on their address
      */
     public function __construct(
         public int $recipients,
@@ -32,10 +36,12 @@ readonly class AudiencePreview
         public array $byProvider,
         public int $unmatchedEmails = 0,
         public array $sunsetBy = ['time' => 0, 'ignored_emails' => 0],
+        public array $byVerdict = [],
+        public ?Forecast $forecast = null,
     ) {}
 
     /**
-     * @return array{recipients: int, targeted: int, dropped: array{blocked: int, opted_out: int, sunset: int}, sunset_by: array{time: int, ignored_emails: int}, by_list: array<string, int>, by_locale: array<string, int>, by_tier: array<string, int>, by_provider: array<string, int>, unmatched_emails: int}
+     * @return array{recipients: int, targeted: int, dropped: array{blocked: int, opted_out: int, sunset: int}, sunset_by: array{time: int, ignored_emails: int}, by_list: array<string, int>, by_locale: array<string, int>, by_tier: array<string, int>, by_provider: array<string, int>, by_verdict: array<string, int>, unmatched_emails: int, forecast: ?array<string, mixed>}
      */
     public function toArray(): array
     {
@@ -48,7 +54,9 @@ readonly class AudiencePreview
             'by_locale' => $this->byLocale,
             'by_tier' => $this->byTier,
             'by_provider' => $this->byProvider,
+            'by_verdict' => $this->byVerdict,
             'unmatched_emails' => $this->unmatchedEmails,
+            'forecast' => $this->forecast?->toArray(),
         ];
     }
 }

@@ -446,6 +446,17 @@ return [
      * campaigns:read-deliveries reads that mail's deliveries from the
      * service's logs (daily, once you have run it yourself for each) and
      * proves the addresses it reached. Empty, only campaign mail does.
+     *
+     * "rates" are the percentages of emails the bounce forecast expects to
+     * bounce hard, until your own campaigns' results outweigh them. They
+     * are estimates to start from, not promises. "providers" is the rate by
+     * the mailbox provider an address's name says ("other" for any not
+     * named); "proven" replaces it for an address mail has reached lately,
+     * "likely_share" is the percentage of it that applies to one the app
+     * knows a real person is behind, and "undeliverable" is for an address
+     * no mailbox can have. "reasons" are for a risky address, by what is
+     * against it, where that goes with more bounces than its provider; add
+     * your own checks' reasons here, or set one to null to drop it.
      */
     'addresses' => [
         'checks' => [
@@ -484,6 +495,22 @@ return [
             'trim',
             explode(',', (string) env('CAMPAIGNS_EVIDENCE_DOMAINS', '')),
         ))),
+        'rates' => [
+            'providers' => [
+                'gmail' => 2.8,
+                'yahoo' => 11.7,
+                'other' => 8.0,
+            ],
+            'proven' => 0.5,
+            'likely_share' => 50,
+            'undeliverable' => 100,
+            'reasons' => [
+                'a_only' => 39,
+                'gibberish' => 42,
+                'role' => 9,
+                'short_name' => 11,
+            ],
+        ],
     ],
 
     /*

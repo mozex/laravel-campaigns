@@ -15,34 +15,30 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
-use Mozex\Campaigns\Audiences\AudienceDefinition;
-use Mozex\Campaigns\Audiences\CampaignAudience;
+use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\EngagementTier;
 use Mozex\Campaigns\Enums\MailboxProvider;
 use Mozex\Campaigns\Mcp\Schemas;
-use Mozex\Campaigns\Models\Campaign;
-use Mozex\Campaigns\Support\CampaignSettings;
+use Mozex\Campaigns\Mcp\Tools\Concerns\NamesAudience;
 use Mozex\Campaigns\Support\ShownText;
 
 #[Name('preview_audience')]
 #[Title('Preview an audience')]
-#[Description('Who a campaign would reach, in counts only, never addresses: a campaign\'s own lists and audience, or lists and an audience not saved anywhere yet. recipients is the number a start freezes and asks to be confirmed; the dropped (blocked, then opted out, then sunset, never overlapping) and the recipients add up to the targeted, with the sunset split by why (time, or emails ignored). Broken down by list, language, engagement tier and mailbox provider.')]
+#[Description('Who a campaign would reach, in counts only, never addresses: a campaign\'s own lists and audience, or lists and an audience not saved anywhere yet. recipients is the number a start freezes and asks to be confirmed; the dropped (blocked, then opted out, then sunset, never overlapping) and the recipients add up to the targeted, with the sunset split by why (time, or emails ignored). Broken down by list, language, engagement tier, mailbox provider and the verdict on their addresses. forecast estimates how many of its emails bounce hard and how likely that is to pause it: tell the person its warning, and read forecast_campaign for what would lower the chance.')]
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
 #[IsDestructive(false)]
 class PreviewAudienceTool extends CampaignsTool
 {
+    use NamesAudience;
+
     /** The most lists and languages a breakdown names, the largest first. */
     public const BREAKDOWN_LIMIT = 50;
 
     public function schema(JsonSchema $schema): array
     {
-        return [
-            'campaign' => $schema->string()->description('A campaign\'s key: its own lists and audience. Give this, or lists.'),
-            'lists' => $schema->array()->items($schema->string())->description('Target lists\' keys, for an audience not saved on a campaign.'),
-            'audience' => $schema->object()->description('With lists. '.Schemas::AUDIENCE),
-        ];
+        return static::audienceInput($schema);
     }
 
     protected function output(JsonSchema $schema): array
@@ -75,19 +71,15 @@ class PreviewAudienceTool extends CampaignsTool
             'by_locale_total' => $schema->integer(),
             'by_tier' => $schema->object($counts(array_column(EngagementTier::cases(), 'value'))),
             'by_provider' => $schema->object($counts(array_column(MailboxProvider::cases(), 'value'))),
+            'by_verdict' => $schema->object($counts(array_column(AddressVerdict::cases(), 'value')))->description('Recipients by the verdict on their address; the undeliverable are mailed like the rest.'),
             'unmatched_emails' => $schema->integer()->description('Addresses the audience names that matched no subscriber.'),
+            'forecast' => Schemas::forecast($schema)->nullable()->description('Null for a campaign that has started: its own deliveries have changed what is known of its people since. get_campaign_report then shows what was expected beside what came.'),
         ];
     }
 
     public function perform(Request $request): ResponseFactory
     {
-        $input = $request->validate([
-            'campaign' => ['nullable', 'string', 'required_without:lists', 'prohibits:lists,audience'],
-            'lists' => ['nullable', 'array'],
-            'audience' => ['nullable', 'array'],
-        ]);
-
-        $preview = static::audienceOf($input)->preview()->toArray();
+        $preview = static::audience($request)->preview()->toArray();
 
         return Response::structured([
             ...$preview,
@@ -96,29 +88,6 @@ class PreviewAudienceTool extends CampaignsTool
             'by_locale' => static::largest($preview['by_locale']),
             'by_locale_total' => count($preview['by_locale']),
         ]);
-    }
-
-    /**
-     * A campaign's audience, or one given here, checked as update_campaign
-     * checks it.
-     *
-     * @param  array<string, mixed>  $input
-     */
-    protected static function audienceOf(array $input): CampaignAudience
-    {
-        if (isset($input['campaign'])) {
-            return CampaignAudience::for(Campaign::forKey((string) $input['campaign']));
-        }
-
-        $columns = CampaignSettings::columns(['lists' => $input['lists'], 'audience' => $input['audience'] ?? null]);
-
-        /** @var list<int> $lists */
-        $lists = $columns['target_lists'];
-
-        /** @var ?array<string, mixed> $audience */
-        $audience = $columns['audience'];
-
-        return new CampaignAudience($lists, AudienceDefinition::fromStored($audience));
     }
 
     /**

@@ -58,6 +58,32 @@ describe('a campaign', function (): void {
         'nothing at all' => [10, 0, 0, 0, null],
     ]);
 
+    it('says how many hard bounces pause it at any count, as it pauses by them', function (int $sends, int $pausesAt, array $thresholds = []): void {
+        $limits = [...StopLoss::thresholds(), ...$thresholds];
+
+        expect(StopLoss::pausingBounces($sends, $limits))->toBe($pausesAt)
+            ->and(StopLoss::campaignBreach(measured($sends - $pausesAt, $pausesAt, thresholds: $thresholds)))->not->toBeNull()
+            ->and($pausesAt === 1 ? null : StopLoss::campaignBreach(measured($sends - $pausesAt + 1, $pausesAt - 1, thresholds: $thresholds)))->toBeNull();
+    })->with([
+        'under the sends a rate needs' => [49, 10],
+        'at them' => [50, 3],
+        'a share the rate is met at exactly' => [60, 3],
+        'the rate past the count' => [199, 10],
+        'from early_until, the last of them still few' => [200, 5],
+        'just under a whole bounce more' => [249, 5],
+        'at it' => [250, 6],
+        'a full window' => [500, 11],
+        'past it' => [700, 11],
+        'a limit of 0, which the first bounce passes' => [600, 1, ['hard_bounce_rate' => 0]],
+        'a count of 0 before early_until' => [20, 1, ['early_hard_bounces' => 0]],
+        'a share that rounds' => [2500, 3, ['hard_bounce_rate' => 0.08, 'hard_bounce_window' => 2500]],
+    ]);
+
+    it('answers for no sends at all', function (): void {
+        expect(StopLoss::pausingBounces(0, [...StopLoss::thresholds(), 'early_until' => 0]))->toBe(1)
+            ->and(StopLoss::pausingBounces(0, [...StopLoss::thresholds(), 'early_min_sends' => 0]))->toBe(1);
+    });
+
     it('reads its last 500 sends by when they went', function (): void {
         $campaign = Campaign::factory()->sending()->create();
 

@@ -6,6 +6,7 @@ namespace Mozex\Campaigns\Mcp;
 
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
+use Mozex\Campaigns\Addresses\Forecaster;
 use Mozex\Campaigns\Enums\AddressRunStatus;
 use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\BlockReason;
@@ -14,6 +15,7 @@ use Mozex\Campaigns\Enums\ConsentBasis;
 use Mozex\Campaigns\Enums\EngagementTier;
 use Mozex\Campaigns\Enums\ImportChange;
 use Mozex\Campaigns\Enums\ListKind;
+use Mozex\Campaigns\Enums\MailboxProvider;
 use Mozex\Campaigns\Enums\MessageStatus;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Enums\SunsetReason;
@@ -187,6 +189,60 @@ class Schemas
     public static function verdict(JsonSchema $schema): Type
     {
         return $schema->string()->enum(array_column(AddressVerdict::cases(), 'value'))->description('How reachable the address is: proven (mail reached it lately), likely (the app knows a real person is behind it), unknown (nothing for or against it), risky (a sign that goes with bounces), undeliverable (no mail can reach it), or unchecked (no check has read it).');
+    }
+
+    /**
+     * What names a group of addresses whose hard bounces are estimated
+     * together (Addresses\Risk::named()).
+     *
+     * @return array<string, Type>
+     */
+    public static function bounceGroup(JsonSchema $schema): array
+    {
+        return [
+            'provider' => $schema->string()->enum([...array_column(MailboxProvider::cases(), 'value'), null])->nullable()->required()->description('By the address\'s name; null for a group that goes by its reason.'),
+            'verdict' => $schema->string()->enum(array_column(AddressVerdict::cases(), 'value'))->required(),
+            'reason' => $schema->string()->nullable()->required()->description('What is against these addresses, where that goes with more bounces than their provider, or the state of a domain that takes no mail.'),
+        ];
+    }
+
+    /**
+     * A campaign's bounce forecast (Addresses\Forecast::toArray()).
+     */
+    public static function forecast(JsonSchema $schema): Type
+    {
+        return $schema->object([
+            'recipients' => $schema->integer()->required(),
+            'expected_hard_bounces' => $schema->number()->required()->description('An estimate from the recipients\' addresses; people on a domain that takes no mail are left out of it.'),
+            'expected_low' => $schema->number()->required(),
+            'expected_high' => $schema->number()->required()->description('The fewest and the most, were every rate at that end of its 90% range.'),
+            'own_emails' => $schema->integer()->required()->description('How many of this app\'s own campaign emails the rates rest on. With few, they are the package\'s starting estimates, so say so.'),
+            'pause_chance' => $schema->integer()->nullable()->required()->description('The chance in percent that the stop-loss pauses the campaign for hard bounces, by its own limits and its domain\'s 24-hour ones, counting no other campaign. Null when nobody can tell; warning says why.'),
+            'likely_to_pause' => $schema->boolean()->nullable()->required()->description('A chance of '.Forecaster::LIKELY.'% or more.'),
+            'may_pause' => $schema->boolean()->nullable()->required()->description('A chance of '.Forecaster::MAY.'% or more.'),
+            'worst_window' => static::bounceWindow($schema)->nullable()->required(),
+            'days' => $schema->integer()->required()->description('How many days its pace takes.'),
+            'unchecked' => $schema->integer()->required()->description('Recipients whose address no check has read: their rate is a guess.'),
+            'on_dead_domains' => $schema->integer()->required()->description('Recipients whose domain takes no mail, or said so once: none can be reached, and sending services differ on whether that is a hard bounce.'),
+            'domains_due' => $schema->integer()->required()->description('Their domains due a lookup, or never looked up: with many, ask for check_addresses before relying on the rest.'),
+            'warning' => $schema->string()->nullable()->required()->description('What to tell the person you work for when the campaign may pause, or when nobody can tell; null otherwise.'),
+        ]);
+    }
+
+    /**
+     * The stretch of a campaign's emails likeliest to pause it.
+     */
+    public static function bounceWindow(JsonSchema $schema): Type
+    {
+        return $schema->object([
+            'emails' => $schema->integer()->required(),
+            'from' => $schema->integer()->required()->description('The first and last of them, by their place in the send order.'),
+            'to' => $schema->integer()->required(),
+            'expected' => $schema->number()->required()->description('Hard bounces expected among them.'),
+            'pauses_at' => $schema->integer()->required()->description('How many pause the campaign.'),
+            'day' => $schema->integer()->required()->description('The day of its pace that reaches the last of them.'),
+            'limits' => $schema->string()->enum([Forecaster::CAMPAIGN, Forecaster::DOMAIN])->required()->description('Whose limit it is: the campaign\'s own, or its sending domain\'s over 24 hours.'),
+        ])->description('Where in the send order the most bounces are expected against what pauses the campaign; null with none expected.');
     }
 
     /**

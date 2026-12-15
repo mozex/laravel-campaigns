@@ -9,14 +9,15 @@ use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Enums\AddressState;
 use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\DomainState;
+use Mozex\Campaigns\Enums\MailboxProvider;
 use Mozex\Campaigns\Models\Domain;
 use stdClass;
 
 /**
  * How reachable a list's or an audience's people are, in counts: by
- * verdict, by what is against them, the Gmail inboxes several addresses
- * share, the domains behind the trouble, and what a check would read and
- * look up now.
+ * verdict, by what is against them, how many would bounce hard, the Gmail
+ * inboxes several addresses share, the domains behind the trouble, and what
+ * a check would read and look up now.
  *
  * Everyone not opted out, blocked or sunset is counted, the undeliverable
  * included, since what can't be reached is what the numbers are for. One
@@ -54,7 +55,7 @@ class ListHealth
     public function __construct(protected AddressRules $rules) {}
 
     /**
-     * @return array{targeted: int, people: int, by_verdict: array<value-of<AddressVerdict>, int>, by_reason: list<array{reason: string, people: int}>, shared_inboxes: ?array{inboxes: int, addresses: int}, domains: list<array{domain: string, people: int, verdict: string, reasons: list<string>, typo_of: ?string}>, domains_total: int, small_domains: array{domains: int, people: int}, due: array{addresses: int, undeliverable: int, domains: int, unconfirmed: int}}
+     * @return array{targeted: int, people: int, by_verdict: array<value-of<AddressVerdict>, int>, by_reason: list<array{reason: string, people: int}>, expected_hard_bounces: float, shared_inboxes: ?array{inboxes: int, addresses: int}, domains: list<array{domain: string, people: int, verdict: string, reasons: list<string>, typo_of: ?string}>, domains_total: int, small_domains: array{domains: int, people: int}, due: array{addresses: int, undeliverable: int, domains: int, unconfirmed: int}}
      *
      * @throws CampaignsException when campaigns.addresses.checks names something that isn't a check, or a part of the audience is gone
      */
@@ -65,6 +66,8 @@ class ListHealth
         $due = ['addresses' => 0, 'undeliverable' => 0, 'domains' => 0, 'unconfirmed' => 0];
         $small = ['domains' => 0, 'people' => 0];
         $reasons = [];
+        $rates = BounceRates::current();
+        $expected = 0;
 
         /** @var list<array{domain: string, people: int, verdict: string, reasons: list<string>, typo_of: ?string}> $domains */
         $domains = [];
@@ -75,6 +78,8 @@ class ListHealth
             $isDue = $name !== static::NO_DOMAIN && ($domain === null || $domain->check_after === null || (string) $domain->check_after <= now()->format('Y-m-d H:i:s'));
             $due['domains'] += $isDue ? 1 : 0;
             $on = 0;
+            $provider = MailboxProvider::fromEmail($name);
+            $noMail = Risks::noMail($domain);
 
             foreach ($groups as $group) {
                 $people = $group['people'][$name] ?? 0;
@@ -87,11 +92,11 @@ class ListHealth
                 $verdict = Verdicts::combined($group['verdict'], $half);
                 $verdicts[$verdict->value] += $people;
                 $due['addresses'] += $group['unread'] ? $people : 0;
+                $against = $verdict === AddressVerdict::Unchecked ? [] : Verdicts::reasons($group['reasons'], $domain);
+                $expected += $people * ($rates->risk($provider, $verdict, $against, $noMail)->chance ?? 0);
 
-                if ($verdict !== AddressVerdict::Unchecked) {
-                    foreach (Verdicts::reasons($group['reasons'], $domain) as $reason) {
-                        $reasons[$reason] = ($reasons[$reason] ?? 0) + $people;
-                    }
+                foreach ($against as $reason) {
+                    $reasons[$reason] = ($reasons[$reason] ?? 0) + $people;
                 }
 
                 // Those a check changes: whatever DNS answers, once it reads
@@ -128,6 +133,7 @@ class ListHealth
                 array_map(strval(...), array_slice(array_keys($reasons), 0, static::REASONS)),
                 array_slice(array_values($reasons), 0, static::REASONS),
             ),
+            'expected_hard_bounces' => round($expected / 10_000, 1),
             'shared_inboxes' => $inboxesKept ? $this->sharedInboxes($scope) : null,
             'domains' => $largest,
             'domains_total' => count($domains),
@@ -150,8 +156,9 @@ class ListHealth
     {
         $groups = $names = $providers = [];
         $inboxes = true;
+        $verdictOf = Verdicts::ofRows();
 
-        $scope->query()->notStopped()->toBase()->select(['id', 'address_reasons', ...AddressRules::READ_COLUMNS, ...Verdicts::ADDRESS_COLUMNS])->chunkById(static::ROW_CHUNK, function (Collection $rows) use (&$groups, &$names, &$inboxes, &$providers): void {
+        $scope->query()->notStopped()->toBase()->select(['id', 'address_reasons', ...AddressRules::READ_COLUMNS, ...Verdicts::ADDRESS_COLUMNS])->chunkById(static::ROW_CHUNK, function (Collection $rows) use (&$groups, &$names, &$inboxes, &$providers, $verdictOf): void {
             $addresses = $rows->mapWithKeys(fn (object $row): array => [(int) $row->id => Address::parse((string) $row->email)])->all();
             $this->providers(array_map(fn (Address $address): ?string => $address->storedDomain(), $addresses), $providers);
 
@@ -161,13 +168,13 @@ class ListHealth
                 // Facts read in another address, which a query changed since,
                 // say nothing about this one, and nor does its proof.
                 $stale = $row->address_checksum !== null && (int) $row->address_checksum !== $address->checksum();
-                $verdict = $stale ? AddressVerdict::Unchecked : Verdicts::ofAddress($row, $providers[$domain] ?? null);
+                $verdict = $stale ? AddressVerdict::Unchecked : $verdictOf($row, $providers[$domain] ?? null);
                 $unread = ! $this->rules->haveRead($row, $address);
                 $fails = $unread && ($stale || $row->proven_at === null) && $this->rules->read($address)['state'] === AddressState::Fail;
-                $reasons = $verdict === AddressVerdict::Unchecked ? '[]' : json_encode(Verdicts::reasons(static::decoded((string) ($row->address_reasons ?? '[]')), null, $row));
+                $reasons = $verdict === AddressVerdict::Unchecked ? '[]' : json_encode(Verdicts::reasons(Risks::decoded($row->address_reasons), null, $row));
                 $inboxes = $inboxes && $row->inbox === $address->inbox();
                 $key = "{$verdict->value}|{$unread}|{$fails}|{$reasons}";
-                $groups[$key] ??= ['verdict' => $verdict, 'unread' => $unread, 'fails' => $fails, 'reasons' => static::decoded($reasons), 'people' => []];
+                $groups[$key] ??= ['verdict' => $verdict, 'unread' => $unread, 'fails' => $fails, 'reasons' => Risks::decoded($reasons), 'people' => []];
                 $groups[$key]['people'][$domain] = ($groups[$key]['people'][$domain] ?? 0) + 1;
                 $names[$domain] = true;
             }
@@ -232,15 +239,5 @@ class ListHealth
             ->first();
 
         return ['inboxes' => (int) ($shared->inboxes ?? 0), 'addresses' => (int) ($shared->addresses ?? 0)];
-    }
-
-    /**
-     * @return list<string>
-     */
-    protected static function decoded(string $reasons): array
-    {
-        $decoded = json_decode($reasons, true);
-
-        return is_array($decoded) ? array_values(array_filter($decoded, is_string(...))) : [];
     }
 }

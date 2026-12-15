@@ -125,6 +125,58 @@ class StopLoss
     }
 
     /**
+     * The fewest hard bounces that pause a campaign once it has sent this
+     * many, as bounceBreach() judges them: among all its sends before
+     * early_until, then among its last hard_bounce_window. May be more than
+     * the sends themselves, when no number of them would.
+     *
+     * @param  array<string, int|float>  $limits  as thresholds() gives them
+     */
+    public static function pausingBounces(int $sends, array $limits): int
+    {
+        if ($sends < (int) $limits['early_until']) {
+            $count = max(1, (int) $limits['early_hard_bounces']);
+
+            return $sends < (int) $limits['early_min_sends'] ? $count : min($count, static::fewest($sends, (float) $limits['early_hard_bounce_rate'], reached: true));
+        }
+
+        return static::fewest(static::window($sends, $limits), (float) $limits['hard_bounce_rate'], reached: false);
+    }
+
+    /**
+     * How many of a campaign's latest sends its hard bounces are counted
+     * among once it has sent this many.
+     *
+     * @param  array<string, int|float>  $limits
+     */
+    public static function window(int $sends, array $limits): int
+    {
+        return $sends < (int) $limits['early_until'] ? $sends : min($sends, max(1, (int) $limits['hard_bounce_window']));
+    }
+
+    /**
+     * The smallest count, from 1, whose share of the sends reaches the rate
+     * or, given false, passes it. Compared as percent() compares it, since
+     * the share worked out from the rate may round to either side.
+     */
+    protected static function fewest(int $sends, float $rate, bool $reached): int
+    {
+        $sends = max(1, $sends);
+        $breaks = fn (int $count): bool => $reached ? static::percent($count, $sends) >= $rate : static::percent($count, $sends) > $rate;
+        $count = max(1, (int) floor($rate * $sends / 100));
+
+        while ($count > 1 && $breaks($count - 1)) {
+            $count--;
+        }
+
+        while (! $breaks($count)) {
+            $count++;
+        }
+
+        return $count;
+    }
+
+    /**
      * The campaign's spam reports since its limits last started again.
      */
     public static function complaints(Campaign $campaign): int

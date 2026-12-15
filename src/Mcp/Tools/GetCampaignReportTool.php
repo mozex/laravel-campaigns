@@ -26,7 +26,7 @@ use Mozex\Campaigns\Reports\SubscriberSummary;
 
 #[Name('get_campaign_report')]
 #[Title('Get a campaign\'s report')]
-#[Description('A campaign\'s numbers, in counts only: its messages by status; its sends (emails the provider took), deliveries, failures by kind, hard bounces, spam reports and unsubscribes (by how they came); the people who opened and clicked, with every open and click by people and by machines (Apple\'s privacy opens, link scanners, and anything that opened or clicked as the email arrived), and per link the email tracks the people who clicked it beside its raw clicks, a link nobody clicked at 0, and the people behind each label its links carry; rates (bounces, spam reports and unsubscribes per send, as the stop-loss measures them; opens and clicks per delivery, machines left out, or per sent email for a driver that reads nothing back, as their basis says); the same by list, language, engagement tier (as it stood at the start) and mailbox provider, and by one custom field when custom_field names it; a timeline by day in the app\'s timezone; how often it paused, the pauses the package made itself counted apart; and the queue now. It is worked out when read, so it keeps moving after the campaign completes (late bounces, opens, the reconciler), and is kept once events are pruned. The '.ReportSummary::LINKS.' links the most people clicked (then the rest by address) and as many labels, the '.ReportSummary::BREAKDOWN.' largest lists and languages and the latest '.ReportSummary::DAYS.' days are shown, each with its total.')]
+#[Description('A campaign\'s numbers, in counts only: its messages by status; its sends (emails the provider took), deliveries, failures by kind, hard bounces, spam reports and unsubscribes (by how they came); the people who opened and clicked, with every open and click by people and by machines (Apple\'s privacy opens, link scanners, and anything that opened or clicked as the email arrived), and per link the email tracks the people who clicked it beside its raw clicks, a link nobody clicked at 0, and the people behind each label its links carry; rates (bounces, spam reports and unsubscribes per send, as the stop-loss measures them; opens and clicks per delivery, machines left out, or per sent email for a driver that reads nothing back, as their basis says); the same by list, language, engagement tier (as it stood at the start) and mailbox provider, and by one custom field when custom_field names it; the hard bounces expected of each group of addresses beside those that came; a timeline by day in the app\'s timezone; how often it paused, the pauses the package made itself counted apart; and the queue now. It is worked out when read, so it keeps moving after the campaign completes (late bounces, opens, the reconciler), and is kept once events are pruned. The '.ReportSummary::LINKS.' links the most people clicked (then the rest by address) and as many labels, the '.ReportSummary::BREAKDOWN.' largest lists and languages and the latest '.ReportSummary::DAYS.' days are shown, each with its total.')]
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
@@ -134,6 +134,13 @@ class GetCampaignReportTool extends CampaignsTool
             'locales_total' => $schema->integer(),
             'by_tier' => $schema->object($keyed(array_column(EngagementTier::cases(), 'value'))),
             'by_provider' => $schema->object($keyed([...array_column(MailboxProvider::cases(), 'value'), CampaignReport::UNKNOWN_PROVIDER])),
+            'bounces_by_group' => $schema->array()->items($schema->object([
+                ...Schemas::bounceGroup($schema),
+                'sends' => $schema->integer()->required()->description('Its emails the provider took, through a driver that reports bounces.'),
+                'expected_hard_bounces' => $schema->number()->nullable()->required()->description('How many of those were expected to bounce hard when the campaign started; null where nobody could say.'),
+                'hard_bounces' => $schema->integer()->required()->description('How many did.'),
+            ]))->nullable()->description('The estimate beside what happened, by the group each address was put in as the campaign started, the '.ReportSummary::BREAKDOWN.' largest. Null for a campaign that started before emails were estimated.'),
+            'bounce_groups_total' => $schema->integer()->nullable(),
             'by_custom_field' => $schema->object([
                 'field' => $schema->string()->required(),
                 'values' => $schema->array()->items($schema->object([

@@ -42,6 +42,7 @@ use Mozex\Campaigns\Mcp\Tools\CreateListTool;
 use Mozex\Campaigns\Mcp\Tools\CreateTemplateTool;
 use Mozex\Campaigns\Mcp\Tools\CreateUploadLinkTool;
 use Mozex\Campaigns\Mcp\Tools\DuplicateCampaignTool;
+use Mozex\Campaigns\Mcp\Tools\ForecastCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\GetCampaignReportTool;
 use Mozex\Campaigns\Mcp\Tools\GetCampaignStatusTool;
 use Mozex\Campaigns\Mcp\Tools\GetCampaignTool;
@@ -312,13 +313,22 @@ it('answers every tool within its output schema, through a template\'s checks an
     // schedule, then a check whose audience the app dropped meanwhile.
     answered(GetListHealthTool::class);
     answered(CreateListTool::class, ['key' => 'old-shop', 'name' => 'Old shop']);
-    answered(AddContactsTool::class, ['list' => 'old-shop', 'basis' => 'imported', 'contacts' => array_map(fn (int $i): array => ['email' => "buyer-{$i}@gmal.com"], range(1, 5))]);
+    answered(AddContactsTool::class, ['list' => 'old-shop', 'basis' => 'imported', 'contacts' => [['email' => 'samsmith@gmail.com'], ...array_map(fn (int $i): array => ['email' => "buyer-{$i}@gmal.com"], range(1, 5))]]);
     resolveDomains(['gmal.com' => []], ['gmal.com' => '93.184.216.40']);
     answered(CheckAddressesTool::class, ['lists' => ['old-shop']]);
     answered(OverviewTool::class);
     Artisan::call('campaigns:check-addresses', ['--requested' => true]);
     expect(answered(GetListHealthTool::class, ['lists' => ['old-shop']])['domains'][0]['typo_of'])->toBe('gmail.com');
     answered(GetSubscriberTool::class, ['email' => 'buyer-1@gmal.com']);
+    // Their forecast: under the usual limits, and under one that any bounce
+    // passes, which brings the warning and the advice.
+    answered(ForecastCampaignTool::class, ['lists' => ['old-shop']]);
+    config(['campaigns.stop_loss.early_hard_bounces' => 1]);
+    expect(answered(ForecastCampaignTool::class, ['lists' => ['old-shop', 'readers']])['advice'])->not->toBe([]);
+    config(['campaigns.stop_loss.early_hard_bounces' => 10]);
+    // One of them reads the news too, so the campaign's report has a group
+    // that goes by its reason.
+    answered(AddContactsTool::class, ['list' => 'readers', 'basis' => 'consent', 'contacts' => [['email' => 'buyer-1@gmal.com', 'locale' => 'en']]]);
     answered(CheckAddressesTool::class, ['audience' => ['audience' => ['name' => 'in-country', 'parameters' => ['country' => 'TR']]]]);
     config(['campaigns.audiences' => []]);
     Artisan::call('campaigns:check-addresses', ['--requested' => true]);

@@ -9,6 +9,7 @@ use GuzzleHttp\Exception\TransferException;
 use Illuminate\Http\Client\HttpClientException;
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
+use Mozex\Campaigns\Audiences\CampaignAudience;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Content\ContentRules;
 use Mozex\Campaigns\Content\Html;
@@ -26,8 +27,11 @@ use Mozex\Campaigns\Models\Revision;
 use Mozex\Campaigns\Models\RevisionContent;
 use Mozex\Campaigns\Models\TestSend;
 use Mozex\Campaigns\Sending\OutgoingMessage;
+use Mozex\Campaigns\Support\DatabaseErrors;
 use Mozex\Campaigns\Support\Links;
 use Mozex\Campaigns\Support\Sender;
+use PDOException;
+use Throwable;
 
 /**
  * What is checked on an email before it is sent, each locale filled in
@@ -36,7 +40,8 @@ use Mozex\Campaigns\Support\Sender;
  * with its tracked links and open pixel; images without alt text or not
  * on https; every link and image fetched from the server through the
  * public-address guard, and a label on a link whose clicks aren't tracked;
- * and, where switched on, a spam score from Postmark's free SpamAssassin
+ * for a campaign, whether its recipients' hard bounces may pause it; and,
+ * where switched on, a spam score from Postmark's free SpamAssassin
  * checker. The results report; none of them blocks a send.
  */
 class PreSendChecks
@@ -44,7 +49,7 @@ class PreSendChecks
     /**
      * Every check a run writes, by its name in the results.
      */
-    public const CHECKS = ['locales', 'unsubscribe', 'privacy_link', 'size', 'images', 'links', 'spam_score'];
+    public const CHECKS = ['locales', 'unsubscribe', 'privacy_link', 'size', 'images', 'links', 'list_health', 'spam_score'];
 
     public const MAX_LINKS = 100;
 
@@ -72,9 +77,10 @@ class PreSendChecks
     /**
      * @param  ?list<string>  $locales  the languages the recipients speak, when known
      * @param  bool  $clickTracking  whether the links will be wrapped for click tracking (a campaign's setting; on for a template)
+     * @param  ?Campaign  $campaign  whose recipients to judge
      * @return list<array<string, mixed>> one result per check (and per locale where it applies)
      */
-    public function run(Revision $revision, ?array $locales = null, bool $clickTracking = true): array
+    public function run(Revision $revision, ?array $locales = null, bool $clickTracking = true, ?Campaign $campaign = null): array
     {
         $started = microtime(true);
         $contents = $revision->contents()->orderBy('id')->get();
@@ -93,6 +99,10 @@ class PreSendChecks
         }
 
         $results[] = $this->links($rendered, $this->untrackedLabels($contents->all(), $clickTracking), $started + static::LINK_SECONDS);
+
+        if ($campaign !== null) {
+            $results[] = $this->listHealth($campaign, $started + static::RUN_SECONDS);
+        }
 
         foreach ($rendered as $locale => $email) {
             $results[] = $this->spamScore($revision, (string) $locale, $email, $started + static::RUN_SECONDS);
@@ -317,6 +327,50 @@ class PreSendChecks
         }
 
         return $response->successful() ? null : "answered {$response->status}";
+    }
+
+    /**
+     * Whether the hard bounces expected of the campaign's recipients may
+     * pause it: passed and failed only where that can be told.
+     *
+     * @return array<string, mixed>
+     */
+    protected function listHealth(Campaign $campaign, float $deadline): array
+    {
+        $skipped = fn (string $message): array => $this->result('list_health', null, CheckStatus::Skipped, $message);
+
+        if (! $campaign->target_lists) {
+            return $skipped('It has no lists yet, so nobody to judge.');
+        }
+
+        $audience = CampaignAudience::for($campaign);
+
+        if ($audience->hasStarted()) {
+            return $skipped('It has started: its report shows the hard bounces expected beside those that came.');
+        }
+
+        try {
+            $forecast = $audience->forecaster(max(1, (int) ($deadline - microtime(true))))?->forecast();
+        } catch (CampaignsException $exception) {
+            return $skipped($exception->getMessage());
+        } catch (Throwable $exception) {
+            // The query holds the domains it asked about.
+            report($exception instanceof PDOException ? DatabaseErrors::scrub('forecasting a campaign\'s hard bounces', $exception) : $exception);
+
+            return $skipped('Its recipients couldn\'t be read.');
+        }
+
+        if ($forecast === null) {
+            return $skipped('Not judged: the time for checking ran out.');
+        }
+
+        $bounces = number_format($forecast->expected, 1).' of its '.number_format($forecast->recipients).' emails are expected to bounce hard';
+
+        return match (true) {
+            $forecast->pauseChance === null => $skipped($forecast->warning ?? "{$bounces}, but whether that would pause it can't be told: the app's driver hears of few bounces after an email is sent."),
+            $forecast->mayPause() => $this->result('list_health', null, CheckStatus::Failed, $forecast->warning ?? "{$bounces}."),
+            default => $this->result('list_health', null, CheckStatus::Passed, "{$bounces}, with a chance of about {$forecast->pauseChance}% that they pause it."),
+        };
     }
 
     /**

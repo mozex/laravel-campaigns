@@ -25,7 +25,7 @@ use Mozex\Campaigns\Support\Stubs;
 
 #[Name('get_list_health')]
 #[Title('Get a list\'s health')]
-#[Description('How reachable the people on lists, in an audience or of a campaign are, or everyone\'s, in counts only: by the verdict on their address (undeliverable: no mail can reach it; risky: a sign that goes with bounces; unknown: nothing for or against it; unchecked: no check has read it), by what is against them, the Gmail inboxes several addresses share, the domains behind the trouble with what a misspelled one probably meant, and what check_addresses would read and look up now. Read it before proposing a first campaign to any list, and before asking for a check.')]
+#[Description('How reachable the people on lists, in an audience or of a campaign are, or everyone\'s, in counts only: by the verdict on their address (undeliverable: no mail can reach it; risky: a sign that goes with bounces; unknown: nothing for or against it; unchecked: no check has read it), by what is against them, how many would bounce hard, the Gmail inboxes several addresses share, the domains behind the trouble with what a misspelled one probably meant, and what check_addresses would read and look up now. Read it before proposing a first campaign to any list, and before asking for a check.')]
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
@@ -55,6 +55,7 @@ class GetListHealthTool extends CampaignsTool
                 'reason' => $schema->string()->required(),
                 'people' => $schema->integer()->required(),
             ]))->description('What is against the checked ones, the most first; one person can have several. The addresses topic of get_guide says what each means.'),
+            'expected_hard_bounces' => $schema->number()->description('How many of these people\'s emails would bounce hard, were each mailed once, at the rates forecast_campaign explains; people on a domain that takes no mail are left out of it.'),
             'shared_inboxes' => $schema->object([
                 'inboxes' => $schema->integer()->required(),
                 'addresses' => $schema->integer()->required(),

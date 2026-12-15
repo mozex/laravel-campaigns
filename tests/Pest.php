@@ -916,7 +916,7 @@ function withoutAddressStub(): void
     Schema::drop('campaign_domains');
     Schema::drop('campaign_address_runs');
     Schema::drop('campaign_delivery_reads');
-    Schema::table('campaign_messages', fn (Blueprint $table) => $table->dropColumn(['failure_status', 'failure_no_mail']));
+    Schema::table('campaign_messages', fn (Blueprint $table) => $table->dropColumn(['failure_status', 'failure_no_mail', 'risk_group', 'bounce_risk']));
     Schema::table('campaign_subscribers', function (Blueprint $table): void {
         $table->dropIndex(['domain']);
         $table->dropIndex(['inbox']);

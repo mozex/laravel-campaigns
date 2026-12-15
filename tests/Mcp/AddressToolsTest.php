@@ -93,7 +93,7 @@ it('refuses both in the command\'s words in an app that hasn\'t run the 1.1 migr
     agent()->tool(CheckAddressesTool::class)->assertHasErrors(['The address checks need the 1.1 migration.']);
 
     expect(structuredContent(agent(Rights::Read)->tool(GetSubscriberTool::class, ['email' => 'mia@company.io'])->assertOk())['address'])
-        ->toBe(['verdict' => 'unchecked', 'reasons' => [], 'checked_at' => null, 'typo_of' => null, 'proven_at' => null, 'proven_by' => null, 'failed_at' => null, 'failure_status' => null, 'real_person_at' => null])
+        ->toBe(['verdict' => 'unchecked', 'reasons' => [], 'checked_at' => null, 'typo_of' => null, 'bounce_chance' => 8, 'proven_at' => null, 'proven_by' => null, 'failed_at' => null, 'failure_status' => null, 'real_person_at' => null])
         ->and(structuredContent(agent(Rights::Read)->tool(ListSubscribersTool::class)->assertOk())['subscribers'][0]['verdict'])->toBe('unchecked');
 });
 
@@ -131,6 +131,7 @@ it('shows one person\'s verdict with its reasons, and a row\'s alone', function 
         'reasons' => ['role', 'failed', 'a_only', 'typo'],
         'checked_at' => $subscriber->refresh()->address_checked_at?->toIso8601String(),
         'typo_of' => 'gmail.com',
+        'bounce_chance' => 39,
         'proven_at' => $subscriber->proven_at?->toIso8601String(),
         'proven_by' => 'opened',
         'failed_at' => $subscriber->failed_at?->toIso8601String(),

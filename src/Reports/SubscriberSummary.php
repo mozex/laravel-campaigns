@@ -6,6 +6,8 @@ namespace Mozex\Campaigns\Reports;
 
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
+use Mozex\Campaigns\Addresses\BounceRates;
+use Mozex\Campaigns\Addresses\Risks;
 use Mozex\Campaigns\Addresses\Verdicts;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\ConsentRecord;
@@ -90,6 +92,9 @@ class SubscriberSummary
         $records = $subscriber->consentRecords()->orderByDesc('occurred_at')->orderByDesc('id')->limit(static::LEDGER_ENTRIES)->get();
         $address = Verdicts::of([$subscriber])[$subscriber->id];
         $facts = $subscriber->getAttributes();
+        $risks = new Risks(BounceRates::current());
+        $risks->load([(object) $facts]);
+        $chance = $risks->of((object) $facts)->chance;
         $proof = array_key_exists('proven_at', $facts) ? [
             'proven_at' => static::date($subscriber->proven_at),
             'proven_by' => $subscriber->proven_by,
@@ -106,6 +111,7 @@ class SubscriberSummary
                 'reasons' => array_slice($address['reasons'], 0, static::REASONS),
                 'checked_at' => $address['checked_at'],
                 'typo_of' => $address['typo_of'],
+                'bounce_chance' => $chance === null ? null : $chance / 100,
                 ...$proof,
             ],
             'timezone' => ShownText::of($subscriber->timezone),

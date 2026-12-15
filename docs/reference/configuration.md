@@ -91,6 +91,7 @@ The keys a person changes while campaigns run can also be stored in the database
 | `addresses.minutes` | `60` | how long one run may look domains up; the rest waits for the next |
 | `addresses.allow_domains`, `deny_domains` | `[]` | domains never called throwaway, and ones always called it, each with the domains below it; a domain on both is allowed |
 | `addresses.proof_months` | `gmail` 24, `microsoft`, `yahoo`, `apple` and `other` 12 | how many months mail that reached an address proves it, by the mailbox provider its domain's name says: providers close mailboxes nobody signs in to |
+| `addresses.rates` | a starting set | the percentages of emails the [bounce forecast](../lists-and-subscribers/address-checks.md#the-bounce-forecast) expects to bounce hard, until your own results outweigh them: `providers` by the mailbox provider an address names (`other` for the rest), `proven` and `undeliverable` in place of the provider's, `likely_share` (the percentage of the provider's rate for an address with a real person behind it), and `reasons` for risky addresses. Add your own checks' reasons, or set one to `null` to drop it |
 | `addresses.evidence_domains` (`CAMPAIGNS_EVIDENCE_DOMAINS`, comma-separated) | `[]` | the domains your app's other mail goes out through, as your sending service knows them (`mg.example.com`), which `campaigns:read-deliveries` reads to prove addresses |
 
 What a check answers is a finding, `AddressFinding::pass()`, `warn('reason')`, `fail('reason')` or `unknown()`:

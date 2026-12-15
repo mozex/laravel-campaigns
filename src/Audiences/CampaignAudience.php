@@ -8,8 +8,13 @@ use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
+use Mozex\Campaigns\Addresses\BounceRates;
+use Mozex\Campaigns\Addresses\Forecaster;
+use Mozex\Campaigns\Addresses\Risk;
+use Mozex\Campaigns\Addresses\Risks;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Content\Locales;
+use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\EngagementTier;
 use Mozex\Campaigns\Enums\MailboxProvider;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
@@ -18,6 +23,9 @@ use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\Subscription;
+use Mozex\Campaigns\Sending\Drivers\DriverManager;
+use Mozex\Campaigns\Sending\Pace;
+use Mozex\Campaigns\Sending\StopLoss;
 use Mozex\Campaigns\Support\Engagement;
 
 /**
@@ -41,14 +49,16 @@ class CampaignAudience
 
     /**
      * @param  list<int>  $listIds  the target lists
+     * @param  ?Campaign  $campaign  the one whose audience it is, whose limits and pace its forecast goes by
      */
-    public function __construct(public array $listIds, public AudienceDefinition $definition) {}
+    public function __construct(public array $listIds, public AudienceDefinition $definition, protected ?Campaign $campaign = null) {}
 
     public static function for(Campaign $campaign): self
     {
         return new self(
             array_map('intval', $campaign->target_lists ?? []),
             AudienceDefinition::fromStored($campaign->audience),
+            $campaign,
         );
     }
 
@@ -86,46 +96,57 @@ class CampaignAudience
     }
 
     /**
-     * Calls the callback with each recipient, in id order, and the target
-     * lists it is subscribed on, reading a chunk at a time. Returns how many
-     * there were.
+     * Calls the callback with each recipient, in id order, the target lists
+     * it is subscribed on and, given a reader of them, what an email to it
+     * risks. A chunk is read at a time. Returns how many there were.
      *
-     * @param  Closure(Subscriber, list<int>): void  $callback
+     * @param  Closure(Subscriber, list<int>, ?Risk): void  $callback
      */
-    public function each(Closure $callback, int $chunk = 500): int
+    public function each(Closure $callback, int $chunk = 500, ?Risks $risks = null): int
     {
         $count = 0;
+        // As the database gave it: through the model, each fact would be
+        // cast before the risk reads it.
+        $row = fn (Subscriber $subscriber): object => (object) $subscriber->getAttributes();
 
-        $query = $this->recipients()
-            ->select(static::COLUMNS)
+        $this->recipients()
+            ->select([...static::COLUMNS, ...$risks?->columns() ?? []])
             ->with(['subscriptions' => fn (Relation $query): Relation => $query
                 ->select(['id', 'subscriber_id', 'list_id'])
                 ->whereIn('list_id', $this->listIds)
-                ->where('status', SubscriptionStatus::Subscribed)]);
+                ->where('status', SubscriptionStatus::Subscribed)])
+            ->chunkById($chunk, function (Collection $subscribers) use ($callback, $risks, $row, &$count): void {
+                $risks?->load($subscribers->map($row));
 
-        foreach ($query->lazyById($chunk) as $subscriber) {
-            $lists = $subscriber->subscriptions->map(fn (Subscription $subscription): int => $subscription->list_id)->sort()->values()->all();
+                foreach ($subscribers as $subscriber) {
+                    $lists = $subscriber->subscriptions->map(fn (Subscription $subscription): int => $subscription->list_id)->sort()->values()->all();
 
-            // Taken off the lists between reading the chunk and its
-            // subscriptions (READ COMMITTED on PostgreSQL): not a recipient.
-            if ($lists === []) {
-                continue;
-            }
+                    // Taken off the lists between reading the chunk and its
+                    // subscriptions (READ COMMITTED on PostgreSQL): not a
+                    // recipient.
+                    if ($lists === []) {
+                        continue;
+                    }
 
-            $callback($subscriber, $lists);
-            $count++;
-        }
+                    $callback($subscriber, $lists, $risks?->of($row($subscriber)));
+                    $count++;
+                }
+            });
 
         return $count;
     }
 
     /**
-     * How many the campaign would reach and who they are, in counts only.
+     * How many the campaign would reach and who they are, in counts only,
+     * with how many of them may bounce and whether that would pause it.
      * The recipients are read once, as plain rows, and every breakdown is
      * counted from that pass: reading each as a model, as the freeze does,
      * or asking the database for each breakdown apart, which works out who
      * may be mailed again every time, outlasts a request's time limit once an
      * audience reaches hundreds of thousands.
+     *
+     * A campaign that has started has no forecast: its own deliveries have
+     * proven its people since, so it would read as safe.
      */
     public function preview(): AudiencePreview
     {
@@ -138,16 +159,13 @@ class CampaignAudience
         $locales = [];
         $providers = array_fill_keys(array_column(MailboxProvider::cases(), 'value'), 0);
         $tiers = array_fill_keys(array_column(EngagementTier::cases(), 'value'), 0);
-        $tierOf = Engagement::rowTiers();
 
-        $this->recipients()->toBase()->select(static::COLUMNS)->chunkById(static::ROW_CHUNK, function (Collection $rows) use ($keys, &$lists, &$locales, &$providers, &$tiers, $tierOf): void {
-            foreach ($rows as $row) {
-                $locale = $row->locale ?? 'none';
-                $locales[$locale] = ($locales[$locale] ?? 0) + 1;
-                $providers[MailboxProvider::fromEmail((string) $row->email)->value]++;
-                $tiers[$tierOf($row)->value]++;
-            }
-
+        $forecaster = $this->read(function (object $row, EngagementTier $tier, Risk $risk) use (&$locales, &$providers, &$tiers): void {
+            $locale = $row->locale ?? 'none';
+            $locales[$locale] = ($locales[$locale] ?? 0) + 1;
+            $providers[$risk->provider->value]++;
+            $tiers[$tier->value]++;
+        }, function (Collection $rows) use ($keys, &$lists): void {
             $onEach = Subscription::query()
                 ->whereIn('list_id', array_keys($keys))
                 ->where('status', SubscriptionStatus::Subscribed)
@@ -160,7 +178,7 @@ class CampaignAudience
             foreach ($onEach as $id => $total) {
                 $lists[$keys[$id]] += (int) $total;
             }
-        }, 'id');
+        });
 
         ksort($lists);
         ksort($locales);
@@ -185,7 +203,35 @@ class CampaignAudience
             byProvider: $providers,
             unmatchedEmails: $this->definition->unmatchedEmails,
             sunsetBy: $sunsetBy,
+            byVerdict: $forecaster->byVerdict(),
+            forecast: $this->hasStarted() ? null : $forecaster->forecast(),
         );
+    }
+
+    /**
+     * Whether it is a campaign's that is no longer a draft.
+     */
+    public function hasStarted(): bool
+    {
+        return $this->campaign !== null && $this->campaign->status !== CampaignStatus::Draft;
+    }
+
+    /**
+     * The recipients read for their forecast alone, or null when that took
+     * longer than the seconds given.
+     *
+     * @return ($seconds is null ? Forecaster : ?Forecaster)
+     */
+    public function forecaster(?int $seconds = null): ?Forecaster
+    {
+        $until = $seconds === null ? null : microtime(true) + $seconds;
+        $inTime = true;
+
+        $forecaster = $this->read(chunk: function () use ($until, &$inTime): bool {
+            return $inTime = $until === null || microtime(true) < $until;
+        });
+
+        return $inTime ? $forecaster : null;
     }
 
     /**
@@ -204,5 +250,50 @@ class CampaignAudience
             ->sort()
             ->values()
             ->all();
+    }
+
+    /**
+     * Reads the recipients once, as plain rows in id order, into a
+     * forecaster that goes by the campaign's limits and pace, or by the
+     * default ones without a campaign.
+     *
+     * @param  ?Closure(object, EngagementTier, Risk): void  $each
+     * @param  ?Closure(Collection<int, \stdClass>): (bool|void)  $chunk  called with each chunk once read; false stops there
+     */
+    protected function read(?Closure $each = null, ?Closure $chunk = null): Forecaster
+    {
+        $campaign = $this->campaign ?? (new Campaign)->forceFill(['status' => CampaignStatus::Draft]);
+        $drivers = app(DriverManager::class);
+        $rates = BounceRates::current();
+        $risks = new Risks($rates);
+        $tierOf = Engagement::rowTiers();
+
+        $forecaster = new Forecaster(
+            $rates,
+            StopLoss::thresholds($campaign),
+            StopLoss::thresholds(),
+            Pace::resolve($campaign),
+            $drivers->readsBack($drivers->getDefaultDriver()),
+        );
+
+        $this->recipients()->toBase()->select([...static::COLUMNS, ...$risks->columns()])->chunkById(static::ROW_CHUNK, function (Collection $rows) use ($forecaster, $risks, $tierOf, $each, $chunk): mixed {
+            $risks->load($rows);
+
+            foreach ($rows as $row) {
+                $tier = $tierOf($row);
+                $risk = $risks->of($row);
+                $forecaster->add($tier, $risk);
+
+                if ($each !== null) {
+                    $each($row, $tier, $risk);
+                }
+            }
+
+            return $chunk === null ? null : $chunk($rows);
+        }, 'id');
+
+        $forecaster->domainsDue($risks->domainsDue());
+
+        return $forecaster;
     }
 }

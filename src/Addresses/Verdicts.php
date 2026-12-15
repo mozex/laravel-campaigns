@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Addresses;
 
+use Closure;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Mozex\Campaigns\Enums\AddressState;
@@ -74,20 +75,53 @@ class Verdicts
      */
     public static function ofAddress(object $row, ?string $provider = null): AddressVerdict
     {
-        $state = $row->address_state ?? null;
-        $state = $state instanceof AddressState ? $state->value : $state;
-        $proven = static::date($row->proven_at ?? null);
-        $failed = static::date($row->failed_at ?? null);
-        $failedSince = $failed !== null && ($proven === null || $failed >= $proven);
+        return static::ofRows()($row, $provider);
+    }
 
-        return match (true) {
-            ($row->address_checked_at ?? null) === null => AddressVerdict::Unchecked,
-            $state === AddressState::Fail->value && $proven === null => AddressVerdict::Undeliverable,
-            $proven !== null && ! $failedSince && $proven >= static::provenSince($provider) => AddressVerdict::Proven,
-            in_array($state, [AddressState::Warn->value, AddressState::Fail->value], true), $failedSince => AddressVerdict::Risky,
-            ($row->real_person_at ?? null) !== null => AddressVerdict::Likely,
-            default => AddressVerdict::Unknown,
+    /**
+     * ofAddress() for a pass over many rows, with each provider's proof
+     * cutoff worked out once: working it out per row cost more than the
+     * rest of the verdict.
+     *
+     * @return Closure(object, ?string): AddressVerdict
+     */
+    public static function ofRows(): Closure
+    {
+        $since = [];
+
+        return function (object $row, ?string $provider) use (&$since): AddressVerdict {
+            $state = $row->address_state ?? null;
+            $state = $state instanceof AddressState ? $state->value : $state;
+            $proven = static::date($row->proven_at ?? null);
+
+            return match (true) {
+                ($row->address_checked_at ?? null) === null => AddressVerdict::Unchecked,
+                $state === AddressState::Fail->value && $proven === null => AddressVerdict::Undeliverable,
+                $proven !== null && ! static::failedSinceProof($row) && $proven >= ($since[$provider ?? ''] ??= static::provenSince($provider)) => AddressVerdict::Proven,
+                $state === AddressState::Warn->value, $state === AddressState::Fail->value, static::failedSinceProof($row) => AddressVerdict::Risky,
+                ($row->real_person_at ?? null) !== null => AddressVerdict::Likely,
+                default => AddressVerdict::Unknown,
+            };
         };
+    }
+
+    /**
+     * Whether a failure about the mailbox came since the last proof, or with
+     * none: failedSince() for a row in hand.
+     *
+     * @param  object  $row  holding ADDRESS_COLUMNS
+     */
+    public static function failedSinceProof(object $row): bool
+    {
+        $failed = static::date($row->failed_at ?? null);
+
+        if ($failed === null) {
+            return false;
+        }
+
+        $proven = static::date($row->proven_at ?? null);
+
+        return $proven === null || $failed >= $proven;
     }
 
     /**
@@ -177,10 +211,7 @@ class Verdicts
      */
     public static function reasons(array $address, ?object $domain, ?object $row = null): array
     {
-        $failed = static::date($row->failed_at ?? null);
-        $proven = static::date($row->proven_at ?? null);
-
-        if ($failed !== null && ($proven === null || $failed >= $proven)) {
+        if ($row !== null && static::failedSinceProof($row)) {
             $address = [...$address, 'failed'];
         }
 
