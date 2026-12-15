@@ -235,6 +235,22 @@ it('censors the outgoing requests\' headers and bodies by their host', function 
         ->and(SensitiveData::headers('https://api.example.com/v1', ['Authorization' => 'Bearer t']))->toBe(['Authorization' => 'Bearer t']);
 });
 
+it('censors the domains the address checks look up over HTTPS, wherever the config sends them', function (): void {
+    expect(SensitiveData::url('https://cloudflare-dns.com/dns-query?name=smith-family.io&type=15'))->toBe('https://cloudflare-dns.com/dns-query?name='.CENSORED_VALUE.'&type=15')
+        ->and(SensitiveData::url('https://dns.google/resolve?name=smith-family.io&type=1'))->toBe('https://dns.google/resolve?name='.CENSORED_VALUE.'&type=1')
+        ->and(SensitiveData::body('https://dns.google/resolve?name=smith-family.io', ['Status' => 0, 'Question' => [['name' => 'smith-family.io.']]], response: true))->toBe(CENSORED_VALUE)
+        ->and(SensitiveData::url('https://api.example.com/people?name=smith'))->toBe('https://api.example.com/people?name=smith');
+
+    // A resolver of the app's own, beside values nothing can be asked at.
+    config()->set('campaigns.addresses.https_resolvers', ['https://dns.example.net/json', null, 'http://', 7]);
+
+    expect(SensitiveData::url('https://dns.example.net/json?name=smith-family.io'))->toBe('https://dns.example.net/json?name='.CENSORED_VALUE);
+
+    config()->set('campaigns.addresses.https_resolvers', 'nothing');
+
+    expect(SensitiveData::url('https://dns.example.net/json?name=smith-family.io'))->toBe('https://dns.example.net/json?name=smith-family.io');
+});
+
 it('adds an app\'s own driver, replacing its earlier registration and keeping a built-in driver\'s own', function (): void {
     SensitiveData::driver('postmark', ['webhook' => ['body' => ['Recipient', 'Metadata.person']], 'outgoing' => [['host' => '#^api\.postmarkapp\.com$#i', 'path' => '#^/bounces/(?<secret>[^/]+)#', 'query' => ['emailFilter'], 'headers' => ['X-Postmark-Server-Token']]]]);
     SensitiveData::driver('postmark', ['webhook' => ['body' => ['Recipient', 'Metadata.person']], 'outgoing' => [['host' => '#^api\.postmarkapp\.com$#i', 'query' => ['emailFilter'], 'headers' => ['X-Postmark-Server-Token']]]]);

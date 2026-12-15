@@ -62,6 +62,7 @@ use Mozex\Campaigns\Support\Stubs;
  * @property ?AddressState $address_state
  * @property ?list<string> $address_reasons
  * @property ?int $address_rules
+ * @property ?int $address_checksum
  * @property ?Carbon $address_checked_at
  * @property ?Carbon $created_at
  * @property ?Carbon $updated_at
@@ -80,6 +81,7 @@ class Subscriber extends Model
         'address_state' => null,
         'address_reasons' => null,
         'address_rules' => null,
+        'address_checksum' => null,
         'address_checked_at' => null,
     ];
 
@@ -105,7 +107,7 @@ class Subscriber extends Model
     ];
 
     /**
-     * @return array{custom_fields: 'array', last_opened_at: 'datetime', last_clicked_at: 'datetime', last_active_at: 'datetime', first_mailed_at: 'datetime', opted_out_at: 'datetime', blocked_at: 'datetime', blocked_reason: class-string<BlockReason>, soft_bounces: 'integer', confirmation_sent_at: 'datetime', address_state: class-string<AddressState>, address_reasons: 'array', address_rules: 'integer', address_checked_at: 'datetime'}
+     * @return array{custom_fields: 'array', last_opened_at: 'datetime', last_clicked_at: 'datetime', last_active_at: 'datetime', first_mailed_at: 'datetime', opted_out_at: 'datetime', blocked_at: 'datetime', blocked_reason: class-string<BlockReason>, soft_bounces: 'integer', confirmation_sent_at: 'datetime', address_state: class-string<AddressState>, address_reasons: 'array', address_rules: 'integer', address_checksum: 'integer', address_checked_at: 'datetime'}
      */
     protected function casts(): array
     {
@@ -123,6 +125,7 @@ class Subscriber extends Model
             'address_state' => AddressState::class,
             'address_reasons' => 'array',
             'address_rules' => 'integer',
+            'address_checksum' => 'integer',
             'address_checked_at' => 'datetime',
         ];
     }
@@ -208,7 +211,8 @@ class Subscriber extends Model
      * Every address is stored trimmed and lower-cased, whichever code
      * writes it, with its domain and Gmail inbox beside it. A row given
      * another address loses what the checks read in the old one. An app
-     * that hasn't run the 1.1 migration has only the address.
+     * that hasn't run the 1.1 migration has only the address, and so has a
+     * model made where there is no database at all (a plain unit test).
      *
      * @return Attribute<string, string>
      */
@@ -218,7 +222,7 @@ class Subscriber extends Model
             $address = Address::parse($value);
             $written = ['email' => $address->email];
 
-            if (! Stubs::ran('1.1', $this->getConnection())) {
+            if (static::getConnectionResolver() === null || ! Stubs::ran('1.1', $this->getConnection())) {
                 return $written;
             }
 

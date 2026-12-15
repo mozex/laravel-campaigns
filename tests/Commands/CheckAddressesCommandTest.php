@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
@@ -9,9 +10,11 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Mozex\Campaigns\Actions\ChangeEmailAction;
 use Mozex\Campaigns\Actions\CheckAddressesAction;
+use Mozex\Campaigns\Actions\RecordFeedbackAction;
 use Mozex\Campaigns\Actions\SubscribeAction;
 use Mozex\Campaigns\Addresses\Address;
 use Mozex\Campaigns\Addresses\AddressFinding;
@@ -19,19 +22,28 @@ use Mozex\Campaigns\Addresses\Dns\DnsAnswer;
 use Mozex\Campaigns\Addresses\Dns\Resolver;
 use Mozex\Campaigns\Addresses\Dns\StaticResolver;
 use Mozex\Campaigns\Addresses\ThrowawayList;
+use Mozex\Campaigns\CampaignsServiceProvider;
 use Mozex\Campaigns\Contracts\AddressCheck;
 use Mozex\Campaigns\DatabaseFailedException;
 use Mozex\Campaigns\Enums\AddressState;
+use Mozex\Campaigns\Enums\BlockReason;
 use Mozex\Campaigns\Enums\ConsentBasis;
+use Mozex\Campaigns\Enums\DeliveryFailure;
 use Mozex\Campaigns\Enums\DomainReason;
 use Mozex\Campaigns\Enums\DomainState;
+use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\MailboxProvider;
+use Mozex\Campaigns\Enums\MessageStatus;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Enums\Throwaway;
+use Mozex\Campaigns\Jobs\ProcessFeedbackJob;
 use Mozex\Campaigns\Models\AddressRun;
 use Mozex\Campaigns\Models\CampaignList;
+use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\Domain;
+use Mozex\Campaigns\Models\ProviderEvent;
 use Mozex\Campaigns\Models\Subscriber;
+use Mozex\Campaigns\Sending\Feedback;
 use Mozex\Campaigns\Support\ConsentContext;
 use Mozex\Campaigns\Support\Stubs;
 
@@ -119,7 +131,7 @@ function withoutStub(): void
         $table->dropIndex(['domain']);
         $table->dropIndex(['inbox']);
     });
-    Schema::table('campaign_subscribers', fn (Blueprint $table) => $table->dropColumn(['domain', 'inbox', 'address_state', 'address_reasons', 'address_rules', 'address_checked_at']));
+    Schema::table('campaign_subscribers', fn (Blueprint $table) => $table->dropColumn(['domain', 'inbox', 'address_state', 'address_reasons', 'address_rules', 'address_checksum', 'address_checked_at']));
     app(Stubs::class)->forget();
 }
 
@@ -368,6 +380,31 @@ it('reads an address again once it changed, whatever changed it', function (stri
         ->and($behind->refresh())->inbox->toBe('janedoe@gmail.com')->address_state->toBe(AddressState::Pass);
 })->with('databases');
 
+it('reads an address again when nothing but the address itself says it changed', function (string $driver): void {
+    useDatabase($driver);
+    resolveDomains();
+
+    // Corrected by a query, its domain the same.
+    $corrected = olderSubscriber('mia..x@company.io');
+    // Changed on a model loaded before the check wrote: its nulls look
+    // unchanged to Eloquent, so the old facts stay in the row.
+    $held = Subscriber::query()->findOrFail(olderSubscriber('jd@gmail.com')->id);
+    checkAddresses(['--force' => true]);
+
+    expect($corrected->refresh()->address_state)->toBe(AddressState::Fail);
+
+    Subscriber::query()->whereKey($corrected->id)->toBase()->update(['email' => 'mia.x@company.io']);
+    $held->update(['email' => 'janedoe@new.io']);
+    // Copied to another address.
+    $copy = $corrected->replicate()->fill(['email' => 'sam@company.io']);
+    $copy->save();
+    checkAddresses(['--force' => true]);
+
+    expect($corrected->refresh())->address_state->toBe(AddressState::Pass)->address_reasons->toBe([])
+        ->and($held->refresh()->address_state)->toBe(AddressState::Pass)
+        ->and($copy->refresh()->address_state)->toBe(AddressState::Pass);
+})->with('databases');
+
 it('never writes one address\'s facts beside another that took its place, nor brings back a person deleted meanwhile', function (string $driver): void {
     useDatabase($driver);
     $changed = olderSubscriber('jd@gmail.com');
@@ -466,6 +503,16 @@ it('says what is wrong with its settings, and reports a database error without t
     Exceptions::assertNothingReported();
 
     config()->set('campaigns.addresses.checks.ours', null);
+    config()->set('campaigns.addresses.resolver', 'cloudflare');
+    (new CampaignsServiceProvider(app()))->packageRegistered();
+    [$status, $output] = checkAddresses();
+
+    expect($status)->toBe(1)->and($output)->toContain('names "cloudflare": it is "system" or "https"')
+        // The schedule has nothing to look up yet, so it isn't refused.
+        ->and(checkAddresses(['--force' => true, '--scheduled' => true])[0])->toBe(0);
+    Exceptions::assertNothingReported();
+
+    resolveDomains();
     DB::connection()->beforeExecuting(function (string $query, array $bindings): void {
         if (str_starts_with($query, 'update') && in_array('mia@company.io', $bindings, true)) {
             throw new PDOException('SQLSTATE[HY000]: General error (SQL: update ... mia@company.io)');
@@ -479,7 +526,7 @@ it('says what is wrong with its settings, and reports a database error without t
 });
 
 describe('an app that hasn\'t run the 1.1 migration', function (): void {
-    it('signs people up, changes addresses and prunes as before, and the checks say what is missing', function (string $driver): void {
+    it('signs people up, changes addresses, blocks a bounce and prunes as before, and the checks say what is missing', function (string $driver): void {
         useDatabase($driver);
         withoutStub();
         $list = CampaignList::factory()->create();
@@ -490,6 +537,13 @@ describe('an app that hasn\'t run the 1.1 migration', function (): void {
 
         expect($moved->refresh())->email->toBe('mia@new.io')
             ->and(array_key_exists('domain', $moved->getAttributes()))->toBeFalse();
+
+        $message = CampaignMessage::factory()->for($moved)->create(['status' => MessageStatus::Sent, 'sent_at' => now()]);
+        Queue::fake([ProcessFeedbackJob::class]);
+        app(RecordFeedbackAction::class)->execute(new Feedback(providerEventId: 'bounce', type: FeedbackType::Failed, occurredAt: now(), messageUuid: $message->uuid, severity: 'permanent', failure: DeliveryFailure::HardBounce, code: 550), 'fake');
+        app()->call([new ProcessFeedbackJob(ProviderEvent::query()->sole()->id), 'handle']);
+
+        expect($moved->refresh()->blocked_reason)->toBe(BlockReason::HardBounce);
 
         [$status, $output] = checkAddresses(['--force' => true]);
 
@@ -524,6 +578,35 @@ describe('an app that hasn\'t run the 1.1 migration', function (): void {
 
         expect(Subscriber::forEmail('ann@company.io')->domain)->toBe('company.io');
     });
+
+    it('keeps each tenant\'s answer apart, by schema and by prefix', function (): void {
+        useDatabase('pgsql');
+
+        expect(Stubs::ran('1.1'))->toBeTrue();
+
+        config()->set('database.connections.pgsql.search_path', 'a_tenant_not_migrated');
+        DB::purge('pgsql');
+        $elsewhere = Stubs::ran('1.1');
+        config()->set('database.connections.pgsql.search_path', 'public');
+        DB::purge('pgsql');
+
+        expect($elsewhere)->toBeFalse()->and(Stubs::ran('1.1'))->toBeTrue();
+
+        DB::connection()->setTablePrefix('tenant_');
+
+        expect(Stubs::ran('1.1'))->toBeFalse();
+    });
+});
+
+it('makes a model where there is no database at all, as an app\'s plain unit test does', function (): void {
+    $resolver = Model::getConnectionResolver();
+    Model::unsetConnectionResolver();
+
+    try {
+        expect(new Subscriber(['email' => ' Mia@Company.io ']))->getAttributes()->toBe(['email' => 'mia@company.io']);
+    } finally {
+        Model::setConnectionResolver($resolver);
+    }
 });
 
 it('writes the domain and inbox with every address, and keeps what was read of one that didn\'t change', function (string $driver): void {

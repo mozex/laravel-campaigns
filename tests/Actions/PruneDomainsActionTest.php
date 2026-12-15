@@ -3,8 +3,10 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Mozex\Campaigns\Actions\ForgetSubscriberAction;
 use Mozex\Campaigns\Actions\PruneDomainsAction;
+use Mozex\Campaigns\DatabaseFailedException;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Subscriber;
 
@@ -43,6 +45,20 @@ it('deletes nothing while a subscriber from before the migration has no domain i
 
     expect(app(PruneDomainsAction::class)->execute())->toBe(1)
         ->and(Domain::query()->pluck('domain')->all())->toBe(['company.io']);
+});
+
+it('names no domain when the database refuses the prune', function (): void {
+    Domain::factory()->create(['domain' => 'smith-family.io']);
+    DB::connection()->beforeExecuting(function (string $query, array $bindings): void {
+        if (str_contains($query, 'campaign_subscribers') && in_array('smith-family.io', $bindings, true)) {
+            throw new PDOException('SQLSTATE[HY000]: gone away (SQL: ... in (smith-family.io))');
+        }
+    });
+
+    expect(fn () => Artisan::call('campaigns:prune'))->toThrow(function (DatabaseFailedException $exception): void {
+        expect($exception->getMessage())->toContain('pruning the domains')->not->toContain('smith-family.io')
+            ->and($exception->getPrevious())->toBeNull();
+    });
 });
 
 it('walks more domains than it reads at a time', function (): void {

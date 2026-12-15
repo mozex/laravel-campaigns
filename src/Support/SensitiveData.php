@@ -75,10 +75,10 @@ class SensitiveData
     protected static array $drivers = [];
 
     /**
-     * The rules last built, for the MCP server path they were built on, so
-     * a trace's spans don't each build them again.
+     * The rules last built, for the MCP server path and the resolvers they
+     * were built on, so a trace's spans don't each build them again.
      *
-     * @var array{path: string, requests: list<Rule>, outgoing: list<Rule>}|null
+     * @var array{path: string, resolvers: list<string>, requests: list<Rule>, outgoing: list<Rule>}|null
      */
     protected static ?array $built = null;
 
@@ -114,7 +114,8 @@ class SensitiveData
 
     /**
      * The rules for the requests the app makes: each driver's own lookups
-     * and keys, and the Gmail reading's token and access token.
+     * and keys, the Gmail reading's token and access token, and the domains
+     * the address checks look up over HTTPS.
      *
      * @return list<Rule>
      */
@@ -376,16 +377,18 @@ class SensitiveData
     }
 
     /**
-     * Both lists of rules, built once per MCP server path and driver
-     * registration.
+     * Both lists of rules, built once per MCP server path, resolvers and
+     * driver registration.
      *
-     * @return array{path: string, requests: list<Rule>, outgoing: list<Rule>}
+     * @return array{path: string, resolvers: list<string>, requests: list<Rule>, outgoing: list<Rule>}
      */
     protected static function built(): array
     {
         $path = static::serverPath();
 
-        if (static::$built !== null && static::$built['path'] === $path) {
+        $resolvers = static::resolverHosts();
+
+        if (static::$built !== null && static::$built['path'] === $path && static::$built['resolvers'] === $resolvers) {
             return static::$built;
         }
 
@@ -393,8 +396,9 @@ class SensitiveData
 
         return static::$built = [
             'path' => $path,
+            'resolvers' => $resolvers,
             'requests' => static::requestRules($path, $drivers),
-            'outgoing' => static::outgoingRules($drivers),
+            'outgoing' => static::outgoingRules($drivers, $resolvers),
         ];
     }
 
@@ -472,9 +476,10 @@ class SensitiveData
 
     /**
      * @param  array<string, DriverData>  $drivers
+     * @param  list<string>  $resolvers
      * @return list<Rule>
      */
-    protected static function outgoingRules(array $drivers): array
+    protected static function outgoingRules(array $drivers, array $resolvers): array
     {
         $rules = [];
 
@@ -492,7 +497,33 @@ class SensitiveData
         $rules[] = static::rule(host: '#^'.preg_quote($api, '#').'$#i', headers: ['Authorization']);
         $rules[] = static::rule(host: '#^'.preg_quote($token, '#').'$#i', path: '#^'.preg_quote($tokenPath, '#').'/?$#i', body: ['assertion'], responseBody: ['access_token']);
 
+        // The address checks' lookups over HTTPS: a family's or a one-person
+        // company's domain names its person, and the answer repeats it.
+        foreach ($resolvers as $host) {
+            $rules[] = static::rule(host: '#^'.preg_quote($host, '#').'$#i', query: ['name'], responseBody: [static::WHOLE]);
+        }
+
         return $rules;
+    }
+
+    /**
+     * The hosts of the public resolvers the address checks may ask
+     * (campaigns.addresses.https_resolvers), whichever resolver is in use.
+     *
+     * @return list<string>
+     */
+    protected static function resolverHosts(): array
+    {
+        try {
+            $hosts = array_map(
+                fn (mixed $address): mixed => is_string($address) ? parse_url($address, PHP_URL_HOST) : null,
+                (array) config('campaigns.addresses.https_resolvers'),
+            );
+
+            return array_values(array_unique(array_filter($hosts, fn (mixed $host): bool => is_string($host) && $host !== '')));
+        } catch (Throwable) {
+            return [];
+        }
     }
 
     /**

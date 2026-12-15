@@ -54,9 +54,9 @@ class Stubs
      */
     public function has(string $version, Connection $connection): bool
     {
-        // By database too: an app that gives each tenant its own switches it
-        // under one connection name.
-        $key = implode('|', [$version, $connection->getName(), $connection->getDatabaseName()]);
+        // By database, schema and prefix too: an app that gives each tenant
+        // its own switches them under one connection name.
+        $key = implode('|', [$version, $connection->getName(), $connection->getDatabaseName(), $connection->getTablePrefix(), json_encode($connection->getConfig('search_path'))]);
         $answer = $this->answers[$key] ?? null;
 
         if ($answer === true || (is_float($answer) && microtime(true) - $answer < static::ASK_AGAIN)) {

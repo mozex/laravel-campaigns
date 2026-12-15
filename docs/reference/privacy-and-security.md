@@ -52,6 +52,7 @@ Error trackers record request paths, bodies, headers, outgoing requests and comm
 | the command line of `campaigns:import-provider-suppressions --email=...` | the address it looks up, which a tracker that records a command's arguments keeps |
 | the `Authorization` header | an MCP token or an OAuth bearer, and on outgoing requests to `gmailpostmastertools.googleapis.com`, the access token that reads Gmail's spam rate |
 | the body of outgoing requests to `oauth2.googleapis.com/token` (its `assertion` field), and its response's `access_token` field | a sign-in signed with the Google service account's key, and the token it buys, each good for an hour |
+| the `name` query of outgoing requests to `cloudflare-dns.com` and `dns.google` (or the resolvers you list in `addresses.https_resolvers`), and their answers | the domain the address checks look up, made only with `addresses.resolver` set to `https`: a family's or a one-person company's domain names its person |
 
 The package keeps addresses out of its own exception messages and reports, and never chains an HTTP client's exception whose message quotes a request URL. A database error is passed on with its SQLSTATE and without the SQL, whose values hold addresses and visitors' IP addresses. A deadlock while a list syncs or an import runs inside your own transaction reaches your app as a `DeadlockException` of its own with code 40001 and nothing chained, so Laravel still retries the transaction.
 

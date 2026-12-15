@@ -71,6 +71,16 @@ readonly class Address
     }
 
     /**
+     * The address as one number, kept beside what was read in it so that
+     * facts about another address are told from its own. Within 31 bits,
+     * since PostgreSQL's integers are signed.
+     */
+    public function checksum(): int
+    {
+        return crc32($this->email) & 0x7FFFFFFF;
+    }
+
+    /**
      * The one inbox every spelling of a Gmail address reaches, since Gmail
      * ignores the dots in a name and anything after a "+": the name without
      * either, at gmail.com. Null elsewhere, where a dot or a "+" may make

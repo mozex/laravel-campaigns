@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Mozex\Campaigns\Models;
 
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -112,20 +111,5 @@ class Domain extends Model
             'dead_at' => null,
             'check_after' => null,
         ]);
-    }
-
-    /**
-     * The domains due a lookup: never looked up, or past their time.
-     *
-     * @param  Builder<self>  $query
-     */
-    public function scopeDue(Builder $query): void
-    {
-        $query->where(fn (Builder $query): Builder => $query->whereNull('check_after')->orWhere('check_after', '<=', now()));
-    }
-
-    public function isDue(): bool
-    {
-        return $this->check_after === null || $this->check_after->lessThanOrEqualTo(now());
     }
 }

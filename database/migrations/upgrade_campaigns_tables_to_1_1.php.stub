@@ -69,11 +69,14 @@ return new class extends Migration
             // the one inbox every spelling of it reaches.
             $table->string('domain', 253)->nullable()->collation($binary)->index();
             $table->string('inbox', 254)->nullable()->collation($binary)->index();
-            // What the address checks read from the name alone, and the
-            // fingerprint of the rules they read it with.
+            // What the address checks read from the name alone, with the
+            // fingerprint of the rules they read it with and the checksum of
+            // the address they read: one that no longer matches is read
+            // again, whatever code changed the address.
             $table->string('address_state', 16)->nullable();
             $table->jsonb('address_reasons')->nullable();
             $table->unsignedInteger('address_rules')->nullable();
+            $table->unsignedInteger('address_checksum')->nullable();
             // The last column added, by which the package tells that all of
             // this ran (Support\Stubs): keep it last.
             $table->timestamp('address_checked_at')->nullable();

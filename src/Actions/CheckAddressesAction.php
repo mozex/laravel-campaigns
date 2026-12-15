@@ -31,8 +31,8 @@ use Mozex\Campaigns\Models\Subscription;
  * each one new, changed or read by other rules is read by the address
  * checks, and its row gets the domain and Gmail inbox it lacks. Every row
  * is held against its own address, so one changed by code that doesn't know
- * these columns (a query, a worker still on an older version) is read again
- * too. Then the domains due a lookup, in batches each behind a canary,
+ * these columns (a query, a model loaded before they were written, a worker
+ * still on an older version) is read again too. Then the domains due a lookup, in batches each behind a canary,
  * until the time runs out: what is left stays due. Then the marks the lists
  * give every domain, looked up now or not.
  *
@@ -120,7 +120,7 @@ class CheckAddressesAction
      */
     protected function subscribers(?CampaignList $list, ?int $subscriberId): Builder
     {
-        $query = Subscriber::query()->select(['id', 'email', 'domain', 'inbox', 'address_rules']);
+        $query = Subscriber::query()->select(['id', 'email', 'domain', 'inbox', 'address_rules', 'address_checksum']);
 
         if ($subscriberId !== null) {
             $query->whereKey($subscriberId);
@@ -160,7 +160,9 @@ class CheckAddressesAction
                     $people[$domain] = ($people[$domain] ?? 0) + 1;
                 }
 
-                if ($row->address_rules !== null && (int) $row->address_rules === $rules && $row->domain === $domain && $row->inbox === $inbox) {
+                if ($row->address_rules !== null && (int) $row->address_rules === $rules
+                    && $row->address_checksum !== null && (int) $row->address_checksum === $address->checksum()
+                    && $row->domain === $domain && $row->inbox === $inbox) {
                     continue;
                 }
 
@@ -176,6 +178,7 @@ class CheckAddressesAction
                         'address_state' => $read['state']->value,
                         'address_reasons' => json_encode($read['reasons']),
                         'address_rules' => $rules,
+                        'address_checksum' => $address->checksum(),
                         'address_checked_at' => now(),
                     ],
                 ];

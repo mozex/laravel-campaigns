@@ -37,7 +37,7 @@ class CheckAddressesCommand extends Command
 
     protected $description = 'Check which subscribers\' addresses can exist and whose domains take mail';
 
-    public function handle(CheckAddressesAction $check): int
+    public function handle(): int
     {
         $scheduled = (bool) $this->option('scheduled');
         $dryRun = ! $this->option('force');
@@ -80,7 +80,9 @@ class CheckAddressesCommand extends Command
         }
 
         try {
-            $result = DatabaseErrors::scrubbed('the address check', fn (): CheckResult => $check->execute(
+            // Built here rather than handed to handle(), so a resolver the
+            // config can't name is refused in words like any other setting.
+            $result = DatabaseErrors::scrubbed('the address check', fn (): CheckResult => app(CheckAddressesAction::class)->execute(
                 write: ! $dryRun,
                 list: $list,
                 subscriberId: $id === null ? null : (int) $id,
