@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Actions;
 
+use Mozex\Campaigns\Addresses\Address;
+use Mozex\Campaigns\Addresses\GmailInboxes;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Enums\ConsentAction;
 use Mozex\Campaigns\Enums\MessageStatus;
@@ -23,6 +25,10 @@ use Mozex\Campaigns\Support\Rows;
  * address it belongs to. Mail already frozen for the old address in a
  * running campaign is skipped.
  *
+ * An opt-out that stops them through another spelling of their Gmail inbox
+ * is theirs as well, so it is written on their own row first: the new
+ * address would otherwise be mailed with no consent since.
+ *
  * When the old row holds nothing that must stay with the old address, the
  * address simply changes. Otherwise the person moves to the row of the new
  * address, a new one or one that exists already, where the stricter of the
@@ -40,7 +46,7 @@ class ChangeEmailAction
         'unsubscribed' => 2,
     ];
 
-    public function __construct(protected ForgetSubscriberAction $forget) {}
+    public function __construct(protected ForgetSubscriberAction $forget, protected OptOutAction $optOut) {}
 
     /**
      * Returns the row that now holds the person.
@@ -76,6 +82,8 @@ class ChangeEmailAction
                 ->where('subscriber_id', $subscriber->id)
                 ->where('status', MessageStatus::Pending)
                 ->update(['status' => MessageStatus::Skipped, 'updated_at' => now()]);
+
+            $this->takeInboxOptOut($subscriber, $address, $context);
 
             if ($existing === null && ! $subscriber->isSuppressed()) {
                 // Soft bounces are the old address's, like a block: the new
@@ -120,6 +128,21 @@ class ChangeEmailAction
 
             return $target;
         });
+    }
+
+    /**
+     * Opts the person's own row out when another of their inbox is and the
+     * new address leaves that inbox. A block stays behind with its address.
+     */
+    protected function takeInboxOptOut(Subscriber $subscriber, string $address, ConsentContext $context): void
+    {
+        if ($subscriber->opted_out_at !== null
+            || GmailInboxes::known() && Address::parse($address)->inbox() === $subscriber->inbox
+            || ! GmailInboxes::suppression($subscriber)['opted_out']) {
+            return;
+        }
+
+        $this->optOut->execute($subscriber, new ConsentContext($context->source, meta: ['shared_inbox' => true]));
     }
 
     /**

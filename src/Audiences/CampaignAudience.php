@@ -119,7 +119,7 @@ class CampaignAudience
      */
     public function each(Closure $callback, int $chunk = 500, ?Risks $risks = null): int
     {
-        $count = 0;
+        $count = $last = 0;
         // As the database gave it: through the model, each fact would be
         // cast before the risk reads it.
         $row = fn (Subscriber $subscriber): object => (object) $subscriber->getAttributes();
@@ -131,10 +131,17 @@ class CampaignAudience
                 ->select(['id', 'subscriber_id', 'list_id'])
                 ->whereIn('list_id', $this->listIds)
                 ->where('status', SubscriptionStatus::Subscribed)])
-            ->chunkById($chunk, function (Collection $subscribers) use ($callback, $risks, $row, $isFirst, &$count): void {
+            ->chunkById($chunk, function (Collection $subscribers) use ($callback, $risks, $row, $isFirst, &$count, &$last): void {
                 $risks?->load($subscribers->map($row));
 
                 foreach ($subscribers as $subscriber) {
+                    // Whatever an audience's own conditions make of the
+                    // query, nobody is mailed twice (Subqueries).
+                    if ($subscriber->id === $last) {
+                        continue;
+                    }
+
+                    $last = $subscriber->id;
                     $lists = $subscriber->subscriptions->map(fn (Subscription $subscription): int => $subscription->list_id)->sort()->values()->all();
 
                     // Taken off the lists between reading the chunk and its
@@ -297,6 +304,7 @@ class CampaignAudience
         $tierOf = Engagement::rowTiers();
         $leavesOut = Verdicts::leavesOut();
         $isFirst = GmailInboxes::firstOf();
+        $last = 0;
 
         $forecaster = new Forecaster(
             $rates,
@@ -306,11 +314,17 @@ class CampaignAudience
             $drivers->readsBack($drivers->getDefaultDriver()),
         );
 
-        $this->targeted()->notStopped()->toBase()->select([...static::COLUMNS, ...static::inboxColumn(), ...$risks->columns()])->chunkById(static::ROW_CHUNK, function (Collection $rows) use ($forecaster, $risks, $tierOf, $leavesOut, $isFirst, $each, $chunk, &$leftOut): mixed {
+        $this->targeted()->notStopped()->toBase()->select([...static::COLUMNS, ...static::inboxColumn(), ...$risks->columns()])->chunkById(static::ROW_CHUNK, function (Collection $rows) use ($forecaster, $risks, $tierOf, $leavesOut, $isFirst, $each, $chunk, &$leftOut, &$last): mixed {
             $risks->load($rows);
             $ids = [];
 
             foreach ($rows as $row) {
+                // As each() has it.
+                if ((int) $row->id === $last) {
+                    continue;
+                }
+
+                $last = (int) $row->id;
                 $risk = $risks->of($row);
 
                 if ($leavesOut && $risk->verdict === AddressVerdict::Undeliverable) {

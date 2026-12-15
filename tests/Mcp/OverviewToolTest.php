@@ -381,6 +381,7 @@ it('says what is switched off or missing, and what a driver without each ability
 
 it('says what keeps the address checks from running, one thing at a time', function (): void {
     sendFromExample();
+    config()->set('campaigns.alert_address', 'alerts@example.com');
     $read = fn (): array => structuredContent(agent(Rights::Read)->tool(OverviewTool::class)->assertOk()->assertHasNoErrors());
     $notes = fn (array $overview): array => array_values(array_filter($overview['sending']['notes'], fn (string $note): bool => str_contains($note, 'address check')));
 

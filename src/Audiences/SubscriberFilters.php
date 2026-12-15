@@ -17,6 +17,7 @@ use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Support\Engagement;
 use Mozex\Campaigns\Support\Keys;
+use Mozex\Campaigns\Support\Subqueries;
 use Throwable;
 
 /**
@@ -321,13 +322,13 @@ readonly class SubscriberFilters
                     : $message->whereNotNull('clicked_at')->whereHas('events', fn (Builder $event): Builder => static::whereClickOn($event, $links)),
                 'not_clicked' => fn (Builder $message): Builder => $links === []
                     ? $message->whereIn('status', $received)->whereNull('clicked_at')
-                    : $message->whereIn('status', $received)->whereDoesntHave('events', fn (Builder $event): Builder => static::whereClickOn($event, $links)),
+                    : Subqueries::doesntHave($message->whereIn('status', $received), 'events', fn (Builder $event): Builder => static::whereClickOn($event, $links)),
             };
 
             $ofCampaign = fn (Builder $message): Builder => $constrain($message->where('campaign_id', $campaign->id));
 
             $outcome === 'not_received'
-                ? $query->whereDoesntHave('messages', $ofCampaign)
+                ? Subqueries::doesntHave($query, 'messages', $ofCampaign)
                 : $query->whereHas('messages', $ofCampaign);
         }
     }
@@ -337,9 +338,9 @@ readonly class SubscriberFilters
      * (its first minute) may still turn out to be a scanner's, so it doesn't
      * count.
      *
-     * @param  Builder<Model>  $event  the messages' provider events
+     * @param  Builder<covariant Model>  $event  the messages' provider events
      * @param  list<string>  $addresses
-     * @return Builder<Model>
+     * @return Builder<covariant Model>
      */
     protected static function whereClickOn(Builder $event, array $addresses): Builder
     {

@@ -3,8 +3,10 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Mozex\Campaigns\Actions\ChangeEmailAction;
 use Mozex\Campaigns\Actions\ConfirmSubscriptionAction;
 use Mozex\Campaigns\Actions\OptInAction;
 use Mozex\Campaigns\Actions\OptOutAction;
@@ -12,6 +14,7 @@ use Mozex\Campaigns\Actions\PumpCampaignsAction;
 use Mozex\Campaigns\Actions\SendConfirmationAction;
 use Mozex\Campaigns\Actions\SubscribeAction;
 use Mozex\Campaigns\Addresses\GmailInboxes;
+use Mozex\Campaigns\DatabaseFailedException;
 use Mozex\Campaigns\Enums\BlockReason;
 use Mozex\Campaigns\Enums\ConsentAction;
 use Mozex\Campaigns\Enums\ConsentBasis;
@@ -145,6 +148,31 @@ describe('a new consent', function (): void {
             ->and(app(OptInAction::class)->execute($alone, new ConsentContext('settings', accepted: true)))->toBeFalse();
     });
 
+    it('tries again when another opt-in of the inbox meets it over rows both opted out', function (Closure $optIn): void {
+        $list = CampaignList::factory()->create();
+        $person = subscriberOn([$list], ['email' => 'ann.lee@gmail.com', 'opted_out_at' => now()]);
+        $other = subscriberOn([$list], ['email' => 'annlee@gmail.com', 'opted_out_at' => now()]);
+        $met = 0;
+        DB::beforeExecuting(function (string $query, array $bindings) use (&$met, $other): void {
+            if ($met === 0 && str_starts_with($query, 'update "campaign_subscribers" set "opted_out_at"') && in_array($other->id, $bindings, true)) {
+                $met++;
+
+                throw new QueryException('testing', $query, $bindings, new PDOException('Deadlock found when trying to get lock'));
+            }
+        });
+
+        $optIn($person, $list);
+
+        expect($met)->toBe(1)
+            ->and($person->refresh()->opted_out_at)->toBeNull()
+            ->and($other->refresh()->opted_out_at)->toBeNull()
+            ->and(ConsentRecord::query()->where('action', ConsentAction::OptIn)->count())->toBe(2);
+    })->with([
+        'the switch' => [fn (Subscriber $person) => app(OptInAction::class)->execute($person, new ConsentContext('settings', accepted: true))],
+        'a sign-up' => [fn (Subscriber $person, CampaignList $list) => app(SubscribeAction::class)->execute($person, $list, new ConsentContext('newsletter', accepted: true))],
+        'a confirmation' => [fn (Subscriber $person) => app(ConfirmSubscriptionAction::class)->execute(Subscription::factory()->for($person)->for(CampaignList::factory()->doubleOptIn()->create(), 'list')->pending()->create(), new ConsentContext(ConfirmSubscriptionAction::PAGE))],
+    ]);
+
     it('waits on no row another sign-up of the inbox holds', function (): void {
         useDatabase('mysql');
         config()->set('database.connections.other', config('database.connections.mysql'));
@@ -225,6 +253,64 @@ describe('a sign-up whose address nobody has proved', function (): void {
 
         expect($optedOut->refresh()->opted_out_at)->toBeNull();
     });
+});
+
+describe('a change of address', function (): void {
+    it('takes an opt-out of another address of the inbox with the person', function (string $driver, ?string $existing): void {
+        useDatabase($driver);
+        $list = CampaignList::factory()->create();
+        $person = subscriberOn([$list], ['email' => 'annlee@gmail.com', 'name' => 'Ann']);
+        Subscriber::factory()->optedOut()->create(['email' => 'ann.lee@gmail.com']);
+        $existing === null || Subscriber::factory()->create(['email' => $existing, 'name' => null]);
+
+        $moved = app(ChangeEmailAction::class)->execute($person, 'ann@company.io', new ConsentContext('settings'));
+
+        expect($moved->refresh())->email->toBe('ann@company.io')->name->toBe('Ann')->opted_out_at->not->toBeNull()
+            ->and($moved->isMailable())->toBeFalse()
+            ->and(ConsentRecord::query()->where('subscriber_id', $moved->id)->where('action', ConsentAction::OptOut)->sole())
+            ->source->toBe('settings')->meta->toBe(['shared_inbox' => true]);
+
+        // Their own new consent, for the address they hold now.
+        app(OptInAction::class)->execute($moved, new ConsentContext('settings', accepted: true));
+        expect($moved->refresh()->isMailable())->toBeTrue();
+    })->with('databases')->with(['a new address' => null, 'one that has a row' => 'ann@company.io']);
+
+    it('leaves a block of another address behind, and changes nothing within the inbox', function (): void {
+        $list = CampaignList::factory()->create();
+        $blocked = subscriberOn([$list], ['email' => 'annlee@gmail.com']);
+        Subscriber::factory()->blocked(BlockReason::HardBounce)->create(['email' => 'ann.lee@gmail.com']);
+        $within = subscriberOn([$list], ['email' => 'boblee@gmail.com']);
+        Subscriber::factory()->optedOut()->create(['email' => 'bob.lee@gmail.com']);
+
+        expect(app(ChangeEmailAction::class)->execute($blocked, 'ann@company.io', new ConsentContext('settings'))->refresh()->isMailable())->toBeTrue()
+            ->and(app(ChangeEmailAction::class)->execute($within, 'boblee+new@gmail.com', new ConsentContext('settings'))->refresh())
+            ->opted_out_at->toBeNull()->isMailable()->toBeFalse()
+            ->and(ConsentRecord::query()->where('action', ConsentAction::OptOut)->count())->toBe(0);
+    });
+
+    it('changes as before in an app that hasn\'t run the 1.1 migration', function (): void {
+        withoutAddressStub();
+        $person = Subscriber::query()->create(['email' => 'annlee@gmail.com']);
+        Subscriber::query()->create(['email' => 'ann.lee@gmail.com', 'opted_out_at' => now()]);
+
+        expect(app(ChangeEmailAction::class)->execute($person->refresh(), 'ann@company.io', new ConsentContext('settings'))->refresh()->opted_out_at)->toBeNull();
+    });
+});
+
+it('names nobody in an error while it reads who shares an inbox', function (): void {
+    $person = Subscriber::factory()->create(['email' => 'annlee@gmail.com']);
+    Subscriber::query()->whereKey($person->id)->toBase()->update(['address_checked_at' => null]);
+    DB::beforeExecuting(function (string $query, array $bindings): void {
+        if (in_array('annlee@gmail.com', $bindings, true)) {
+            throw new QueryException('testing', $query, $bindings, new PDOException('The connection was lost.'));
+        }
+    });
+    $unnamed = function (DatabaseFailedException $exception): void {
+        expect($exception->getMessage())->toContain('who shares a Gmail inbox')->not->toContain('annlee')->and($exception->getPrevious())->toBeNull();
+    };
+
+    expect(fn () => $person->isMailable())->toThrow($unnamed)
+        ->and(fn () => GmailInboxes::suppression($person))->toThrow($unnamed);
 });
 
 it('mails no confirmation to an inbox blocked under another address, and still one that opted out', function (): void {

@@ -8,7 +8,9 @@ use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Mozex\Campaigns\Models\Subscriber;
+use Mozex\Campaigns\Support\DatabaseErrors;
 use Mozex\Campaigns\Support\Stubs;
+use Mozex\Campaigns\Support\Subqueries;
 
 /**
  * The one mailbox several rows reach: Gmail ignores the dots in a name and
@@ -32,6 +34,13 @@ class GmailInboxes
     protected const CHUNK = 500;
 
     /**
+     * What a database error names. The queries about a few people are asked
+     * by pages, jobs and an app's own code, and bind those people's
+     * addresses, so they never throw them on.
+     */
+    protected const READING = 'reading who shares a Gmail inbox';
+
+    /**
      * Whether the rows hold inboxes: an app that hasn't run the 1.1
      * migration has none, and mails everyone as it did.
      */
@@ -41,29 +50,27 @@ class GmailInboxes
     }
 
     /**
-     * Keeps the subscribers whose inbox is stopped or, given false, those
-     * whose isn't, their own row's opt-out or block counting too.
+     * Keeps the subscribers whose inbox no row stops, their own row's
+     * opt-out or block counting too.
      *
      * @template TBuilder of Builder<Subscriber>
      *
      * @param  TBuilder  $query
      * @return TBuilder
      */
-    public static function whereStopped(Builder $query, bool $stopped = true): Builder
+    public static function whereNotStopped(Builder $query): Builder
     {
-        if (! static::known()) {
-            return $stopped ? $query->whereRaw('1 = 0') : $query;
-        }
-
-        // Under a name of its own, since the query around it reads the same
-        // table. A row with no inbox equals none, so it is never stopped.
-        return $query->whereExists(fn (QueryBuilder $sharing): QueryBuilder => $sharing
-            ->selectRaw('1')
-            ->from('campaign_subscribers', 'sharing')
-            ->whereColumn('sharing.inbox', $query->qualifyColumn('inbox'))
-            ->where(fn (QueryBuilder $sharing): QueryBuilder => $sharing
-                ->whereNotNull('sharing.opted_out_at')
-                ->orWhereNotNull('sharing.blocked_at')), not: ! $stopped);
+        // The rows sharing it go by a name of their own, since the query
+        // around reads the same table. A row with no inbox equals none, so
+        // it is never stopped.
+        return static::known()
+            ? Subqueries::none($query, $query->getQuery()->newQuery()
+                ->from('campaign_subscribers', 'sharing')
+                ->whereColumn('sharing.inbox', $query->qualifyColumn('inbox'))
+                ->where(fn (QueryBuilder $sharing): QueryBuilder => $sharing
+                    ->whereNotNull('sharing.opted_out_at')
+                    ->orWhereNotNull('sharing.blocked_at')))
+            : $query;
     }
 
     /**
@@ -89,7 +96,7 @@ class GmailInboxes
         }
 
         foreach (array_chunk(array_keys($inboxes), static::CHUNK) as $chunk) {
-            foreach (static::suppressed($chunk)->get(['id', 'inbox']) as $row) {
+            foreach (DatabaseErrors::scrubbed(static::READING, fn () => static::suppressed($chunk)->get(['id', 'inbox'])) as $row) {
                 foreach ($inboxes[$row->inbox] ?? [] as $id) {
                     if ($id !== (int) $row->id) {
                         $stopped[$id] = true;
@@ -113,7 +120,7 @@ class GmailInboxes
         $optedOut = $subscriber->opted_out_at !== null;
 
         if (static::known() && $subscriber->inbox !== null) {
-            foreach (static::suppressed([$subscriber->inbox])->get(['opted_out_at', 'blocked_at']) as $row) {
+            foreach (DatabaseErrors::scrubbed(static::READING, fn () => static::suppressed([$subscriber->inbox])->get(['opted_out_at', 'blocked_at'])) as $row) {
                 $blocked = $blocked || $row->blocked_at !== null;
                 $optedOut = $optedOut || $row->opted_out_at !== null;
             }

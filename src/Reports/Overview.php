@@ -306,7 +306,7 @@ class Overview
         }
 
         if (Settings::value('alert_address') === null) {
-            $notes[] = 'No alert address is set (update_settings, or campaigns.alert_address in the config), so nobody is mailed when the stop-loss pauses a campaign or its domain, a campaign gets its first spam report, or the queue stalls.'.Docs::see(Docs::EVENTS);
+            $notes[] = 'No alert address is set (update_settings, or campaigns.alert_address in the config), so nobody is mailed when the stop-loss pauses a campaign or its domain, a campaign gets its first spam report, the queue stalls, or an address check finds many people no mail can reach.'.Docs::see(Docs::EVENTS);
         }
 
         if (CampaignsServer::houseRulesLeftOut()) {

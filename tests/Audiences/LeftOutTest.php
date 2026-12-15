@@ -2,10 +2,14 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\JoinClause;
+use Illuminate\Support\Facades\DB;
 use Mozex\Campaigns\Actions\StartCampaignAction;
 use Mozex\Campaigns\Addresses\AddressScope;
 use Mozex\Campaigns\Addresses\GmailInboxes;
 use Mozex\Campaigns\Addresses\Verdicts;
+use Mozex\Campaigns\Audiences\AudienceDefinition;
 use Mozex\Campaigns\Audiences\CampaignAudience;
 use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\CampaignStatus;
@@ -16,6 +20,7 @@ use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Revision;
 use Mozex\Campaigns\Models\Subscriber;
+use Mozex\Campaigns\Models\Subscription;
 use Mozex\Campaigns\Reports\ListSummary;
 use Mozex\Campaigns\Reports\SubscriberSummary;
 
@@ -106,6 +111,74 @@ it('mails the people the preview, the list, the freeze and each person\'s own an
     }
 })->with('databases')->with(['left out' => true, 'mailed' => false]);
 
+it('mails someone on two of its lists once, however large they are', function (string $driver): void {
+    useDatabase($driver);
+    [$news, $offers] = CampaignList::factory()->count(2)->create();
+    $now = now()->format('Y-m-d H:i:s');
+
+    // The shape that MySQL, once its statistics show it, reads the lists
+    // another way for: thousands of people, one in five on both lists, some
+    // opted out, some on dead domains among hundreds.
+    foreach (array_chunk(range(1, 20_000), 2_000) as $chunk) {
+        Subscriber::query()->toBase()->insert(array_map(function (int $i) use ($now): array {
+            $domain = $i % 10 < 6 ? 'gmail.com' : 'host'.($i % 500).'.io';
+
+            return [
+                'email' => "person{$i}@{$domain}",
+                'domain' => $domain,
+                'inbox' => $domain === 'gmail.com' ? "person{$i}@gmail.com" : null,
+                'opted_out_at' => $i % 10 === 0 ? $now : null,
+                'address_checked_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }, $chunk));
+    }
+
+    $ids = Subscriber::query()->orderBy('id')->pluck('id');
+    $on = fn (CampaignList $list, int $id): array => ['list_id' => $list->id, 'subscriber_id' => $id, 'status' => 'subscribed', 'basis' => 'consent', 'source' => 'form', 'created_at' => $now, 'updated_at' => $now];
+
+    foreach ($ids->chunk(2_000) as $chunk) {
+        Subscription::query()->toBase()->insert([...$chunk->map(fn (int $id): array => $on($news, $id)), ...$chunk->filter(fn (int $id): bool => $id % 5 === 0)->map(fn (int $id): array => $on($offers, $id))]);
+    }
+
+    Domain::query()->toBase()->insert(array_map(fn (int $i): array => ['domain' => "host{$i}.io", 'state' => $i < 10 ? 'dead' : 'mail', 'created_at' => $now, 'updated_at' => $now], range(0, 499)));
+    DB::statement($driver === 'mysql' ? 'analyze table campaign_subscribers, campaign_domains, campaign_list_subscriptions' : 'analyze');
+    $earlier = Campaign::factory()->count(2)->create();
+
+    foreach ([null, ['filters' => ['campaigns' => $earlier->map(fn (Campaign $campaign): array => ['campaign' => $campaign->key, 'outcome' => 'not_received'])->all()]]] as $audience) {
+        $audience = new CampaignAudience([$news->id, $offers->id], AudienceDefinition::fromStored($audience));
+
+        // 2,000 opted out, 160 on dead domains.
+        expect($audience->recipients()->count())->toBe(17_840)
+            ->and($audience->targeted()->count())->toBe(20_000)
+            ->and($audience->preview()->recipients)->toBe(17_840);
+
+        foreach ([AddressVerdict::Unknown, AddressVerdict::Risky, AddressVerdict::Proven] as $verdict) {
+            expect(Verdicts::where($audience->recipients(), $verdict)->count())->toBe($verdict === AddressVerdict::Unknown ? 17_840 : 0);
+        }
+    }
+})->with('databases');
+
+it('mails nobody twice whatever an audience of the app makes of the query', function (): void {
+    $list = CampaignList::factory()->create();
+    subscriberOn([$list], ['email' => 'ann@example.com']);
+    subscriberOn([$list], ['email' => 'bob@example.com']);
+    $audience = new class([$list->id], AudienceDefinition::fromStored(null)) extends CampaignAudience
+    {
+        public function targeted(): Builder
+        {
+            $query = parent::targeted();
+
+            return $query->join(DB::raw('(select 1 as twice union all select 2) as twice'), fn (JoinClause $join) => $join->whereRaw('1 = 1'));
+        }
+    };
+
+    expect($audience->recipients()->count())->toBe(4)
+        ->and($audience->preview()->recipients)->toBe(2)
+        ->and($audience->each(fn () => null))->toBe(2);
+});
+
 it('tells the undeliverable from everyone else the same way in both queries', function (string $driver): void {
     useDatabase($driver);
     crowd(5);
@@ -117,7 +190,8 @@ it('tells the undeliverable from everyone else the same way in both queries', fu
     expect($undeliverable)->not->toBeEmpty()
         ->and($rest)->toBe($ids(Subscriber::query()->whereKeyNot($undeliverable)))
         ->and(Subscriber::query()->orderBy('id')->get()->filter(fn (Subscriber $person): bool => Verdicts::isUndeliverable($person))->pluck('id')->values()->all())->toBe($undeliverable)
-        ->and(array_merge($ids(GmailInboxes::whereStopped(Subscriber::query())), $ids(GmailInboxes::whereStopped(Subscriber::query(), false))))->toHaveCount(200);
+        ->and($ids(GmailInboxes::whereNotStopped(Subscriber::query())))->toBe(Subscriber::query()->orderBy('id')->get()
+        ->filter(fn (Subscriber $person): bool => ! in_array(true, GmailInboxes::suppression($person), true) || ($person->inbox === null))->pluck('id')->values()->all());
 })->with('databases');
 
 it('leaves nobody out before a check, nor in an app that hasn\'t run the 1.1 migration', function (string $driver): void {

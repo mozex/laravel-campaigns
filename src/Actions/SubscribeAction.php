@@ -51,7 +51,7 @@ class SubscribeAction
             }
 
             return $subscription;
-        });
+        }, OptInAction::ATTEMPTS);
     }
 
     /**

@@ -165,11 +165,12 @@ return [
     /*
      * Who is told, through the app's default mailer, when a campaign pauses
      * itself, gets its first spam report, or has emails waiting on a queue
-     * no worker takes (at most once every six hours), and of every change
-     * to the settings or the house rules through the campaigns server. It is
-     * one of the settings that can be stored there (update_settings), over
-     * this value; so are mail.reply_to, the pace, the sunset limits and the
-     * stop-loss. Default: nobody.
+     * no worker takes (at most once every six hours), when an address check
+     * finds many people no mail can reach, and of every change to the
+     * settings or the house rules through the campaigns server. It is one of
+     * the settings that can be stored there (update_settings), over this
+     * value; so are mail.reply_to, the pace, the sunset limits, the
+     * stop-loss and addresses.leave_out_undeliverable. Default: nobody.
      */
     'alert_address' => env('CAMPAIGNS_ALERT_ADDRESS'),
 

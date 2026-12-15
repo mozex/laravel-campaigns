@@ -70,6 +70,6 @@ class ConfirmSubscriptionAction
             }
 
             return true;
-        });
+        }, OptInAction::ATTEMPTS);
     }
 }

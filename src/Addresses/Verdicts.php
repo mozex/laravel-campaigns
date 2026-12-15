@@ -16,6 +16,7 @@ use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Support\Engagement;
 use Mozex\Campaigns\Support\Settings;
 use Mozex\Campaigns\Support\Stubs;
+use Mozex\Campaigns\Support\Subqueries;
 
 /**
  * The verdict on an address, defined once for rows in hand and once for a
@@ -302,7 +303,7 @@ class Verdicts
             return $query->where(fn (Builder $query): Builder => static::failsByItself($query)->orWhereExists(static::onDomain(static::DEAD)));
         }
 
-        $query->whereNotExists(static::onDomain(static::DEAD))->where(fn (Builder $query): Builder => static::notFailingByItself($query));
+        Subqueries::none($query, static::onDomain(static::DEAD))->where(fn (Builder $query): Builder => static::notFailingByItself($query));
 
         if ($verdict === AddressVerdict::Proven) {
             return static::proven($query);
@@ -323,8 +324,8 @@ class Verdicts
         // A state is compared with its absence said apart, since NULL is
         // neither equal nor unequal to anything.
         $query->where(fn (Builder $query): Builder => $query->whereNull($state)->orWhere($state, AddressState::Pass))
-            ->where(fn (Builder $query): Builder => static::notFailedSince($query))
-            ->whereNotExists(static::onDomain([...static::DEAD, ...static::DOUBTFUL], marked: true));
+            ->where(fn (Builder $query): Builder => static::notFailedSince($query));
+        Subqueries::none($query, static::onDomain([...static::DEAD, ...static::DOUBTFUL], marked: true));
 
         return $verdict === AddressVerdict::Likely
             ? $query->whereNotNull($query->qualifyColumn('real_person_at'))
@@ -359,9 +360,7 @@ class Verdicts
     }
 
     /**
-     * Keeps everyone where() doesn't find undeliverable, each condition on
-     * its own rather than one around the others, so the databases can read
-     * the dead domains once instead of once for every person.
+     * Keeps everyone where() doesn't find undeliverable.
      *
      * @template TBuilder of Builder<Subscriber>
      *
@@ -376,9 +375,10 @@ class Verdicts
 
         $checked = $query->qualifyColumn('address_checked_at');
 
-        return $query
-            ->where(fn (Builder $query): Builder => static::notFailingByItself($query)->orWhereNull($checked))
-            ->whereNotExists(static::onDomain(static::DEAD)->whereNotNull($checked));
+        return Subqueries::none(
+            $query->where(fn (Builder $query): Builder => static::notFailingByItself($query)->orWhereNull($checked)),
+            static::onDomain(static::DEAD)->whereNotNull($checked),
+        );
     }
 
     /**
@@ -456,7 +456,7 @@ class Verdicts
                         ->where($proven, '>=', $since)
                         ->when(
                             $others,
-                            fn (Builder $query): Builder => $query->whereNotExists(static::ofProviders(static::namedApart($providers))),
+                            fn (Builder $query): Builder => Subqueries::none($query, static::ofProviders(static::namedApart($providers))),
                             fn (Builder $query): Builder => $query->whereExists(static::ofProviders($providers)),
                         ));
                 }

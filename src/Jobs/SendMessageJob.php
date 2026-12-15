@@ -30,9 +30,11 @@ use Mozex\Campaigns\Sending\Feedback;
 use Mozex\Campaigns\Sending\MessageComposer;
 use Mozex\Campaigns\Sending\SendFailed;
 use Mozex\Campaigns\Sending\SendReceipt;
+use Mozex\Campaigns\Support\DatabaseErrors;
 use Mozex\Campaigns\Support\Settings;
 use Mozex\Campaigns\Support\Stubs;
 use Mozex\Campaigns\Support\Token;
+use PDOException;
 use Throwable;
 
 /**
@@ -114,10 +116,10 @@ class SendMessageJob implements ShouldQueue
             $sendable = $message !== null && $this->mayStillBeSent($message);
         } catch (Throwable $exception) {
             // Nothing went: without this the failed job would leave it
-            // unknown, never sent.
+            // unknown, never sent. The queries name the person's domain.
             $this->backToPending(MessageStatus::Sending);
 
-            throw $exception;
+            throw $exception instanceof PDOException ? DatabaseErrors::scrub('checking who an email goes to', $exception) : $exception;
         }
 
         if ($message === null) {

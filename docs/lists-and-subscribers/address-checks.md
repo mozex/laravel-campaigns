@@ -65,7 +65,7 @@ Gmail ignores the dots in a name and anything after a `+`, so `jane.doe@gmail.co
 - A campaign that would reach several of those addresses mails one of them, the subscriber you've had the longest.
 - An opt-out or a block on any of them stops them all. Mail to the other spelling would look to that person like an unsubscribe you ignored.
 
-The person's own new consent lifts the opt-out from every address of the inbox, with a consent record on each: a ticked sign-up box, a confirmed double opt-in, or "Subscribe again" on an email's page. A sign-up whose address isn't confirmed yet lifts nothing until it is, since anyone can type another spelling of somebody's address. A block stays until you lift it.
+The person's own new consent lifts the opt-out from every address of the inbox, with a consent record on each: a ticked sign-up box, a confirmed double opt-in, or "Subscribe again" on an email's page. A sign-up whose address isn't confirmed yet lifts nothing until it is, since anyone can type another spelling of somebody's address. A block stays until you lift it. Someone another address opted out who then moves to an address outside that inbox stays opted out there.
 
 `preview_audience` counts these people in `dropped.shared_inbox`, and `get_subscriber` says `inbox_stopped` for someone another address stops. There's no switch for either rule. Addresses you had before 1.1 join in once the first run has read them.
 

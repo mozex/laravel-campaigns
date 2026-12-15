@@ -45,7 +45,7 @@ class Schemas
      * A campaign's audience within its lists, as update_campaign and
      * preview_audience take it.
      */
-    public const AUDIENCE = 'Who it goes to within its lists; every part given narrows (AND), and with none it goes to everyone subscribed on them: audience ({"name": a named audience from list_audiences, "parameters": {...}}), saved_audience (a key), filters (the built-in filters: '.self::FILTERS.'), subscribers (ids) and emails (addresses), one set of people, and records ({"<dynamic list key>": [app record ids]}). Each names at most 10,000. Opted-out, blocked, sunset and undeliverable people are never mailed whatever it says. For example, with lists: {"lists": ["news"], "audience": {"audience": {"name": "customers"}}}.';
+    public const AUDIENCE = 'Who it goes to within its lists; every part given narrows (AND), and with none it goes to everyone subscribed on them: audience ({"name": a named audience from list_audiences, "parameters": {...}}), saved_audience (a key), filters (the built-in filters: '.self::FILTERS.'), subscribers (ids) and emails (addresses), one set of people, and records ({"<dynamic list key>": [app record ids]}). Each names at most 10,000. Opted-out, blocked and sunset people are never mailed whatever it says, nor the undeliverable while campaigns leave them out. For example, with lists: {"lists": ["news"], "audience": {"audience": {"name": "customers"}}}.';
 
     /**
      * What a list's is_default says, wherever a list is answered.

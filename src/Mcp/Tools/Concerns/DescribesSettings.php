@@ -40,7 +40,7 @@ trait DescribesSettings
         'engagement.sunset_months' => 'Months a silent person is mailed before their sunset, 1 to 1,200; null for never by time.',
         'engagement.sunset_emails' => 'Campaign emails a silent person may ignore before their sunset, 1 to 1,000; null for never by ignored emails.',
         'addresses.leave_out_undeliverable' => 'Whether campaigns leave out the people no mail can reach (the verdict undeliverable); false mails them like the rest.',
-        'alert_address' => 'Who is mailed when the stop-loss pauses a campaign, at a first spam report, or when the queue stalls. It can\'t be cleared.',
+        'alert_address' => 'Who is mailed when the stop-loss pauses a campaign, at a first spam report, when the queue stalls, or when an address check finds many people no mail can reach. It can\'t be cleared.',
         'mail.reply_to' => 'Where replies to campaigns created from now on go; null for the From address.',
         'stop_loss.early_until' => 'The sends the early bounce limits cover.',
         'stop_loss.early_hard_bounces' => 'Hard bounces that pause a campaign within early_until.',

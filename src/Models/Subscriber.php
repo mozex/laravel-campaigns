@@ -240,7 +240,7 @@ class Subscriber extends Model
             Verdicts::whereNotUndeliverable($query);
         }
 
-        GmailInboxes::whereStopped($query, false);
+        GmailInboxes::whereNotStopped($query);
     }
 
     /**

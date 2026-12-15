@@ -39,6 +39,12 @@ class OptInAction
     public const UNPROVEN = 'address_unproven';
 
     /**
+     * Tries at an opt-in another one of the same inbox got in the way of,
+     * for the actions that clear an opt-out in a transaction of their own.
+     */
+    public const ATTEMPTS = 3;
+
+    /**
      * Returns false when neither the person's row nor another of their
      * inbox was opted out.
      *
@@ -57,7 +63,7 @@ class OptInAction
             $cleared = $this->clear($subscriber, $context, $basis);
 
             return (($context->meta[static::UNPROVEN] ?? false) !== true && $this->clearInbox($subscriber, $context, $basis)) || $cleared;
-        });
+        }, static::ATTEMPTS);
     }
 
     /**
@@ -110,8 +116,10 @@ class OptInAction
 
     /**
      * Found by a plain read and cleared one by one by id: an update or a
-     * locking read by inbox would wait on the rows a freeze holds, and two
-     * sign-ups of one inbox would wait on each other.
+     * locking read by inbox would wait on every row of it another sign-up
+     * or a freeze holds, opted out or not. Two people's opt-ins can still
+     * meet over two rows both opted out, and the database ends one of them,
+     * which is tried again (ATTEMPTS).
      */
     protected function clearInbox(Subscriber $subscriber, ConsentContext $context, ConsentBasis $basis, ?CarbonInterface $before = null): bool
     {

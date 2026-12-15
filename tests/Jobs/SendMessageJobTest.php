@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Mozex\Campaigns\Actions\PumpCampaignsAction;
+use Mozex\Campaigns\DatabaseFailedException;
 use Mozex\Campaigns\Enums\BlockReason;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\DeliveryFailure;
@@ -356,15 +357,19 @@ it('puts a message back when asking who may still be mailed fails, since nothing
     [$job] = claimedJobs();
     Subscriber::query()->toBase()->update(['address_checked_at' => now()]);
     $failing = true;
-    DB::beforeExecuting(function (string $query) use (&$failing, $reading): void {
+    DB::beforeExecuting(function (string $query, array $bindings) use (&$failing, $reading): void {
         if ($failing && str_starts_with($query, $reading)) {
             $failing = false;
 
-            throw new RuntimeException('The connection was lost.');
+            throw new QueryException('testing', $query, $bindings, new PDOException('The connection was lost.'));
         }
     });
 
-    expect(fn () => runJob($job))->toThrow(RuntimeException::class);
+    // The queries name the person's inbox and domain, which failed_jobs
+    // must never show.
+    expect(fn () => runJob($job))->toThrow(function (DatabaseFailedException $exception): void {
+        expect($exception->getMessage())->not->toContain('gmail.com')->and($exception->getPrevious())->toBeNull();
+    });
     $job->failed();
 
     expect($failing)->toBeFalse()
