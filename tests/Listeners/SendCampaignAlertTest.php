@@ -10,7 +10,10 @@ use Illuminate\Support\Facades\Mail;
 use Mozex\Campaigns\Actions\PauseCampaignAction;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Events\CampaignFirstComplaintEvent;
+use Mozex\Campaigns\Events\CampaignPausedEvent;
 use Mozex\Campaigns\Events\CampaignQueueStalledEvent;
+use Mozex\Campaigns\Events\QueueStalledEvent;
+use Mozex\Campaigns\Events\SettingsChangedEvent;
 use Mozex\Campaigns\Listeners\SendCampaignAlert;
 use Mozex\Campaigns\Mail\CampaignAlertMail;
 use Mozex\Campaigns\Models\Campaign;
@@ -41,6 +44,38 @@ it('mails the alert address when a campaign pauses itself, never for a person\'s
     $text = (new CampaignAlertMail('Heading', ["It's \"quoted\" & plain"]))->render();
 
     expect($text)->toContain("It's \"quoted\" & plain")->not->toContain('&#039;');
+});
+
+it('writes every alert in campaigns.locale, whatever language is current, and leaves that one as it was', function (): void {
+    foreach (['paused_subject', 'paused', 'paused_next', 'complaint_subject', 'complaint', 'stalled_subject', 'stalled', 'stalled_next', 'queue_stalled_subject', 'queue_stalled', 'settings_subject', 'settings', 'settings_change', 'settings_next'] as $key) {
+        app('translator')->addLines(["mail.alert.{$key}" => "de {$key}"], 'de', 'campaigns');
+        app('translator')->addLines(["mail.alert.{$key}" => "fr {$key}"], 'fr', 'campaigns');
+    }
+
+    config()->set('campaigns.locale', 'de');
+    app()->setLocale('fr');
+    $campaign = Campaign::factory()->sending()->create();
+
+    CampaignPausedEvent::dispatch($campaign, 'Too many bounces.', true);
+    CampaignFirstComplaintEvent::dispatch($campaign);
+    CampaignQueueStalledEvent::dispatch($campaign, 3, now()->subMinutes(6));
+    Cache::forget(SendCampaignAlert::STALLED_MARK);
+    QueueStalledEvent::dispatch('redis', 'campaigns', now()->subMinutes(20));
+    SettingsChangedEvent::dispatch(['pace.first_day' => ['from' => 100, 'to' => 200]], 'Sam');
+
+    $headings = [];
+    Mail::assertSent(CampaignAlertMail::class, function (CampaignAlertMail $mail) use (&$headings): bool {
+        $headings[] = $mail->heading;
+
+        foreach ($mail->lines as $line) {
+            expect($line)->not->toStartWith('fr ');
+        }
+
+        return true;
+    });
+
+    expect($headings)->toBe(['de paused_subject', 'de complaint_subject', 'de stalled_subject', 'de queue_stalled_subject', 'de settings_subject'])
+        ->and(app()->getLocale())->toBe('fr');
 });
 
 it('mails a first spam report with the limit that follows it', function (): void {

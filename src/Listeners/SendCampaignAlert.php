@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Listeners;
 
+use Closure;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Traits\Localizable;
 use Mozex\Campaigns\Campaigns;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Events\CampaignFirstComplaintEvent;
@@ -35,6 +37,10 @@ use Throwable;
  * and a changed alert address the one it replaced too, with every change of
  * the call and who made it.
  *
+ * Written in campaigns.locale, the language every email's main content is
+ * in, whichever one is current when it goes out: a worker's, the
+ * scheduler's, or the visitor's whose request fired the event.
+ *
  * Sent at once through the app's default mailer, never queued and never
  * through the campaigns mailer: a stalled queue would hold a queued alert,
  * and the marketing domain may be what the provider just refused. A send
@@ -43,6 +49,8 @@ use Throwable;
  */
 class SendCampaignAlert
 {
+    use Localizable;
+
     /**
      * Hours between two alerts about a stalled queue.
      */
@@ -56,93 +64,116 @@ class SendCampaignAlert
 
     public function paused(CampaignPausedEvent $event): void
     {
-        if (! $event->automatic) {
-            return;
-        }
+        $this->inItsLanguage(function () use ($event): void {
+            if (! $event->automatic) {
+                return;
+            }
 
-        $campaign = $event->campaign;
+            $campaign = $event->campaign;
 
-        $this->send(__('campaigns::mail.alert.paused_subject', ['app' => $this->app(), 'campaign' => $campaign->name]), [
-            __('campaigns::mail.alert.paused', ['campaign' => $campaign->name, 'key' => $campaign->key]),
-            (string) $event->reason,
-            __('campaigns::mail.alert.paused_next'),
-        ]);
+            $this->send(__('campaigns::mail.alert.paused_subject', ['app' => $this->app(), 'campaign' => $campaign->name]), [
+                __('campaigns::mail.alert.paused', ['campaign' => $campaign->name, 'key' => $campaign->key]),
+                (string) $event->reason,
+                __('campaigns::mail.alert.paused_next'),
+            ]);
+        });
     }
 
     public function firstComplaint(CampaignFirstComplaintEvent $event): void
     {
-        $campaign = $event->campaign;
-        $limits = StopLoss::thresholds($campaign);
+        $this->inItsLanguage(function () use ($event): void {
+            $campaign = $event->campaign;
+            $limits = StopLoss::thresholds($campaign);
 
-        $this->send(__('campaigns::mail.alert.complaint_subject', ['app' => $this->app(), 'campaign' => $campaign->name]), [
-            __('campaigns::mail.alert.complaint', [
-                'campaign' => $campaign->name,
-                'key' => $campaign->key,
-                'count' => number_format((int) $limits['complaints']),
-                'until' => number_format((int) $limits['complaints_until']),
-                'rate' => (string) $limits['complaint_rate'],
-            ]),
-        ]);
+            $this->send(__('campaigns::mail.alert.complaint_subject', ['app' => $this->app(), 'campaign' => $campaign->name]), [
+                __('campaigns::mail.alert.complaint', [
+                    'campaign' => $campaign->name,
+                    'key' => $campaign->key,
+                    'count' => number_format((int) $limits['complaints']),
+                    'until' => number_format((int) $limits['complaints_until']),
+                    'rate' => (string) $limits['complaint_rate'],
+                ]),
+            ]);
+        });
     }
 
     public function stalled(CampaignQueueStalledEvent $event): void
     {
-        $campaign = $event->campaign;
+        $this->inItsLanguage(function () use ($event): void {
+            $campaign = $event->campaign;
 
-        $this->sendStalled(__('campaigns::mail.alert.stalled_subject', ['app' => $this->app()]), [
-            __('campaigns::mail.alert.stalled', [
-                'count' => number_format($event->stalledMessages),
-                'campaign' => $campaign->name,
-                'key' => $campaign->key,
-                'queue' => (string) config('campaigns.queue.name'),
-                'since' => $event->oldestClaimedAt->format('Y-m-d H:i T'),
-            ]),
-            __('campaigns::mail.alert.stalled_next', ['hours' => static::STALLED_HOURS]),
-        ]);
+            $this->sendStalled(__('campaigns::mail.alert.stalled_subject', ['app' => $this->app()]), [
+                __('campaigns::mail.alert.stalled', [
+                    'count' => number_format($event->stalledMessages),
+                    'campaign' => $campaign->name,
+                    'key' => $campaign->key,
+                    'queue' => (string) config('campaigns.queue.name'),
+                    'since' => $event->oldestClaimedAt->format('Y-m-d H:i T'),
+                ]),
+                __('campaigns::mail.alert.stalled_next', ['hours' => static::STALLED_HOURS]),
+            ]);
+        });
     }
 
     public function queueStalled(QueueStalledEvent $event): void
     {
-        $this->sendStalled(__('campaigns::mail.alert.queue_stalled_subject', ['app' => $this->app()]), [
-            __('campaigns::mail.alert.queue_stalled', [
-                'queue' => $event->queue,
-                'connection' => $event->connection,
-                'since' => $event->oldestJobAt->format('Y-m-d H:i T'),
-            ]),
-            __('campaigns::mail.alert.stalled_next', ['hours' => static::STALLED_HOURS]),
-        ]);
+        $this->inItsLanguage(function () use ($event): void {
+            $this->sendStalled(__('campaigns::mail.alert.queue_stalled_subject', ['app' => $this->app()]), [
+                __('campaigns::mail.alert.queue_stalled', [
+                    'queue' => $event->queue,
+                    'connection' => $event->connection,
+                    'since' => $event->oldestJobAt->format('Y-m-d H:i T'),
+                ]),
+                __('campaigns::mail.alert.stalled_next', ['hours' => static::STALLED_HOURS]),
+            ]);
+        });
     }
 
     public function settingsChanged(SettingsChangedEvent $event): void
     {
-        $recipients = [];
-        $replaced = $event->changes['alert_address']['from'] ?? null;
+        $this->inItsLanguage(function () use ($event): void {
+            $recipients = [];
+            $replaced = $event->changes['alert_address']['from'] ?? null;
 
-        if (is_string($replaced) && trim($replaced) !== '') {
-            $recipients[] = EmailAddress::clean($replaced);
-        }
+            if (is_string($replaced) && trim($replaced) !== '') {
+                $recipients[] = EmailAddress::clean($replaced);
+            }
 
-        if (($address = $this->address()) !== null) {
-            $recipients[] = EmailAddress::clean($address);
-        }
+            if (($address = $this->address()) !== null) {
+                $recipients[] = EmailAddress::clean($address);
+            }
 
-        if ($recipients === []) {
-            return;
-        }
+            if ($recipients === []) {
+                return;
+            }
 
-        $lines = [__('campaigns::mail.alert.settings', ['by' => $event->by ?? __('campaigns::mail.alert.settings_someone')])];
+            $lines = [__('campaigns::mail.alert.settings', ['by' => $event->by ?? __('campaigns::mail.alert.settings_someone')])];
 
-        foreach ($event->changes as $key => $change) {
-            $lines[] = $key === Settings::HOUSE_RULES
-                ? __('campaigns::mail.alert.settings_rules')."\n\n".(is_string($change['to']) ? $change['to'] : __('campaigns::mail.alert.settings_no_rules'))
-                : __('campaigns::mail.alert.settings_change', ['setting' => $key, 'from' => static::shown($change['from']), 'to' => static::shown($change['to'])]);
-        }
+            foreach ($event->changes as $key => $change) {
+                $lines[] = $key === Settings::HOUSE_RULES
+                    ? __('campaigns::mail.alert.settings_rules')."\n\n".(is_string($change['to']) ? $change['to'] : __('campaigns::mail.alert.settings_no_rules'))
+                    : __('campaigns::mail.alert.settings_change', ['setting' => $key, 'from' => static::shown($change['from']), 'to' => static::shown($change['to'])]);
+            }
 
-        $lines[] = __('campaigns::mail.alert.settings_next');
+            $lines[] = __('campaigns::mail.alert.settings_next');
 
-        foreach (array_unique($recipients) as $recipient) {
-            $this->send(__('campaigns::mail.alert.settings_subject', ['app' => $this->app()]), $lines, $recipient);
-        }
+            foreach (array_unique($recipients) as $recipient) {
+                $this->send(__('campaigns::mail.alert.settings_subject', ['app' => $this->app()]), $lines, $recipient);
+            }
+        });
+    }
+
+    /**
+     * Builds and sends an alert in campaigns.locale: its words are read as
+     * it is built, its layout as it is sent.
+     *
+     * @param  Closure(): void  $alert
+     */
+    protected function inItsLanguage(Closure $alert): void
+    {
+        $locale = config('campaigns.locale');
+
+        $this->withLocale(is_string($locale) && $locale !== '' ? $locale : null, $alert);
     }
 
     /**
