@@ -48,6 +48,7 @@ use Mozex\Campaigns\Enums\MessageStatus;
  * @property ?string $failure_severity
  * @property ?string $failure_reason
  * @property ?int $failure_code
+ * @property ?string $failure_status
  * @property ?Carbon $created_at
  * @property ?Carbon $updated_at
  */
@@ -106,6 +107,7 @@ class CampaignMessage extends Model
         'failure_severity',
         'failure_reason',
         'failure_code',
+        'failure_status',
     ];
 
     protected $hidden = [

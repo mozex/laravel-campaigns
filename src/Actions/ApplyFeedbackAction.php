@@ -6,18 +6,25 @@ namespace Mozex\Campaigns\Actions;
 
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Mozex\Campaigns\Addresses\Address;
+use Mozex\Campaigns\Addresses\DomainCheck;
 use Mozex\Campaigns\Enums\BlockReason;
 use Mozex\Campaigns\Enums\DeliveryFailure;
+use Mozex\Campaigns\Enums\DomainState;
 use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\MessageStatus;
+use Mozex\Campaigns\Enums\ProofSource;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignMessage;
+use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\ProviderEvent;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Sending\AppliedFeedback;
 use Mozex\Campaigns\Support\ConsentContext;
+use Mozex\Campaigns\Support\Engagement;
 use Mozex\Campaigns\Support\HitClassifier;
 use Mozex\Campaigns\Support\Rows;
+use Mozex\Campaigns\Support\Stubs;
 
 /**
  * What one stored provider event means for the campaign message it is about,
@@ -80,6 +87,19 @@ class ApplyFeedbackAction
     /** The consent records' source for the provider's own suppression lists. */
     public const SUPPRESSION = 'provider_suppression';
 
+    /**
+     * The final failures that say something about the mailbox, which the
+     * address's own row keeps as its latest failure: the sender's and the
+     * provider's own refusals say nothing about it.
+     */
+    public const MAILBOX_FAILURES = [DeliveryFailure::HardBounce, DeliveryFailure::SoftBounce, DeliveryFailure::SuppressedBounce];
+
+    /**
+     * A final failure on a domain looked up longer ago than this, in hours,
+     * has it looked up again at the next check.
+     */
+    public const RECHECK_AFTER_HOURS = 24;
+
     public function __construct(
         protected BlockAction $block,
         protected OptOutAction $optOut,
@@ -99,6 +119,10 @@ class ApplyFeedbackAction
         $at = $event->occurred_at->isFuture() ? now() : $event->occurred_at;
 
         $this->wentOut($message, $event, $at);
+
+        if ($event->type === FeedbackType::Delivered) {
+            $this->proved($message, $at, ProofSource::Delivered);
+        }
 
         return match ($event->type) {
             FeedbackType::Accepted => new AppliedFeedback($message->campaign_id),
@@ -205,6 +229,8 @@ class ApplyFeedbackAction
 
         $code = $event->payload['code'] ?? null;
         $severity = $event->payload['severity'] ?? null;
+        $status = static::enhancedStatus($event->payload['status'] ?? null);
+        $migrated = Stubs::ran('1.1');
 
         $failedNow = CampaignMessage::query()
             ->whereKey($message->id)
@@ -215,8 +241,15 @@ class ApplyFeedbackAction
                 'failure_severity' => is_string($severity) ? mb_substr($severity, 0, 32) : null,
                 'failure_reason' => $failure->value,
                 'failure_code' => is_int($code) && $code >= 0 && $code <= 65535 ? $code : null,
+                ...$migrated ? ['failure_status' => $status] : [],
                 'updated_at' => now(),
             ]) > 0;
+
+        if ($migrated) {
+            $noMail = ($event->payload['no_mail'] ?? false) === true;
+            $this->failedAddress($message, $failure, $status, $noMail, $at);
+            $this->failedDomain($message, $failure, $noMail, $at);
+        }
 
         $bounce = $this->context(static::BOUNCE, $event, $message);
         $suppression = $this->context(static::SUPPRESSION, $event, $message);
@@ -240,6 +273,160 @@ class ApplyFeedbackAction
         }
 
         return new AppliedFeedback($message->campaign_id, failed: $failedNow ? $failure : null);
+    }
+
+    /**
+     * Mail reached the address then: its provider delivered it, or a person
+     * opened it or clicked in it. A machine's hit proves nothing (a scanner
+     * may open a returned copy of an email that bounced), nor does anything
+     * about an email that failed (its copy in the provider's logs). The
+     * address's own row keeps the proof, and a domain found to take no mail
+     * before then is looked up again before anyone on it is left out. Mail
+     * whose address was forgotten, or an address its person moved from
+     * without a row of its own, proves nothing about anyone.
+     */
+    protected function proved(CampaignMessage $message, CarbonInterface $at, ProofSource $by): void
+    {
+        if ($message->status === MessageStatus::Failed || ! Stubs::ran('1.1')) {
+            return;
+        }
+
+        $address = $this->addressRow($message, make: false);
+
+        if ($address === null) {
+            return;
+        }
+
+        // Read first, and kept to the day, since proof is counted in days: on
+        // MySQL the update locks the row before its check, and would wait on
+        // a freeze holding its recipients' rows. A failure since the proof
+        // makes the next one news.
+        $proven = $address->proven_at;
+        $failedSince = $proven !== null && $address->failed_at?->greaterThanOrEqualTo($proven) === true;
+
+        if ($proven === null || ($at->greaterThan($proven) && ($proven->lessThan(Engagement::today()) || $failedSince))) {
+            $this->onAddress($message, $address)
+                ->where(fn (Builder $query): Builder => $query->whereNull('proven_at')->orWhere('proven_at', '<', $at))
+                ->update(['proven_at' => $at, 'proven_by' => $by->value]);
+        }
+
+        if ($address->domain === null) {
+            return;
+        }
+
+        $domain = Domain::query()->toBase()->where('domain', $address->domain)->first(['id', 'state', 'dead_at']);
+        $deadAt = $domain === null ? null : (string) $domain->dead_at;
+
+        // Read first, as almost every domain takes mail, and gmail.com's row
+        // would otherwise be locked by every delivery.
+        if ($domain === null || ! in_array($domain->state, [DomainState::Dead->value, DomainState::DeadOnce->value], true) || $deadAt === '' || $deadAt >= $at->format('Y-m-d H:i:s')) {
+            return;
+        }
+
+        Domain::query()
+            ->whereKey($domain->id)
+            ->where('state', $domain->state)
+            ->where('dead_at', $domain->dead_at)
+            ->update(['state' => DomainState::Unknown, 'reason' => null, 'dead_at' => null, 'check_after' => null, 'unknown_count' => 0, 'updated_at' => now()]);
+    }
+
+    /**
+     * A final failure about the mailbox is the address's latest, with its
+     * enhanced status code, on its own row, only ever moving forward.
+     */
+    protected function failedAddress(CampaignMessage $message, DeliveryFailure $failure, ?string $status, bool $noMail, CarbonInterface $at): void
+    {
+        // One saying the domain takes no mail is the domain's: it comes back
+        // with the domain.
+        if ($noMail || ! in_array($failure, static::MAILBOX_FAILURES, true)) {
+            return;
+        }
+
+        $address = $this->addressRow($message, make: false);
+
+        if ($address === null || ($address->failed_at instanceof CarbonInterface && $address->failed_at->greaterThanOrEqualTo($at))) {
+            return;
+        }
+
+        $this->onAddress($message, $address)
+            ->where(fn (Builder $query): Builder => $query->whereNull('failed_at')->orWhere('failed_at', '<', $at))
+            ->update(['failed_at' => $at, 'failure_status' => $status]);
+    }
+
+    /**
+     * The address's own row, only while it still holds the address the
+     * email went to and the email still names it: an address change or a
+     * person forgotten since the job read them would otherwise give one
+     * address's news to another, or bring back what leaving cleared.
+     *
+     * @return Builder<Subscriber>
+     */
+    protected function onAddress(CampaignMessage $message, Subscriber $address): Builder
+    {
+        return Subscriber::query()
+            ->whereKey($address->id)
+            ->where('email', $message->email)
+            ->whereExists(CampaignMessage::query()->selectRaw('1')->whereKey($message->id)->whereNotNull('email'));
+    }
+
+    /**
+     * What a final failure says about the domain. One the driver read as
+     * "this domain takes no mail" is the first of the two answers that make
+     * a domain dead, never the second: only a lookup confirms it, so the
+     * check's run counts everyone a death leaves out. Any other bounce on a
+     * domain not looked up for a day has it looked up at the next check.
+     * Each is news only when it came after the last lookup (a domain never
+     * looked up takes either), and is written only while the row is as
+     * read; a domain with no row is left to the check, which makes it.
+     */
+    protected function failedDomain(CampaignMessage $message, DeliveryFailure $failure, bool $noMail, CarbonInterface $at): void
+    {
+        $name = $message->email === null ? null : Address::parse($message->email)->storedDomain();
+
+        if ($name === null || ! ($noMail || in_array($failure, [DeliveryFailure::HardBounce, DeliveryFailure::SoftBounce], true))) {
+            return;
+        }
+
+        $domain = Domain::query()->toBase()->where('domain', $name)->first(['id', 'state', 'checked_at', 'dead_at', 'check_after']);
+        $when = $at->format('Y-m-d H:i:s');
+
+        if ($domain === null || ($domain->checked_at !== null && (string) $domain->checked_at >= $when)) {
+            return;
+        }
+
+        $query = Domain::query()
+            ->whereKey($domain->id)
+            ->where('state', $domain->state)
+            ->where(fn (Builder $query): Builder => $domain->checked_at === null ? $query->whereNull('checked_at') : $query->where('checked_at', $domain->checked_at))
+            ->where(fn (Builder $query): Builder => $domain->dead_at === null ? $query->whereNull('dead_at') : $query->where('dead_at', $domain->dead_at));
+
+        // A domain found dead, once or twice, waits for its own next lookup.
+        if ($noMail) {
+            if (in_array($domain->state, [DomainState::Mail->value, DomainState::AddressOnly->value, DomainState::Unknown->value], true)) {
+                $query->update([
+                    'state' => DomainState::DeadOnce,
+                    'dead_at' => $at,
+                    'check_after' => $at->copy()->addHours(DomainCheck::DAY_HOURS),
+                    'updated_at' => now(),
+                ]);
+            }
+
+            return;
+        }
+
+        $stale = $domain->checked_at !== null && (string) $domain->checked_at < now()->subHours(static::RECHECK_AFTER_HOURS)->format('Y-m-d H:i:s');
+
+        if ($stale && ($domain->check_after === null || (string) $domain->check_after > now()->format('Y-m-d H:i:s'))) {
+            $query->update(['check_after' => now(), 'updated_at' => now()]);
+        }
+    }
+
+    /**
+     * An enhanced status code (RFC 3463) as a driver read it, or null.
+     */
+    public static function enhancedStatus(mixed $status): ?string
+    {
+        return is_string($status) && preg_match('/^[245]\.\d{1,3}\.\d{1,3}$/', $status) === 1 ? $status : null;
     }
 
     /**
@@ -311,6 +498,7 @@ class ApplyFeedbackAction
 
         if (! $event->is_bot) {
             $this->engaged($message, 'opened_at', 'last_opened_at', $at);
+            $this->proved($message, $at, ProofSource::Opened);
         } elseif (($event->payload['bot'] ?? null) !== HitClassifier::GENERIC || ! $this->withinSecondsOfArrival($message, $event, static::CHECKED_SECONDS)) {
             $message->readingUnknown($at);
         } else {
@@ -345,6 +533,11 @@ class ApplyFeedbackAction
 
         if (! $event->is_bot && ! (is_string($url) && static::isOwnPage($url))) {
             $this->engaged($message, 'clicked_at', 'last_clicked_at', $at);
+        }
+
+        // A person who clicks the unsubscribe link got the email too.
+        if (! $event->is_bot) {
+            $this->proved($message, $at, ProofSource::Clicked);
         }
 
         return new AppliedFeedback($message->campaign_id);

@@ -454,7 +454,12 @@ class Engagement
         return $months === null ? null : static::today()->subMonthsNoOverflow($months);
     }
 
-    protected static function today(): CarbonInterface
+    /**
+     * The start of the app's day, which every date a rule holds people
+     * against is counted back from: to the second, people would cross a
+     * line between a count and the act it approved.
+     */
+    public static function today(): CarbonInterface
     {
         return now()->startOfDay();
     }

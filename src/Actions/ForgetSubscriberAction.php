@@ -10,6 +10,7 @@ use Mozex\Campaigns\Models\ConsentRecord;
 use Mozex\Campaigns\Models\ProviderEvent;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\Subscription;
+use Mozex\Campaigns\Support\Stubs;
 
 /**
  * Forgets the person behind a subscriber, for a deleted account or an
@@ -21,7 +22,8 @@ use Mozex\Campaigns\Models\Subscription;
  * that state, so a later import of the same address can't mail it again,
  * with the consent records that prove it. Its sent mail no longer points at
  * it, as a deleted row's doesn't: only those records name the email that
- * led to the opt-out or block. Any other address is deleted.
+ * led to the opt-out or block, and what showed the address reached them
+ * goes too. Any other address is deleted.
  */
 class ForgetSubscriberAction
 {
@@ -65,6 +67,8 @@ class ForgetSubscriberAction
                 'last_active_at' => null,
                 'first_mailed_at' => null,
                 'confirmation_sent_at' => null,
+                // What showed a person read it is about the person who left.
+                ...Stubs::ran('1.1', $fresh->getConnection()) ? Subscriber::UNPROVEN : [],
             ])->save();
         });
     }

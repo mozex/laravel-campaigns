@@ -6,14 +6,12 @@ use Illuminate\Contracts\Container\BindingResolutionException;
 use Illuminate\Database\ConnectionResolverInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\QueryExecuted;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Queue;
-use Illuminate\Support\Facades\Schema;
 use Mozex\Campaigns\Actions\ChangeEmailAction;
 use Mozex\Campaigns\Actions\CheckAddressesAction;
 use Mozex\Campaigns\Actions\RecordFeedbackAction;
@@ -146,14 +144,7 @@ function addressTables(): array
  */
 function withoutStub(): void
 {
-    Schema::drop('campaign_domains');
-    Schema::drop('campaign_address_runs');
-    Schema::table('campaign_subscribers', function (Blueprint $table): void {
-        $table->dropIndex(['domain']);
-        $table->dropIndex(['inbox']);
-    });
-    Schema::table('campaign_subscribers', fn (Blueprint $table) => $table->dropColumn(['domain', 'inbox', 'address_state', 'address_reasons', 'address_rules', 'address_checksum', 'address_checked_at']));
-    app(Stubs::class)->forget();
+    withoutAddressStub();
 }
 
 /**
@@ -989,6 +980,21 @@ describe('an app that hasn\'t run the 1.1 migration', function (): void {
         app()->call([new ProcessFeedbackJob(ProviderEvent::query()->sole()->id), 'handle']);
 
         expect($moved->refresh()->blocked_reason)->toBe(BlockReason::HardBounce);
+
+        // Mail that reached an address, and a failure saying its domain
+        // takes no mail, change only what they changed in 1.0.
+        $other = CampaignMessage::factory()->for(Subscriber::forEmail('sam@company.io'))->create(['status' => MessageStatus::Sent, 'sent_at' => now()]);
+        app(RecordFeedbackAction::class)->execute(new Feedback(providerEventId: 'delivered', type: FeedbackType::Delivered, occurredAt: now()->subMinutes(5), messageUuid: $other->uuid), 'fake');
+        app(RecordFeedbackAction::class)->execute(new Feedback(providerEventId: 'opened', type: FeedbackType::Opened, occurredAt: now(), messageUuid: $other->uuid), 'fake');
+        app(RecordFeedbackAction::class)->execute(new Feedback(providerEventId: 'no-mx', type: FeedbackType::Failed, occurredAt: now(), messageUuid: $other->uuid, severity: 'permanent', failure: DeliveryFailure::SoftBounce, code: 498, enhancedStatus: '5.1.10', noMail: true), 'fake');
+
+        foreach (ProviderEvent::query()->whereNull('processed_at')->orderBy('id')->pluck('id') as $id) {
+            app()->call([new ProcessFeedbackJob($id), 'handle']);
+        }
+
+        expect($other->refresh())->status->toBe(MessageStatus::Failed)->failure_reason->toBe('soft_bounce')
+            ->and($other->subscriber?->soft_bounces)->toBe(1)
+            ->and($other->subscriber?->last_opened_at)->not->toBeNull();
 
         [$status, $output] = checkAddresses(['--force' => true]);
 

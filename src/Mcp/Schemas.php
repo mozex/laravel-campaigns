@@ -186,7 +186,7 @@ class Schemas
      */
     public static function verdict(JsonSchema $schema): Type
     {
-        return $schema->string()->enum(array_column(AddressVerdict::cases(), 'value'))->description('How reachable the address is: undeliverable (no mail can reach it), risky (a sign that goes with bounces), unknown (nothing for or against it), likely, proven, or unchecked (no check has read it).');
+        return $schema->string()->enum(array_column(AddressVerdict::cases(), 'value'))->description('How reachable the address is: proven (mail reached it lately), likely (the app knows a real person is behind it), unknown (nothing for or against it), risky (a sign that goes with bounces), undeliverable (no mail can reach it), or unchecked (no check has read it).');
     }
 
     /**

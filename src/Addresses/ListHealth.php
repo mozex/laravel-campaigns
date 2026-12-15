@@ -148,20 +148,24 @@ class ListHealth
      */
     protected function people(AddressScope $scope): array
     {
-        $groups = $names = [];
+        $groups = $names = $providers = [];
         $inboxes = true;
 
-        $scope->query()->notStopped()->toBase()->select(['id', 'address_reasons', ...AddressRules::READ_COLUMNS, ...Verdicts::ADDRESS_COLUMNS])->chunkById(static::ROW_CHUNK, function (Collection $rows) use (&$groups, &$names, &$inboxes): void {
+        $scope->query()->notStopped()->toBase()->select(['id', 'address_reasons', ...AddressRules::READ_COLUMNS, ...Verdicts::ADDRESS_COLUMNS])->chunkById(static::ROW_CHUNK, function (Collection $rows) use (&$groups, &$names, &$inboxes, &$providers): void {
+            $addresses = $rows->mapWithKeys(fn (object $row): array => [(int) $row->id => Address::parse((string) $row->email)])->all();
+            $this->providers(array_map(fn (Address $address): ?string => $address->storedDomain(), $addresses), $providers);
+
             foreach ($rows as $row) {
-                $address = Address::parse((string) $row->email);
-                // Facts read in another address, which a query changed since,
-                // say nothing about this one.
-                $verdict = $row->address_checksum === null || (int) $row->address_checksum === $address->checksum() ? Verdicts::ofAddress($row) : AddressVerdict::Unchecked;
-                $unread = ! $this->rules->haveRead($row, $address);
-                $fails = $unread && $this->rules->read($address)['state'] === AddressState::Fail;
-                $reasons = $verdict === AddressVerdict::Unchecked ? '[]' : (string) ($row->address_reasons ?? '[]');
-                $inboxes = $inboxes && $row->inbox === $address->inbox();
+                $address = $addresses[(int) $row->id];
                 $domain = $address->storedDomain() ?? static::NO_DOMAIN;
+                // Facts read in another address, which a query changed since,
+                // say nothing about this one, and nor does its proof.
+                $stale = $row->address_checksum !== null && (int) $row->address_checksum !== $address->checksum();
+                $verdict = $stale ? AddressVerdict::Unchecked : Verdicts::ofAddress($row, $providers[$domain] ?? null);
+                $unread = ! $this->rules->haveRead($row, $address);
+                $fails = $unread && ($stale || $row->proven_at === null) && $this->rules->read($address)['state'] === AddressState::Fail;
+                $reasons = $verdict === AddressVerdict::Unchecked ? '[]' : json_encode(Verdicts::reasons(static::decoded((string) ($row->address_reasons ?? '[]')), null, $row));
+                $inboxes = $inboxes && $row->inbox === $address->inbox();
                 $key = "{$verdict->value}|{$unread}|{$fails}|{$reasons}";
                 $groups[$key] ??= ['verdict' => $verdict, 'unread' => $unread, 'fails' => $fails, 'reasons' => static::decoded($reasons), 'people' => []];
                 $groups[$key]['people'][$domain] = ($groups[$key]['people'][$domain] ?? 0) + 1;
@@ -170,6 +174,26 @@ class ListHealth
         });
 
         return ['groups' => $groups, 'names' => array_map(strval(...), array_keys($names)), 'inboxes' => $inboxes];
+    }
+
+    /**
+     * Keeps the provider each new domain's row names, for the proof's
+     * lifetime: one query per chunk, for the domains not seen yet.
+     *
+     * @param  array<array-key, ?string>  $domains
+     * @param  array<string, ?string>  $providers
+     */
+    protected function providers(array $domains, array &$providers): void
+    {
+        $new = array_values(array_unique(array_filter($domains, fn (?string $domain): bool => $domain !== null && ! array_key_exists($domain, $providers))));
+
+        foreach (array_chunk($new, static::DOMAIN_CHUNK) as $chunk) {
+            $named = Domain::query()->toBase()->whereIn('domain', $chunk)->pluck('provider', 'domain')->all();
+
+            foreach ($chunk as $domain) {
+                $providers[$domain] = isset($named[$domain]) ? (string) $named[$domain] : null;
+            }
+        }
     }
 
     /**

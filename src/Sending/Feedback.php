@@ -20,10 +20,20 @@ use Mozex\Campaigns\Enums\FeedbackType;
  * every request is verified by a shared secret, have none. payload is the
  * service's own details worth keeping, never a recipient's address or IP.
  * failure is what a failed event means in the package's terms, which the
- * driver works out from the service's own fields.
+ * driver works out from the service's own fields; enhancedStatus is the
+ * failure's RFC 3463 code (5.1.1) when the service gave one, and noMail
+ * says the failure means the recipient's domain takes no mail at all (no
+ * such domain, no mail server, a null MX), which counts as one answer
+ * towards finding the domain dead.
  */
 readonly class Feedback
 {
+    /**
+     * The enhanced status codes that say the recipient's domain takes no
+     * mail (RFC 3463, RFC 7505): no such domain, a null MX, no route to it.
+     */
+    public const NO_MAIL_STATUSES = ['5.1.2', '5.1.10', '5.4.4'];
+
     /**
      * @param  array<string, mixed>  $payload
      */
@@ -42,5 +52,7 @@ readonly class Feedback
         public ?string $url = null,
         public ?string $replayKey = null,
         public array $payload = [],
+        public ?string $enhancedStatus = null,
+        public bool $noMail = false,
     ) {}
 }

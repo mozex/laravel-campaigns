@@ -422,7 +422,7 @@ it('answers every tool within its output schema, through a template\'s checks an
     $messages = CampaignMessage::query()->where('campaign_id', Campaign::query()->where('key', 'march')->value('id'))->orderBy('id')->get();
     $feedback = [
         ...$messages->map(fn (CampaignMessage $message): Feedback => new Feedback(providerEventId: "delivered-{$message->id}", type: FeedbackType::Delivered, occurredAt: now(), messageUuid: $message->uuid, code: 250)),
-        new Feedback(providerEventId: 'bounce', type: FeedbackType::Failed, occurredAt: now(), messageUuid: $messages[0]->uuid, severity: 'permanent', reason: 'bounce', failure: DeliveryFailure::HardBounce, code: 550),
+        new Feedback(providerEventId: 'bounce', type: FeedbackType::Failed, occurredAt: now(), messageUuid: $messages[0]->uuid, severity: 'permanent', reason: 'bounce', failure: DeliveryFailure::HardBounce, code: 550, enhancedStatus: '5.1.1'),
         new Feedback(providerEventId: 'unsubscribed', type: FeedbackType::Unsubscribed, occurredAt: now(), messageUuid: $messages[1]->uuid),
     ];
 
@@ -552,6 +552,8 @@ it('answers every tool within its output schema, through a template\'s checks an
     // the faked queue can't fill it, since Laravel 12's fake dates nothing,
     // so QueueHealthTest dates one on a real queue).
     expect(neverFilled())->toBe([
+        // Only a list source writes it, which no tool reaches.
+        '.address.real_person_at',
         '.gmail.compliance.registrable_domain.honor_unsubscribe.reason',
         '.gmail.compliance.registrable_domain.one_click_unsubscribe.reason',
         '.gmail.compliance.subdomain.one_click_unsubscribe.reason',

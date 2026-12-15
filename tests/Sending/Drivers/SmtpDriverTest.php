@@ -71,6 +71,23 @@ it('reads a refusal by its reply code alone, never quoting the server', function
     'the email too large' => ['.', '552 5.3.4 Message size exceeds fixed limit', SendFailure::Rejected, null],
 ]);
 
+it('keeps a refusal\'s enhanced code, and says when it means the recipient\'s domain takes no mail', function (string $command, string $reply, ?string $status, bool $noMail): void {
+    scriptedSmtp(new ScriptedStream(ScriptedStream::sending([$command => $reply])));
+
+    $failed = sendFailure(fn () => app(SmtpDriver::class)->send(outgoing()));
+
+    expect($failed->enhancedStatus)->toBe($status)->and($failed->noMail)->toBe($noMail);
+})->with([
+    'no such mailbox' => ['RCPT', '550 5.1.1 <reader@example.org>: User unknown', '5.1.1', false],
+    'no such domain' => ['RCPT', '550 5.1.2 <reader@example.org>: Domain not found', '5.1.2', true],
+    'a null MX' => ['RCPT', '556 5.1.10 <reader@example.org>: Domain does not accept mail', '5.1.10', true],
+    'no route to it' => ['RCPT', '550 5.4.4 <reader@example.org>: Unable to route', '5.4.4', true],
+    'no route, said at the email\'s end' => ['.', '550 5.4.4 Unable to route', '5.4.4', true],
+    'the content refused' => ['.', '554 5.7.1 Message rejected as spam', '5.7.1', false],
+    'no enhanced code' => ['RCPT', '550 Requested action not taken: mailbox unavailable', null, false],
+    'the sender refused, whatever its code' => ['MAIL', '550 5.1.2 Sender domain not found', null, false],
+]);
+
 it('takes nothing as sent when the server can\'t be reached, and refuses the sender when its login is', function (): void {
     scriptedSmtp(new ScriptedStream(ScriptedStream::connecting(['CONNECT' => null])));
     $unreachable = sendFailure(fn () => app(SmtpDriver::class)->send(outgoing()));

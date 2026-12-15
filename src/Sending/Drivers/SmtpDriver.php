@@ -11,6 +11,7 @@ use Mozex\Campaigns\Contracts\Drivers\ChecksMailer;
 use Mozex\Campaigns\Enums\DeliveryFailure;
 use Mozex\Campaigns\Enums\SendFailure;
 use Mozex\Campaigns\Mail\CampaignEmail;
+use Mozex\Campaigns\Sending\Feedback;
 use Mozex\Campaigns\Sending\OutgoingMessage;
 use Mozex\Campaigns\Sending\SendFailed;
 use Mozex\Campaigns\Sending\SendReceipt;
@@ -219,14 +220,17 @@ class SmtpDriver implements CampaignDriver, ChecksMailer
 
         $enhanced = static::enhancedCode($exception->getMessage(), $code);
         // Only a refusal of the recipient, or of the email sent to it, can
-        // name the recipient's mailbox.
-        $badMailbox = in_array($command, ['RCPT', '.'], true) && in_array($enhanced, static::BAD_MAILBOX, true);
+        // name the recipient's mailbox or domain.
+        $recipient = in_array($command, ['RCPT', '.'], true);
+        $badMailbox = $recipient && in_array($enhanced, static::BAD_MAILBOX, true);
 
         return new SendFailed(
             SendFailure::Rejected,
             "The SMTP server refused the email for good ({$code}".($enhanced === null ? '' : " {$enhanced}").')'.($badMailbox ? ': the mailbox doesn\'t exist.' : '.'),
             $code,
             $badMailbox ? DeliveryFailure::HardBounce : null,
+            $enhanced,
+            $recipient && in_array($enhanced, Feedback::NO_MAIL_STATUSES, true),
         );
     }
 

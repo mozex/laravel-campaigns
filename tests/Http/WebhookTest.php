@@ -327,6 +327,7 @@ describe('what is kept', function (): void {
                 'reason' => 'bounce',
                 'failure' => 'hard_bounce',
                 'code' => 550,
+                'status' => '5.5.0',
                 'provider_message_id' => '20260212174255.58bbb7ce85a423e5@mailgun.com',
                 'details' => [
                     'delivery-status' => [

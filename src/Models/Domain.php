@@ -88,16 +88,25 @@ class Domain extends Model
     }
 
     /**
+     * The consumer mailbox provider the domain's name says, as its row
+     * holds it: null for any other.
+     */
+    public static function providerOf(string $domain): ?string
+    {
+        $provider = MailboxProvider::fromEmail($domain);
+
+        return $provider === MailboxProvider::Other ? null : $provider->value;
+    }
+
+    /**
      * A row for a domain nothing has looked up yet, with the provider its
      * name says.
      */
     public static function unchecked(string $domain): self
     {
-        $provider = MailboxProvider::fromEmail($domain);
-
         return new self([
             'domain' => $domain,
-            'provider' => $provider === MailboxProvider::Other ? null : $provider,
+            'provider' => static::providerOf($domain),
             'state' => DomainState::Unknown,
             'reason' => null,
             'private_mx' => false,

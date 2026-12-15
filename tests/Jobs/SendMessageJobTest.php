@@ -13,6 +13,7 @@ use Mozex\Campaigns\Actions\PumpCampaignsAction;
 use Mozex\Campaigns\Enums\BlockReason;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\DeliveryFailure;
+use Mozex\Campaigns\Enums\DomainState;
 use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\MessageStatus;
 use Mozex\Campaigns\Enums\SendFailure;
@@ -22,6 +23,7 @@ use Mozex\Campaigns\Jobs\ProcessFeedbackJob;
 use Mozex\Campaigns\Jobs\SendMessageJob;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignMessage;
+use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\ProviderEvent;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
@@ -435,6 +437,35 @@ it('fails an email refused for a mailbox that doesn\'t exist as a hard bounce: s
         ->and($message->subscriber->blocked_at)->not->toBeNull()
         ->and($message->subscriber->blocked_reason)->toBe(BlockReason::HardBounce)
         // One bounce is under the stop-loss's limits.
+        ->and($campaign->fresh()->status)->toBe(CampaignStatus::Sending);
+})->with('databases');
+
+it('keeps a refusal\'s enhanced code, and takes one saying the domain takes no mail as news about the domain, never a rejection', function (string $driver): void {
+    useDatabase($driver);
+    $campaign = sendingCampaign(['a@quiet.io', 'b@quiet.io']);
+    Domain::factory()->create(['domain' => 'quiet.io', 'state' => DomainState::Mail, 'checked_at' => now()->subDays(3), 'check_after' => now()->addDays(20)]);
+    [$noRoute, $bounce] = claimedJobs();
+    fakeDriver()->failNext(
+        new SendFailed(SendFailure::Rejected, 'The SMTP server refused the email for good (550 5.4.4).', 550, null, '5.4.4', true),
+        new SendFailed(SendFailure::Rejected, 'The SMTP server refused the email for good (550 5.1.1): the mailbox doesn\'t exist.', 550, DeliveryFailure::HardBounce, '5.1.1'),
+    );
+
+    runJob($noRoute);
+    runJob($bounce);
+
+    $refused = CampaignMessage::query()->with('subscriber')->find($noRoute->messageId);
+    $bounced = CampaignMessage::query()->with('subscriber')->find($bounce->messageId);
+
+    expect($refused)
+        ->status->toBe(MessageStatus::Failed)
+        ->failure_reason->toBe('other')
+        ->failure_status->toBe('5.4.4')
+        ->sent_at->toBeNull()
+        ->and($refused->events()->sole()->payload)->toMatchArray(['failure' => 'other', 'status' => '5.4.4', 'no_mail' => true])
+        ->and($refused->subscriber)->blocked_at->toBeNull()->failed_at->toBeNull()
+        ->and(Domain::query()->where('domain', 'quiet.io')->value('state'))->toBe(DomainState::DeadOnce)
+        ->and($bounced)->failure_status->toBe('5.1.1')
+        ->and($bounced->subscriber)->failure_status->toBe('5.1.1')->blocked_reason->toBe(BlockReason::HardBounce)
         ->and($campaign->fresh()->status)->toBe(CampaignStatus::Sending);
 })->with('databases');
 

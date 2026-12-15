@@ -25,12 +25,22 @@ Each address has a verdict, worked out from what the checks found whenever somet
 
 | Verdict | What it means |
 |---|---|
-| `undeliverable` | no mail can reach it: no mailbox can have the address, or its domain takes no mail |
-| `risky` | something about the address or its domain often goes with bounces, though most such people are real |
+| `proven` | mail reached it lately: a delivery, a person's open or click, or a confirmed double opt-in |
+| `likely` | your app knows a real person is behind it |
 | `unknown` | checked, with nothing for or against it |
+| `risky` | something about the address or its domain often goes with bounces, though most such people are real |
+| `undeliverable` | no mail can reach it: no mailbox can have the address, or its domain takes no mail |
 | `unchecked` | no check has read it yet |
 
 A wrong "undeliverable" would cost you a real reader, so only definite answers count. A lookup that times out never counts against a domain. A domain that says it takes no mail is `risky` at first, and its people become `undeliverable` only when a second lookup at least 20 hours later agrees. A domain that starts taking mail again is cleared at its next lookup.
+
+## Proof that mail arrived
+
+Every campaign email adds evidence. A delivery your sending service reports, an open or click by a person, and a confirmed double opt-in each prove the address on the subscriber's own row. Machines prove nothing: a scanner may be opening a returned copy of an email that bounced. The first check also reads the campaigns each address already had, so a list that has been mailed starts out mostly proven.
+
+Proof lasts as long as the provider keeps a mailbox nobody signs in to: 24 months on Gmail, 12 elsewhere (`campaigns.addresses.proof_months`). It outweighs a spelling rule, so an old Gmail name shorter than today's minimum isn't undeliverable once mail reached it, but never a dead domain. A bounce or a full mailbox after the last proof makes the address `risky` until mail gets through again.
+
+Mail also corrects the domains. A failure saying the recipient's domain takes no mail (no such domain, no mail server, Mailgun's "No MX") counts as the first of the two answers, never the second, so a lookup always confirms it. Mail that reaches a domain after it was found dead has it looked up again, and a domain where mail reached someone in the last 30 days stays `risky` rather than dead.
 
 A verdict changes nothing about who a campaign mails. It's there for you and your agents to act on.
 
@@ -49,11 +59,12 @@ A verdict changes nothing about who a campaign mails. It's there for you and you
 | `private_mx` | risky | its mail servers have private addresses only |
 | `throwaway` | risky | it hands out disposable addresses, by the [list](https://github.com/disposable-email-domains/disposable-email-domains) the package keeps up to date or by the mail server it shares with domains on it |
 | `parked` | risky | its mail goes to a service for domains that are for sale or unused |
-| `typo` | with another | a domain in trouble one letter away from a big provider's, such as `gmal.com` |
+| `typo` | with another | a domain in trouble one letter away from a big provider's, such as `gmal.com`, or from one of your own commonest domains that mail reached |
 | `short_name` | risky | a Gmail name of exactly 6 characters |
 | `provider_name` | risky | a name Yahoo's or AOL's sign-up form refuses today |
 | `gibberish` | risky | a name that looks typed at random |
 | `role`, `test_name` | risky | `info@`, `sales@` and the like, or `test@` |
+| `failed` | risky | a bounce or a full mailbox since mail last reached it |
 
 A dead domain comes with why as well: `no_records` (no mail server and no address), `nxdomain` (no such domain), `null_mx` (it says itself that it takes no mail), `mx_nowhere` or `mx_loopback` (its mail servers lead nowhere).
 
@@ -69,7 +80,7 @@ An agent can ask for a check with `check_addresses`, after you approve, for a li
 
 ## Seeing one person's facts
 
-The facts sit on the subscriber (`address_state`, `address_reasons`, `domain`, `inbox`) and on `Mozex\Campaigns\Models\Domain`, one row per domain. `Mozex\Campaigns\Addresses\Verdicts` turns them into a verdict, for subscribers in hand or for a query:
+The facts sit on the subscriber (`address_state`, `address_reasons`, `domain`, `inbox`, and the evidence: `proven_at`, `proven_by`, `failed_at`, `failure_status`, `real_person_at`) and on `Mozex\Campaigns\Models\Domain`, one row per domain. They are about the address, so a new address starts without them. `get_subscriber` shows them to agents. `Mozex\Campaigns\Addresses\Verdicts` turns them into a verdict, for subscribers in hand or for a query:
 
 ```php
 use Mozex\Campaigns\Addresses\Verdicts;

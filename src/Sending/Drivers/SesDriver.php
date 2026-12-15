@@ -679,6 +679,8 @@ class SesDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsMetri
 
         $recipient = $outcome['recipient'];
         $diagnostic = is_string($recipient['diagnosticCode'] ?? null) ? $recipient['diagnosticCode'] : null;
+        $final = $outcome['failure']?->isFinal() === true;
+        $enhanced = $final ? $this->string($recipient['status'] ?? null, 16) : null;
 
         return new Feedback(
             providerEventId: trim($id),
@@ -697,6 +699,8 @@ class SesDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsMetri
                 'action' => $this->string($recipient['action'] ?? null, 32),
                 'diagnostic-code' => $diagnostic === null ? null : SendFailed::scrub($diagnostic, 255),
             ], fn (mixed $value): bool => $value !== null && $value !== ''),
+            enhancedStatus: $enhanced,
+            noMail: $final && in_array($enhanced, Feedback::NO_MAIL_STATUSES, true),
         );
     }
 

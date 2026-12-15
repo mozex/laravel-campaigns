@@ -12,6 +12,7 @@ use Mozex\Campaigns\Enums\DomainReason;
 use Mozex\Campaigns\Enums\DomainState;
 use Mozex\Campaigns\Fetching\PublicAddress;
 use Mozex\Campaigns\Models\Domain;
+use Mozex\Campaigns\Support\Engagement;
 
 /**
  * Whether domains take mail, read from DNS as a sending server reads it
@@ -45,6 +46,12 @@ class DomainCheck
      * lookup had told something before.
      */
     public const UNKNOWN_AFTER = 4;
+
+    /**
+     * Days during which mail that reached an address on a domain keeps the
+     * domain from being found dead: DNS said no twice, but mail went in.
+     */
+    public const PROVEN_DAYS = 30;
 
     /**
      * The mail servers looked at and kept, the most preferred first.
@@ -288,10 +295,12 @@ class DomainCheck
      * - couldn't tell leaves what an earlier lookup told, so one night of
      *   failing DNS changes nobody's standing, until UNKNOWN_AFTER in a row;
      * - a first definite "takes no mail" is dead_once, and only another one
-     *   at least DAY_HOURS after it makes the domain dead;
+     *   at least DAY_HOURS after it makes the domain dead, unless mail
+     *   reached an address on it within PROVEN_DAYS ($proven), which keeps
+     *   it dead_once;
      * - anything else is taken as it is.
      */
-    public static function settle(Domain $domain, DomainFinding $finding, CarbonInterface $now): void
+    public static function settle(Domain $domain, DomainFinding $finding, CarbonInterface $now, bool $proven = false): void
     {
         if ($finding->state === DomainState::Unknown) {
             $domain->unknown_count = min($domain->unknown_count + 1, 1000);
@@ -305,8 +314,8 @@ class DomainCheck
             // state that means it: one left behind would make a single new
             // answer look like the second.
             $since = in_array($domain->state, [DomainState::Dead, DomainState::DeadOnce], true) ? $domain->dead_at : null;
-            $confirmed = $domain->state === DomainState::Dead
-                || ($since !== null && $since->lessThanOrEqualTo($now->copy()->subHours(static::DAY_HOURS)));
+            $confirmed = ! $proven && ($domain->state === DomainState::Dead
+                || ($since !== null && $since->lessThanOrEqualTo($now->copy()->subHours(static::DAY_HOURS))));
 
             $domain->fill([
                 'state' => $dead && ! $confirmed ? DomainState::DeadOnce : $finding->state,
@@ -322,6 +331,15 @@ class DomainCheck
             'checked_at' => $now,
             'check_after' => $now->copy()->addHours(static::freshDays($domain) * static::DAY_HOURS),
         ]);
+    }
+
+    /**
+     * Since when mail that reached an address on a domain keeps it from
+     * being found dead, counted from the app's day.
+     */
+    public static function provenSince(): CarbonInterface
+    {
+        return Engagement::today()->subDays(static::PROVEN_DAYS);
     }
 
     /**

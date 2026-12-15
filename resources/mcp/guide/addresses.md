@@ -8,10 +8,14 @@ A check reads each address and looks up in DNS whether its domain takes mail. It
 
 Every address has one, worked out from what the checks found each time it is read:
 
-- `undeliverable`: no mail can reach it. No mailbox can have the address, or its domain takes no mail. A domain counts only once two lookups at least 20 hours apart agreed, or when nobody can register it.
-- `risky`: something about the address or its domain goes with bounces. Most risky addresses are still real people, so never treat one as a reason to remove or block someone.
+- `proven`: mail reached it lately (a delivery, a person's open or click, a confirmed sign-up): 24 months on Gmail, 12 elsewhere. It outweighs a spelling rule, never a dead domain.
+- `likely`: the app knows a real person is behind it.
 - `unknown`: checked, with nothing for or against it.
+- `risky`: something about the address or its domain goes with bounces. Most risky addresses are still real people, so never treat one as a reason to remove or block someone.
+- `undeliverable`: no mail can reach it. No mailbox can have the address, or its domain takes no mail. A domain counts only once two lookups at least 20 hours apart agreed, or when nobody can register it.
 - `unchecked`: no check has read it.
+
+`get_subscriber` shows the evidence in `address`: `proven_at` and `proven_by`, the latest bounce about the mailbox (`failed_at`, `failure_status`), and `real_person_at`.
 
 A verdict changes nothing about who a campaign mails: `preview_audience` counts these people like any others.
 
@@ -20,7 +24,7 @@ A verdict changes nothing about who a campaign mails: `preview_audience` counts 
 `get_list_health` counts them in `by_reason`, and `get_subscriber` shows one person's in `address.reasons`. The app may add its own.
 
 - The address itself, undeliverable: `malformed`, `ip_domain` (a bare IP address for a domain), `gmail_name` (a name Gmail gives nobody).
-- The address itself, risky: `short_name` (a 6-character Gmail name), `provider_name` (a name Yahoo's or AOL's sign-up form refuses today), `gibberish` (typed at random, by the look of it), `role` (`info@`, `sales@`), `test_name` (`test@`).
+- The address itself, risky: `short_name` (a 6-character Gmail name), `provider_name` (a name Yahoo's or AOL's sign-up form refuses today), `gibberish` (typed at random, by the look of it), `role` (`info@`, `sales@`), `test_name` (`test@`), `failed` (a bounce since mail last reached it).
 - Its domain, undeliverable: `dead` or `reserved` (kept for tests and examples), with why: `no_records` or `nxdomain` (it doesn't exist, or has no mail server), `null_mx` (it says itself that it takes no mail), `mx_nowhere` and `mx_loopback` (its mail servers lead nowhere).
 - Its domain, risky: `dead_once` (one lookup said it takes no mail, and a second hasn't agreed yet), `a_only` (no mail server named, only an address mail may be tried at), `private_mx`, `throwaway` (it hands out disposable addresses), `parked` (for sale or unused), `typo` (a domain in trouble that is one letter from a big provider's).
 

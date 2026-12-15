@@ -434,6 +434,11 @@ return [
      * is how long one run may look domains up: what is left waits for the
      * next. "allow_domains" are never called throwaway, "deny_domains"
      * always are; each covers the domains below it.
+     *
+     * "proof_months" is how long mail that reached an address (a delivery,
+     * an open, a click, a confirmed sign-up) proves it, by the mailbox
+     * provider its domain's name says: providers close mailboxes nobody
+     * signs in to, Google after two years, the others after one.
      */
     'addresses' => [
         'checks' => [
@@ -461,6 +466,13 @@ return [
         'minutes' => 60,
         'allow_domains' => [],
         'deny_domains' => [],
+        'proof_months' => [
+            'gmail' => 24,
+            'microsoft' => 12,
+            'yahoo' => 12,
+            'apple' => 12,
+            'other' => 12,
+        ],
     ],
 
     /*

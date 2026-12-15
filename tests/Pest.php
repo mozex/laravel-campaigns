@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Carbon\CarbonInterface;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
@@ -46,6 +47,7 @@ use Mozex\Campaigns\Sending\Drivers\DriverManager;
 use Mozex\Campaigns\Sending\Drivers\FakeDriver;
 use Mozex\Campaigns\Sending\OutgoingMessage;
 use Mozex\Campaigns\Sending\SendFailed;
+use Mozex\Campaigns\Support\Stubs;
 use Mozex\Campaigns\Support\Token;
 use Mozex\Campaigns\Tests\Fixtures\LoadsConfig;
 use Mozex\Campaigns\Tests\Fixtures\Mcp\SchemaCheckedServer;
@@ -903,4 +905,25 @@ function settingChanges(array $changes): array
     }
 
     return $nested;
+}
+
+/**
+ * Takes everything the 1.1 migration adds back out of the test's tables, as
+ * an app that updated the package and hasn't migrated has them.
+ */
+function withoutAddressStub(): void
+{
+    Schema::drop('campaign_domains');
+    Schema::drop('campaign_address_runs');
+    Schema::drop('campaign_delivery_reads');
+    Schema::table('campaign_messages', fn (Blueprint $table) => $table->dropColumn('failure_status'));
+    Schema::table('campaign_subscribers', function (Blueprint $table): void {
+        $table->dropIndex(['domain']);
+        $table->dropIndex(['inbox']);
+    });
+    Schema::table('campaign_subscribers', fn (Blueprint $table) => $table->dropColumn([
+        'domain', 'inbox', 'address_state', 'address_reasons', 'address_rules', 'address_checksum',
+        'proven_at', 'proven_by', 'failed_at', 'failure_status', 'real_person_at', 'address_checked_at',
+    ]));
+    app(Stubs::class)->forget();
 }

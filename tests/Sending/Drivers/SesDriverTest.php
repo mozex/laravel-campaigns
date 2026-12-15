@@ -465,6 +465,27 @@ describe('webhooks', function (): void {
         'an unknown type' => ['send', ['eventType' => 'Something'], null, null, null],
     ]);
 
+    it('keeps a bounce\'s enhanced code, and says when it means the recipient\'s domain takes no mail', function (string $status, bool $noMail): void {
+        $feedback = sesFeedback(sesEvent('bounce', ['detail' => [
+            'bounce' => ['bouncedRecipients' => [['emailAddress' => 'recipient@example.com', 'status' => $status, 'action' => 'failed']]],
+        ]]))[0];
+
+        expect($feedback->enhancedStatus)->toBe($status)->and($feedback->noMail)->toBe($noMail);
+    })->with([
+        'no such mailbox' => ['5.1.1', false],
+        'no such domain' => ['5.1.2', true],
+        'a null MX' => ['5.1.10', true],
+        'no route to it' => ['5.4.4', true],
+    ]);
+
+    it('keeps no code for a delay, which is still being tried', function (): void {
+        $feedback = sesFeedback(sesEvent('delivery-delay', ['detail' => [
+            'deliveryDelay' => ['delayedRecipients' => [['emailAddress' => 'recipient@example.com', 'status' => '4.4.4']]],
+        ]]))[0];
+
+        expect($feedback->enhancedStatus)->toBeNull()->and($feedback->noMail)->toBeFalse();
+    });
+
     it('finds the email by its uuid tag or SES\'s id, dated by the event\'s own time, keeping no address, IP, header or agent', function (): void {
         $feedback = sesFeedback(sesEvent('bounce', ['detail' => [
             'mail' => ['tags' => ['campaign-message' => ['0A1B2C3D-0000-4000-8000-000000000001'], 'campaign-test' => ['0a1b2c3d-0000-4000-8000-000000000002']]],

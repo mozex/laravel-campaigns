@@ -44,6 +44,14 @@ class VerdictTally
     protected array $found = [];
 
     /**
+     * The provider each domain's row names, or will name once the run makes
+     * it, null for none.
+     *
+     * @var array<string, ?string>
+     */
+    protected array $providers = [];
+
+    /**
      * @param  array<int, string>  $lists  the keys by id of the lists counted apart
      */
     public function __construct(protected array $lists) {}
@@ -56,9 +64,18 @@ class VerdictTally
         return isset($this->found[$domain]);
     }
 
-    public function find(string $domain, AddressVerdict $verdict): void
+    public function find(string $domain, AddressVerdict $verdict, ?string $provider = null): void
     {
         $this->found[$domain] = $verdict;
+        $this->providers[$domain] = $provider;
+    }
+
+    /**
+     * The provider the domain's row names, or will once the run makes it.
+     */
+    public function provider(?string $domain): ?string
+    {
+        return $this->providers[$domain ?? static::NO_DOMAIN] ?? null;
     }
 
     /**

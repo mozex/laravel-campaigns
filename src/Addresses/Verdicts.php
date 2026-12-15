@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Addresses;
 
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Mozex\Campaigns\Enums\AddressState;
 use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\DomainState;
+use Mozex\Campaigns\Enums\MailboxProvider;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Subscriber;
+use Mozex\Campaigns\Support\Engagement;
 use Mozex\Campaigns\Support\Stubs;
 
 /**
@@ -27,18 +30,31 @@ use Mozex\Campaigns\Support\Stubs;
  * An address no check has read is unchecked whatever its domain, and so is
  * every address in an app that hasn't run the 1.1 migration. A domain
  * nothing was told about counts against nobody.
+ *
+ * Mail that reached the address proves it for as long as its provider
+ * keeps a mailbox nobody signs in to (campaigns.addresses.proof_months, by
+ * the provider its domain's row names, none counting as others), unless a
+ * failure about the mailbox came since. Any proof, however old, outweighs
+ * a rule about how addresses are spelled, since the address took mail; a
+ * domain that takes none outweighs every proof.
  */
 class Verdicts
 {
     /**
      * The subscriber's columns ofAddress() reads.
      */
-    public const ADDRESS_COLUMNS = ['address_state', 'address_checked_at'];
+    public const ADDRESS_COLUMNS = ['address_state', 'address_checked_at', 'proven_at', 'failed_at', 'real_person_at'];
 
     /**
-     * The domain's columns ofDomain() and reasons() read.
+     * The domain's columns ofDomain() and reasons() read, and the provider
+     * ofAddress() is given.
      */
-    public const DOMAIN_COLUMNS = ['state', 'reason', 'private_mx', 'throwaway', 'parked', 'typo_of'];
+    public const DOMAIN_COLUMNS = ['state', 'reason', 'private_mx', 'throwaway', 'parked', 'typo_of', 'provider'];
+
+    /**
+     * Months of proof when the config gives none.
+     */
+    protected const PROOF_MONTHS = 12;
 
     /**
      * The domain states nothing can be delivered to.
@@ -53,15 +69,65 @@ class Verdicts
     /**
      * What the address's own row says, on a domain nothing is known against.
      *
-     * @param  object  $row  holding ADDRESS_COLUMNS
+     * @param  object  $row  holding ADDRESS_COLUMNS, as the database gives them or as about to be written
+     * @param  ?string  $provider  the provider its domain's row names (campaign_domains.provider); null for none
      */
-    public static function ofAddress(object $row): AddressVerdict
+    public static function ofAddress(object $row, ?string $provider = null): AddressVerdict
     {
+        $state = $row->address_state ?? null;
+        $state = $state instanceof AddressState ? $state->value : $state;
+        $proven = static::date($row->proven_at ?? null);
+        $failed = static::date($row->failed_at ?? null);
+        $failedSince = $failed !== null && ($proven === null || $failed >= $proven);
+
         return match (true) {
             ($row->address_checked_at ?? null) === null => AddressVerdict::Unchecked,
-            $row->address_state === AddressState::Fail->value => AddressVerdict::Undeliverable,
-            $row->address_state === AddressState::Warn->value => AddressVerdict::Risky,
+            $state === AddressState::Fail->value && $proven === null => AddressVerdict::Undeliverable,
+            $proven !== null && ! $failedSince && $proven >= static::provenSince($provider) => AddressVerdict::Proven,
+            in_array($state, [AddressState::Warn->value, AddressState::Fail->value], true), $failedSince => AddressVerdict::Risky,
+            ($row->real_person_at ?? null) !== null => AddressVerdict::Likely,
             default => AddressVerdict::Unknown,
+        };
+    }
+
+    /**
+     * Since when mail must have reached an address on the provider's
+     * domains to prove it now, as the database writes a date.
+     */
+    public static function provenSince(?string $provider): string
+    {
+        return Engagement::today()->subMonthsNoOverflow(static::proofMonths()[$provider ?? MailboxProvider::Other->value] ?? static::PROOF_MONTHS)->format('Y-m-d H:i:s');
+    }
+
+    /**
+     * How many months proof lasts, by provider, every provider named.
+     *
+     * @return array<string, int>
+     */
+    public static function proofMonths(): array
+    {
+        $configured = (array) config('campaigns.addresses.proof_months');
+        $others = is_numeric($configured[MailboxProvider::Other->value] ?? null) ? max(0, (int) $configured[MailboxProvider::Other->value]) : static::PROOF_MONTHS;
+        $months = [];
+
+        foreach (MailboxProvider::cases() as $provider) {
+            $value = $configured[$provider->value] ?? null;
+            $months[$provider->value] = is_numeric($value) ? max(0, (int) $value) : $others;
+        }
+
+        return $months;
+    }
+
+    /**
+     * A date as the database writes one, so dates compare as text: a row's
+     * own, or a date about to be written.
+     */
+    protected static function date(mixed $value): ?string
+    {
+        return match (true) {
+            $value instanceof DateTimeInterface => $value->format('Y-m-d H:i:s'),
+            is_string($value) && $value !== '' => substr($value, 0, 19),
+            default => null,
         };
     }
 
@@ -100,17 +166,26 @@ class Verdicts
     }
 
     /**
-     * Why, as short keys: the address checks' own, then the domain's. Empty
-     * when nothing is against the address.
+     * Why, as short keys: the address checks' own, a failure about the
+     * mailbox since the last proof, then the domain's. Empty when nothing is
+     * against the address.
      *
      * @param  list<string>  $address  the subscriber's address_reasons
      * @param  ?object  $domain  holding DOMAIN_COLUMNS
+     * @param  ?object  $row  holding ADDRESS_COLUMNS
      * @return list<string>
      */
-    public static function reasons(array $address, ?object $domain): array
+    public static function reasons(array $address, ?object $domain, ?object $row = null): array
     {
+        $failed = static::date($row->failed_at ?? null);
+        $proven = static::date($row->proven_at ?? null);
+
+        if ($failed !== null && ($proven === null || $failed >= $proven)) {
+            $address = [...$address, 'failed'];
+        }
+
         if ($domain === null) {
-            return $address;
+            return array_values(array_unique($address));
         }
 
         $dead = in_array($domain->state, [DomainState::Dead->value, DomainState::DeadOnce->value], true);
@@ -143,12 +218,13 @@ class Verdicts
 
         foreach ($subscribers as $subscriber) {
             $domain = $migrated ? $domains[$subscriber->domain] ?? null : null;
-            $verdict = static::combined(static::ofAddress((object) $subscriber->getAttributes()), static::ofDomain($domain));
+            $row = (object) $subscriber->getAttributes();
+            $verdict = static::combined(static::ofAddress($row, $domain->provider ?? null), static::ofDomain($domain));
             $checked = $verdict !== AddressVerdict::Unchecked;
 
             $verdicts[$subscriber->id] = [
                 'verdict' => $verdict,
-                'reasons' => $checked ? static::reasons($subscriber->address_reasons ?? [], $domain) : [],
+                'reasons' => $checked ? static::reasons($subscriber->address_reasons ?? [], $domain, $row) : [],
                 'checked_at' => $checked ? $subscriber->address_checked_at?->toIso8601String() : null,
                 'typo_of' => $checked ? $domain?->typo_of : null,
             ];
@@ -178,37 +254,206 @@ class Verdicts
      */
     public static function where(Builder $query, AddressVerdict $verdict): Builder
     {
-        $state = $query->qualifyColumn('address_state');
         $checked = $query->qualifyColumn('address_checked_at');
-        $nobody = fn (): Builder => $query->whereRaw('1 = 0');
 
         if (! Stubs::ran('1.1', $query->getModel()->getConnection())) {
-            return $verdict === AddressVerdict::Unchecked ? $query : $nobody();
+            return $verdict === AddressVerdict::Unchecked ? $query : $query->whereRaw('1 = 0');
         }
 
-        // A state is compared with its absence said apart: NULL is neither
-        // equal nor unequal to anything.
-        return match ($verdict) {
-            AddressVerdict::Unchecked => $query->whereNull($checked),
-            AddressVerdict::Undeliverable => $query
-                ->whereNotNull($checked)
-                ->where(fn (Builder $query): Builder => $query
-                    ->where($state, AddressState::Fail)
-                    ->orWhereExists(static::onDomain(static::DEAD))),
-            AddressVerdict::Risky => $query
-                ->whereNotNull($checked)
-                ->where(fn (Builder $query): Builder => $query->whereNull($state)->orWhere($state, '!=', AddressState::Fail))
-                ->whereNotExists(static::onDomain(static::DEAD))
-                ->where(fn (Builder $query): Builder => $query
-                    ->where($state, AddressState::Warn)
-                    ->orWhereExists(static::onDomain(static::DOUBTFUL, marked: true))),
-            AddressVerdict::Unknown => $query
-                ->whereNotNull($checked)
-                ->where(fn (Builder $query): Builder => $query->whereNull($state)->orWhere($state, AddressState::Pass))
-                ->whereNotExists(static::onDomain([...static::DEAD, ...static::DOUBTFUL], marked: true)),
-            // Nothing proves an address yet.
-            AddressVerdict::Proven, AddressVerdict::Likely => $nobody(),
-        };
+        if ($verdict === AddressVerdict::Unchecked) {
+            return $query->whereNull($checked);
+        }
+
+        $query->whereNotNull($checked);
+
+        if ($verdict === AddressVerdict::Undeliverable) {
+            return $query->where(fn (Builder $query): Builder => static::failsByItself($query)->orWhereExists(static::onDomain(static::DEAD)));
+        }
+
+        $query->whereNotExists(static::onDomain(static::DEAD))->where(fn (Builder $query): Builder => static::notFailingByItself($query));
+
+        if ($verdict === AddressVerdict::Proven) {
+            return static::proven($query);
+        }
+
+        $query->where(fn (Builder $query): Builder => static::notProven($query));
+        $state = $query->qualifyColumn('address_state');
+        $against = fn (Builder $query): Builder => $query
+            ->whereIn($state, [AddressState::Warn, AddressState::Fail])
+            ->orWhere(fn (Builder $query): Builder => static::failedSince($query))
+            ->orWhereExists(static::onDomain(static::DOUBTFUL, marked: true));
+
+        if ($verdict === AddressVerdict::Risky) {
+            return $query->where($against);
+        }
+
+        // Nothing against it: its state passed, or no check said anything.
+        // A state is compared with its absence said apart, since NULL is
+        // neither equal nor unequal to anything.
+        $query->where(fn (Builder $query): Builder => $query->whereNull($state)->orWhere($state, AddressState::Pass))
+            ->where(fn (Builder $query): Builder => static::notFailedSince($query))
+            ->whereNotExists(static::onDomain([...static::DEAD, ...static::DOUBTFUL], marked: true));
+
+        return $verdict === AddressVerdict::Likely
+            ? $query->whereNotNull($query->qualifyColumn('real_person_at'))
+            : $query->whereNull($query->qualifyColumn('real_person_at'));
+    }
+
+    /**
+     * An address its own text rules out, with no mail that reached it.
+     *
+     * @param  Builder<Subscriber>  $query
+     * @return Builder<Subscriber>
+     */
+    protected static function failsByItself(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $query): Builder => $query
+            ->where($query->qualifyColumn('address_state'), AddressState::Fail)
+            ->whereNull($query->qualifyColumn('proven_at')));
+    }
+
+    /**
+     * @param  Builder<Subscriber>  $query
+     * @return Builder<Subscriber>
+     */
+    protected static function notFailingByItself(Builder $query): Builder
+    {
+        $state = $query->qualifyColumn('address_state');
+
+        return $query->whereNull($state)
+            ->orWhere($state, '!=', AddressState::Fail)
+            ->orWhereNotNull($query->qualifyColumn('proven_at'));
+    }
+
+    /**
+     * A failure about the mailbox since the last proof, or with none.
+     *
+     * @param  Builder<Subscriber>  $query
+     * @return Builder<Subscriber>
+     */
+    protected static function failedSince(Builder $query): Builder
+    {
+        $failed = $query->qualifyColumn('failed_at');
+        $proven = $query->qualifyColumn('proven_at');
+
+        return $query->whereNotNull($failed)
+            ->where(fn (Builder $query): Builder => $query->whereNull($proven)->orWhereColumn($failed, '>=', $proven));
+    }
+
+    /**
+     * @param  Builder<Subscriber>  $query
+     * @return Builder<Subscriber>
+     */
+    protected static function notFailedSince(Builder $query): Builder
+    {
+        $failed = $query->qualifyColumn('failed_at');
+        $proven = $query->qualifyColumn('proven_at');
+
+        return $query->whereNull($failed)
+            ->orWhere(fn (Builder $query): Builder => $query->whereNotNull($proven)->whereColumn($failed, '<', $proven));
+    }
+
+    /**
+     * Mail reached the address within its provider's proof lifetime, with
+     * no failure about the mailbox since. The providers that keep proof
+     * equally long are asked together, through the domain's row; others,
+     * and an address whose domain has no row, take the others' lifetime.
+     *
+     * @param  Builder<Subscriber>  $query
+     * @return Builder<Subscriber>
+     */
+    protected static function proven(Builder $query): Builder
+    {
+        $proven = $query->qualifyColumn('proven_at');
+
+        return $query->whereNotNull($proven)
+            ->where(fn (Builder $query): Builder => static::notFailedSince($query))
+            ->where(function (Builder $query) use ($proven): void {
+                foreach (static::lifetimes() as ['since' => $since, 'providers' => $providers, 'others' => $others]) {
+                    $query->orWhere(fn (Builder $query): Builder => $query
+                        ->where($proven, '>=', $since)
+                        ->when(
+                            $others,
+                            fn (Builder $query): Builder => $query->whereNotExists(static::ofProviders(static::namedApart($providers))),
+                            fn (Builder $query): Builder => $query->whereExists(static::ofProviders($providers)),
+                        ));
+                }
+            });
+    }
+
+    /**
+     * Anything but proven(), said without a NOT over a column that may be
+     * NULL.
+     *
+     * @param  Builder<Subscriber>  $query
+     * @return Builder<Subscriber>
+     */
+    protected static function notProven(Builder $query): Builder
+    {
+        $proven = $query->qualifyColumn('proven_at');
+
+        return $query->whereNull($proven)
+            ->orWhere(fn (Builder $query): Builder => static::failedSince($query))
+            ->orWhere(function (Builder $query) use ($proven): void {
+                foreach (static::lifetimes() as ['since' => $since, 'providers' => $providers, 'others' => $others]) {
+                    $query->where(fn (Builder $query): Builder => $query
+                        ->where($proven, '<', $since)
+                        ->when(
+                            $others,
+                            fn (Builder $query): Builder => $query->orWhereExists(static::ofProviders(static::namedApart($providers))),
+                            fn (Builder $query): Builder => $query->orWhereNotExists(static::ofProviders($providers)),
+                        ));
+                }
+            });
+    }
+
+    /**
+     * The providers grouped by how long proof lasts on them, with since
+     * when that is and whether the group holds the others (no provider
+     * named, or no domain row).
+     *
+     * @return list<array{since: string, providers: list<string>, others: bool}>
+     */
+    protected static function lifetimes(): array
+    {
+        $groups = [];
+
+        foreach (static::proofMonths() as $provider => $months) {
+            $groups[$months]['providers'][] = $provider;
+            $groups[$months]['others'] = ($groups[$months]['others'] ?? false) || $provider === MailboxProvider::Other->value;
+        }
+
+        return array_map(fn (int $months, array $group): array => [
+            'since' => Engagement::today()->subMonthsNoOverflow($months)->format('Y-m-d H:i:s'),
+            'providers' => $group['providers'],
+            'others' => $group['others'],
+        ], array_keys($groups), array_values($groups));
+    }
+
+    /**
+     * The providers a domain's row names that aren't among these.
+     *
+     * @param  list<string>  $providers
+     * @return list<string>
+     */
+    protected static function namedApart(array $providers): array
+    {
+        return array_values(array_diff(array_column(MailboxProvider::cases(), 'value'), [...$providers, MailboxProvider::Other->value]));
+    }
+
+    /**
+     * The row of the subscriber's domain when it names one of these
+     * providers.
+     *
+     * @param  list<string>  $providers
+     * @return Builder<Domain>
+     */
+    protected static function ofProviders(array $providers): Builder
+    {
+        return Domain::query()
+            ->selectRaw('1')
+            ->whereColumn('campaign_domains.domain', 'campaign_subscribers.domain')
+            ->whereIn('campaign_domains.provider', $providers === [] ? [''] : $providers);
     }
 
     /**

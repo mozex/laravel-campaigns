@@ -64,6 +64,11 @@ use Throwable;
  * @property ?list<string> $address_reasons
  * @property ?int $address_rules
  * @property ?int $address_checksum
+ * @property ?Carbon $proven_at
+ * @property ?string $proven_by
+ * @property ?Carbon $failed_at
+ * @property ?string $failure_status
+ * @property ?Carbon $real_person_at
  * @property ?Carbon $address_checked_at
  * @property ?Carbon $created_at
  * @property ?Carbon $updated_at
@@ -75,8 +80,20 @@ class Subscriber extends Model
     use HasFactory;
 
     /**
-     * The address checks' columns as an address nothing has checked has
-     * them.
+     * What mail and the app showed about the address and the person behind
+     * it, as nothing has shown it yet.
+     */
+    public const UNPROVEN = [
+        'proven_at' => null,
+        'proven_by' => null,
+        'failed_at' => null,
+        'failure_status' => null,
+        'real_person_at' => null,
+    ];
+
+    /**
+     * What is known about an address as an address nothing has checked or
+     * proven has it: all of it goes when the address changes.
      */
     public const UNCHECKED = [
         'address_state' => null,
@@ -84,6 +101,7 @@ class Subscriber extends Model
         'address_rules' => null,
         'address_checksum' => null,
         'address_checked_at' => null,
+        ...self::UNPROVEN,
     ];
 
     protected $table = 'campaign_subscribers';
@@ -108,7 +126,7 @@ class Subscriber extends Model
     ];
 
     /**
-     * @return array{custom_fields: 'array', last_opened_at: 'datetime', last_clicked_at: 'datetime', last_active_at: 'datetime', first_mailed_at: 'datetime', opted_out_at: 'datetime', blocked_at: 'datetime', blocked_reason: class-string<BlockReason>, soft_bounces: 'integer', confirmation_sent_at: 'datetime', address_state: class-string<AddressState>, address_reasons: 'array', address_rules: 'integer', address_checksum: 'integer', address_checked_at: 'datetime'}
+     * @return array{custom_fields: 'array', last_opened_at: 'datetime', last_clicked_at: 'datetime', last_active_at: 'datetime', first_mailed_at: 'datetime', opted_out_at: 'datetime', blocked_at: 'datetime', blocked_reason: class-string<BlockReason>, soft_bounces: 'integer', confirmation_sent_at: 'datetime', address_state: class-string<AddressState>, address_reasons: 'array', address_rules: 'integer', address_checksum: 'integer', address_checked_at: 'datetime', proven_at: 'datetime', failed_at: 'datetime', real_person_at: 'datetime'}
      */
     protected function casts(): array
     {
@@ -128,6 +146,9 @@ class Subscriber extends Model
             'address_rules' => 'integer',
             'address_checksum' => 'integer',
             'address_checked_at' => 'datetime',
+            'proven_at' => 'datetime',
+            'failed_at' => 'datetime',
+            'real_person_at' => 'datetime',
         ];
     }
 

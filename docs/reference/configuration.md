@@ -90,6 +90,7 @@ The keys a person changes while campaigns run can also be stored in the database
 | `addresses.fresh_days` | `mail` 30, `a_only`, `dead` and `reserved` 7, `dead_once` 1, `unknown` `[1, 2, 4, 7]` | how many days an answer holds before the domain is looked up again, by what it said; for a lookup that couldn't tell, longer each time in a row. A day here is 20 hours, so yesterday's check is due by today's run |
 | `addresses.minutes` | `60` | how long one run may look domains up; the rest waits for the next |
 | `addresses.allow_domains`, `deny_domains` | `[]` | domains never called throwaway, and ones always called it, each with the domains below it; a domain on both is allowed |
+| `addresses.proof_months` | `gmail` 24, `microsoft`, `yahoo`, `apple` and `other` 12 | how many months mail that reached an address proves it, by the mailbox provider its domain's name says: providers close mailboxes nobody signs in to |
 
 What a check answers is a finding, `AddressFinding::pass()`, `warn('reason')`, `fail('reason')` or `unknown()`:
 

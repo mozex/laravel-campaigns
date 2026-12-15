@@ -9,24 +9,32 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Mozex\Campaigns\Actions\ApplyFeedbackAction;
+use Mozex\Campaigns\Actions\ConfirmSubscriptionAction;
 use Mozex\Campaigns\Actions\RecordFeedbackAction;
 use Mozex\Campaigns\Actions\UnsubscribeAction;
 use Mozex\Campaigns\Enums\BlockReason;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\ConsentAction;
 use Mozex\Campaigns\Enums\DeliveryFailure;
+use Mozex\Campaigns\Enums\DomainReason;
+use Mozex\Campaigns\Enums\DomainState;
 use Mozex\Campaigns\Enums\FeedbackResult;
 use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\MessageStatus;
+use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Events\CampaignPausedEvent;
 use Mozex\Campaigns\Jobs\ProcessFeedbackJob;
 use Mozex\Campaigns\Models\Campaign;
+use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\ConsentRecord;
+use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\ProviderEvent;
 use Mozex\Campaigns\Models\Subscriber;
+use Mozex\Campaigns\Models\Subscription;
 use Mozex\Campaigns\Models\TestSend;
 use Mozex\Campaigns\Sending\Feedback;
+use Mozex\Campaigns\Support\ConsentContext;
 use Mozex\Campaigns\Support\Token;
 
 beforeEach(function (): void {
@@ -641,4 +649,149 @@ it('runs the stop-loss once the effects have committed, a pause listener that fa
         ->pause_reason->toBe('The stop-loss paused it: 10 of 100 emails bounced hard, reaching the limit of 10 before 200 emails (early_hard_bounces).');
 
     Exceptions::assertReported(fn (RuntimeException $exception): bool => $exception->getMessage() === 'the alert broke');
+});
+
+describe('proof that mail reached an address', function (): void {
+    it('proves the address by a delivery or a person\'s open or click, a day at a time, only ever forward', function (string $driver): void {
+        useDatabase($driver);
+        $subscriber = Subscriber::factory()->create(['email' => 'reader@example.org']);
+        $message = messageTo($subscriber, ['delivered_at' => null]);
+        $proof = fn (): array => [iso($subscriber->fresh()?->proven_at), $subscriber->fresh()?->proven_by];
+
+        says($message, 'delivered', ['occurredAt' => secondsAgo(3000)]);
+        $afterDelivery = $proof();
+        // A scanner's click proves nothing: it may be opening a returned copy.
+        says($message, 'clicked', ['occurredAt' => secondsAgo(2990), 'bot' => 'scanner']);
+        // Proof is kept to the day: the same day's open writes nothing.
+        says($message, 'opened', ['occurredAt' => secondsAgo(60)]);
+        $sameDay = $proof();
+
+        $this->travel(1)->day();
+        says($message, 'clicked', ['occurredAt' => secondsAgo(60)]);
+        $nextDay = $proof();
+        // Read late, an older delivery moves nothing back.
+        says($message, 'delivered', ['occurredAt' => secondsAgo(4000)]);
+
+        expect($afterDelivery)->toBe([iso(secondsAgo(3000)->subDay()), 'delivered'])
+            ->and($sameDay)->toBe($afterDelivery)
+            ->and($nextDay)->toBe([iso(secondsAgo(60)), 'clicked'])
+            ->and($proof())->toBe($nextDay);
+    })->with('databases');
+
+    it('proves nothing by a machine\'s open or by a hit on an email that failed, and takes a new proof after a failure', function (string $driver): void {
+        useDatabase($driver);
+        $subscriber = Subscriber::factory()->create();
+        $failed = messageTo($subscriber);
+        $later = messageTo($subscriber);
+
+        says($later, 'delivered', ['occurredAt' => secondsAgo(7100)]);
+        says($failed, 'opened', ['occurredAt' => secondsAgo(7000), 'bot' => 'apple']);
+        $afterMachine = iso($subscriber->fresh()?->proven_at);
+        says($failed, 'hard bounce', ['occurredAt' => secondsAgo(3600), 'failure' => DeliveryFailure::SoftBounce, 'reason' => 'old']);
+        // Someone looking at the failed email's copy.
+        says($failed, 'opened', ['occurredAt' => secondsAgo(1800)]);
+        $afterFailedCopy = iso($subscriber->fresh()?->proven_at);
+        // Within the day of the last proof, yet news after a failure.
+        says($later, 'opened', ['occurredAt' => secondsAgo(600)]);
+
+        expect($afterMachine)->toBe(iso(secondsAgo(7100)))
+            ->and($afterFailedCopy)->toBe(iso(secondsAgo(7100)))
+            ->and(iso($subscriber->fresh()?->proven_at))->toBe(iso(secondsAgo(600)))
+            ->and(iso($subscriber->fresh()?->failed_at))->toBe(iso(secondsAgo(3600)));
+    })->with('databases');
+
+    it('proves nothing about a new address by a late open of mail to the old one, nor by a send or a soft failure', function (string $driver): void {
+        useDatabase($driver);
+        $person = Subscriber::factory()->create(['email' => 'reader-old@example.org']);
+        $toOld = messageTo($person);
+        $person->update(['email' => 'reader-new@example.org']);
+        $soft = messageTo(Subscriber::factory()->create(['email' => 'full@example.org']));
+
+        says($toOld, 'opened');
+        says($toOld, 'clicked');
+        says($soft, 'hard bounce', ['failure' => DeliveryFailure::SoftBounce, 'reason' => 'old', 'code' => 452, 'enhancedStatus' => '4.2.2']);
+
+        expect($person->fresh()?->proven_at)->toBeNull()
+            ->and(Subscriber::findByEmail('reader-old@example.org'))->toBeNull()
+            ->and(Subscriber::findByEmail('full@example.org'))
+            ->proven_at->toBeNull()
+            ->failure_status->toBe('4.2.2')
+            ->and(iso(Subscriber::findByEmail('full@example.org')?->failed_at))->toBe(iso($soft->fresh()?->failed_at));
+    })->with('databases');
+
+    it('keeps a failure about the mailbox on the address\'s own row with its code, and the sender\'s on the email alone', function (string $driver): void {
+        useDatabase($driver);
+        $gone = Subscriber::factory()->create();
+        $refused = Subscriber::factory()->create();
+        $bounce = messageTo($gone);
+        $blocked = messageTo($refused);
+
+        says($bounce, 'hard bounce', ['enhancedStatus' => '5.1.1']);
+        says($blocked, 'hard bounce', ['failure' => DeliveryFailure::SenderBlocked, 'reason' => 'espblock', 'enhancedStatus' => '5.7.1']);
+        // Not a code: kept nowhere.
+        says(messageTo($refused), 'hard bounce', ['failure' => DeliveryFailure::Other, 'enhancedStatus' => 'mailbox <a@b.c>']);
+
+        expect($bounce->fresh()?->failure_status)->toBe('5.1.1')
+            ->and($gone->fresh())->failure_status->toBe('5.1.1')->failed_at->not->toBeNull()
+            ->and($blocked->fresh()?->failure_status)->toBe('5.7.1')
+            ->and($refused->fresh())->failure_status->toBeNull()->failed_at->toBeNull()
+            ->and(CampaignMessage::query()->whereNotNull('failure_status')->count())->toBe(2);
+    })->with('databases');
+
+    it('looks a dead domain up again once mail reaches it after it died, never on older news', function (string $driver): void {
+        useDatabase($driver);
+        $dead = Domain::factory()->dead(DomainReason::NullMx)->create(['domain' => 'back.io', 'dead_at' => now()->subDays(2), 'check_after' => now()->addDays(5)]);
+        $message = messageTo(Subscriber::factory()->create(['email' => 'sam@back.io']));
+
+        says($message, 'delivered', ['occurredAt' => now()->subDays(3)]);
+        $afterOldNews = $dead->fresh();
+        says($message, 'opened', ['occurredAt' => secondsAgo(60)]);
+
+        expect($afterOldNews?->state)->toBe(DomainState::Dead)
+            ->and($dead->fresh())
+            ->state->toBe(DomainState::Unknown)
+            ->dead_at->toBeNull()
+            ->check_after->toBeNull()
+            ->reason->toBeNull();
+    })->with('databases');
+
+    it('takes a failure saying the domain takes no mail as the first of the two answers only, and a bounce as a reason to look again', function (string $driver): void {
+        useDatabase($driver);
+        $checked = now()->subDays(3);
+        $working = Domain::factory()->create(['domain' => 'quiet.io', 'state' => DomainState::Mail, 'checked_at' => $checked, 'check_after' => now()->addDays(20)]);
+        $doubtful = Domain::factory()->create(['domain' => 'doubt.io', 'state' => DomainState::DeadOnce, 'dead_at' => now()->subDays(2), 'checked_at' => now()->subDays(2), 'check_after' => now()->addDays(1)]);
+        $fresh = Domain::factory()->create(['domain' => 'fresh.io', 'state' => DomainState::Mail, 'checked_at' => now(), 'check_after' => now()->addDays(30)]);
+        $stale = Domain::factory()->create(['domain' => 'stale.io', 'state' => DomainState::Mail, 'checked_at' => $checked, 'check_after' => now()->addDays(20)]);
+        $noMail = ['failure' => DeliveryFailure::SoftBounce, 'reason' => 'old', 'code' => 498, 'noMail' => true, 'occurredAt' => secondsAgo(600)];
+
+        says(messageTo(Subscriber::factory()->create(['email' => 'a@quiet.io'])), 'hard bounce', $noMail);
+        says(messageTo(Subscriber::factory()->create(['email' => 'b@quiet.io'])), 'hard bounce', $noMail);
+        says(messageTo(Subscriber::factory()->create(['email' => 'a@doubt.io'])), 'hard bounce', $noMail);
+        // Older than the lookup that found it taking mail: no news.
+        says(messageTo(Subscriber::factory()->create(['email' => 'a@fresh.io'])), 'hard bounce', [...$noMail, 'occurredAt' => now()->subDay()]);
+        says(messageTo(Subscriber::factory()->create(['email' => 'a@stale.io'])), 'hard bounce', ['enhancedStatus' => '5.1.1', 'occurredAt' => secondsAgo(600)]);
+
+        expect($working->fresh())
+            ->state->toBe(DomainState::DeadOnce)
+            ->and(iso($working->fresh()?->dead_at))->toBe(iso(secondsAgo(600)))
+            ->and(iso($working->fresh()?->check_after))->toBe(iso(secondsAgo(600)->addHours(20)))
+            ->and($doubtful->fresh())->state->toBe(DomainState::DeadOnce)
+            ->and(iso($doubtful->fresh()?->dead_at))->toBe(iso(now()->subDays(2)))
+            ->and($fresh->fresh()?->state)->toBe(DomainState::Mail)
+            ->and(iso($stale->fresh()?->check_after))->toBe(iso(now()))
+            // Never a hard bounce, never a block.
+            ->and(Subscriber::query()->whereNotNull('blocked_at')->pluck('email')->all())->toBe(['a@stale.io']);
+    })->with('databases');
+
+    it('proves the address of a confirmed double opt-in', function (string $driver): void {
+        useDatabase($driver);
+        $list = CampaignList::factory()->create(['double_opt_in' => true]);
+        $subscriber = Subscriber::factory()->create();
+        $subscription = Subscription::factory()->for($subscriber)->for($list, 'list')->create(['status' => SubscriptionStatus::Pending]);
+
+        app(ConfirmSubscriptionAction::class)->execute($subscription, new ConsentContext(source: ConfirmSubscriptionAction::PAGE));
+
+        expect($subscriber->fresh())->proven_by->toBe('confirmed')
+            ->and(iso($subscriber->fresh()?->proven_at))->toBe(iso(now()));
+    })->with('databases');
 });

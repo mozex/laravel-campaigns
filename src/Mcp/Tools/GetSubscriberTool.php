@@ -17,6 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 use Mozex\Campaigns\Enums\ConsentAction;
 use Mozex\Campaigns\Enums\ConsentBasis;
+use Mozex\Campaigns\Enums\ProofSource;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Mcp\Schemas;
 use Mozex\Campaigns\Reports\SubscriberSummary;
@@ -44,6 +45,11 @@ class GetSubscriberTool extends CampaignsTool
                 'reasons' => $schema->array()->items($schema->string())->required()->description('What is against it, the first '.SubscriberSummary::REASONS.': the addresses topic of get_guide says what each means.'),
                 'checked_at' => $schema->string()->nullable()->required()->description('When a check last read the address; its domain is looked up on a schedule of its own.'),
                 'typo_of' => $schema->string()->nullable()->required()->description('What its domain was probably meant to be. A suggestion: never change an address on it.'),
+                'proven_at' => $schema->string()->nullable()->required()->description('When mail last reached the address.'),
+                'proven_by' => $schema->string()->enum([...array_column(ProofSource::cases(), 'value'), null])->nullable()->required()->description('What showed it.'),
+                'failed_at' => $schema->string()->nullable()->required()->description('The latest final failure about its mailbox, a bounce; one since the last proof makes it risky.'),
+                'failure_status' => $schema->string()->nullable()->required()->description('That failure\'s enhanced status code, as in 5.1.1.'),
+                'real_person_at' => $schema->string()->nullable()->required()->description('When the app last showed a real person is behind it.'),
             ])->description('Whether mail can reach the address, as far as anyone can know without sending it one.'),
             'timezone' => $schema->string()->nullable(),
             'soft_bounces' => $schema->integer()->description('Temporary failures in a row; three block the address.'),

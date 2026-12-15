@@ -2,17 +2,17 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Mozex\Campaigns\Addresses\Verdicts;
 use Mozex\Campaigns\Enums\AddressState;
 use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\DomainReason;
 use Mozex\Campaigns\Enums\DomainState;
+use Mozex\Campaigns\Enums\MailboxProvider;
 use Mozex\Campaigns\Enums\Throwaway;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Subscriber;
-use Mozex\Campaigns\Support\Stubs;
 
 /**
  * A subscriber as the address check leaves one, without running it.
@@ -92,6 +92,76 @@ it('judges every kind of address on every kind of domain, the same in PHP and in
     expect($inPhp)->toBe($expected)->and($inSql)->toBe($expected);
 })->with('databases');
 
+it('judges proof, failures and real people the same in PHP and in the database', function (string $driver): void {
+    useDatabase($driver);
+    $this->travelTo(Carbon::parse('2026-12-15 12:00:00'));
+    // Microsoft's mailboxes kept longer here, so three lifetimes are asked
+    // apart: Gmail's 24 months, Microsoft's 30, and 12 for the others.
+    config()->set('campaigns.addresses.proof_months.microsoft', 30);
+
+    Domain::factory()->create(['domain' => 'gmail.com', 'provider' => MailboxProvider::Gmail, 'state' => DomainState::Mail]);
+    Domain::factory()->create(['domain' => 'outlook.com', 'provider' => MailboxProvider::Microsoft, 'state' => DomainState::Mail]);
+    Domain::factory()->create(['domain' => 'mail.io', 'state' => DomainState::Mail]);
+    Domain::factory()->create(['domain' => 'bare.io', 'state' => DomainState::AddressOnly]);
+    Domain::factory()->dead(DomainReason::NullMx)->create(['domain' => 'dead.io']);
+
+    $recent = '2026-11-01 08:00:00';
+    $months18 = '2025-06-01 08:00:00';
+    $months23 = '2025-01-01 08:00:00';
+    $people = [
+        // email => [state, proven_at, failed_at, real_person_at, expected]
+        'kept@gmail.com' => [AddressState::Pass, $months18, null, null, 'proven'],
+        'kept@outlook.com' => [AddressState::Pass, $months23, null, null, 'proven'],
+        'gone@gmail.com' => [AddressState::Pass, '2024-12-01 08:00:00', null, null, 'unknown'],
+        'gone@mail.io' => [AddressState::Pass, $months18, null, null, 'unknown'],
+        'fresh@mail.io' => [AddressState::Pass, $recent, null, null, 'proven'],
+        'fresh@no-row.io' => [AddressState::Pass, $recent, null, null, 'proven'],
+        'gone@no-row.io' => [AddressState::Pass, $months18, null, null, 'unknown'],
+        'since@mail.io' => [AddressState::Pass, $recent, '2026-12-01 08:00:00', null, 'risky'],
+        'same@mail.io' => [AddressState::Pass, $recent, $recent, null, 'risky'],
+        'before@mail.io' => [AddressState::Pass, $recent, '2026-10-01 08:00:00', null, 'proven'],
+        'bounced@mail.io' => [AddressState::Pass, null, $recent, null, 'risky'],
+        'spelled@gmail.com' => [AddressState::Fail, $months18, null, null, 'proven'],
+        'spelled@mail.io' => [AddressState::Fail, $months18, null, null, 'risky'],
+        'spelled-now@mail.io' => [AddressState::Fail, $recent, null, null, 'proven'],
+        'spelled-failed@mail.io' => [AddressState::Fail, $recent, '2026-12-01 08:00:00', null, 'risky'],
+        'warned@mail.io' => [AddressState::Warn, $recent, null, null, 'proven'],
+        'real@mail.io' => [AddressState::Pass, null, null, $recent, 'likely'],
+        'real-gone@mail.io' => [AddressState::Pass, $months18, null, $recent, 'likely'],
+        'real@bare.io' => [AddressState::Pass, null, null, $recent, 'risky'],
+        'real-warned@mail.io' => [AddressState::Warn, null, null, $recent, 'risky'],
+        'real-bounced@mail.io' => [AddressState::Pass, null, $recent, $recent, 'risky'],
+        'proven@bare.io' => [AddressState::Pass, $recent, null, null, 'proven'],
+        'proven@dead.io' => [AddressState::Pass, $recent, null, null, 'undeliverable'],
+        'blank@mail.io' => [null, $recent, null, null, 'proven'],
+    ];
+
+    foreach ($people as $email => [$state, $proven, $failed, $real]) {
+        checkedSubscriber($email, $state)->forceFill(['proven_at' => $proven, 'failed_at' => $failed, 'real_person_at' => $real])->save();
+    }
+
+    Subscriber::factory()->create(['email' => 'unread@mail.io'])->forceFill(['proven_at' => $recent])->save();
+    $expected = [...array_map(fn (array $person): string => $person[4], $people), 'unread@mail.io' => 'unchecked'];
+
+    $everyone = Subscriber::query()->get();
+    $inPhp = $everyone->mapWithKeys(fn (Subscriber $subscriber): array => [$subscriber->email => Verdicts::of($everyone)[$subscriber->id]['verdict']->value])->all();
+    $inSql = [];
+
+    foreach (AddressVerdict::cases() as $verdict) {
+        foreach (Verdicts::where(Subscriber::query(), $verdict)->pluck('email') as $email) {
+            expect($inSql)->not->toHaveKey($email);
+            $inSql[$email] = $verdict->value;
+        }
+    }
+
+    ksort($expected);
+    ksort($inPhp);
+    ksort($inSql);
+
+    expect($inPhp)->toBe($expected)->and($inSql)->toBe($expected)
+        ->and(Verdicts::of([$everyone->firstWhere('email', 'since@mail.io')])[$everyone->firstWhere('email', 'since@mail.io')?->id]['reasons'])->toBe(['failed']);
+})->with('databases');
+
 it('puts the two halves of a verdict together', function (string $address, string $domain, string $verdict): void {
     expect(Verdicts::combined(AddressVerdict::from($address), AddressVerdict::from($domain)))->toBe(AddressVerdict::from($verdict));
 })->with([
@@ -129,10 +199,7 @@ it('says why, with what a misspelled domain was meant to be', function (): void 
 });
 
 it('reads everyone as unchecked in an app that hasn\'t run the 1.1 migration', function (): void {
-    Schema::drop('campaign_domains');
-    Schema::table('campaign_subscribers', fn ($table) => $table->dropIndex(['domain']));
-    Schema::table('campaign_subscribers', fn ($table) => $table->dropColumn(['domain', 'address_state', 'address_reasons', 'address_checked_at']));
-    app(Stubs::class)->forget();
+    withoutAddressStub();
 
     $subscriber = Subscriber::factory()->create(['email' => 'jd@gmail.com'])->refresh();
     $queries = 0;

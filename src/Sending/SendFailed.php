@@ -14,7 +14,9 @@ use RuntimeException;
  * quotes the provider's answer: an error tracker sends both. A rejected
  * email may say its refusal named a mailbox that doesn't exist
  * (deliveryFailure: a hard bounce), which then acts as the service's own
- * bounce would; no other delivery failure is read here.
+ * bounce would; no other delivery failure is read here. enhancedStatus is
+ * the refusal's RFC 3463 code (5.1.1) when the server gave one, and noMail
+ * says it means the recipient's domain takes no mail.
  */
 class SendFailed extends RuntimeException
 {
@@ -23,6 +25,8 @@ class SendFailed extends RuntimeException
         string $message,
         public readonly ?int $status = null,
         public readonly ?DeliveryFailure $deliveryFailure = null,
+        public readonly ?string $enhancedStatus = null,
+        public readonly bool $noMail = false,
     ) {
         parent::__construct($message);
     }

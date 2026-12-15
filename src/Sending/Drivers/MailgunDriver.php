@@ -199,6 +199,12 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsE
     protected const UNREACHABLE = 612;
 
     /**
+     * Mailgun's code for a recipient domain with no mail server ("No MX"),
+     * a permanent failure it doesn't retry.
+     */
+    protected const NO_MX = 498;
+
+    /**
      * The most pages of 100 one message's lookup reads.
      */
     protected const MESSAGE_PAGES = 5;
@@ -1213,6 +1219,8 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsE
         $reason = $this->string($event['reason'] ?? null);
         $code = is_numeric($status['code'] ?? null) ? (int) $status['code'] : null;
         $bounceType = $this->string($status['bounce-type'] ?? null);
+        $failure = $type === FeedbackType::Failed ? $this->deliveryFailure($severity, $reason, $code, $bounceType) : null;
+        $enhanced = $this->string($status['enhanced-code'] ?? null, 16);
 
         return new Feedback(
             providerEventId: $id,
@@ -1223,7 +1231,7 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsE
             providerMessageId: $messageId,
             severity: $severity,
             reason: $reason,
-            failure: $type === FeedbackType::Failed ? $this->deliveryFailure($severity, $reason, $code, $bounceType) : null,
+            failure: $failure,
             code: $code,
             replayKey: $replayKey,
             payload: array_filter([
@@ -1237,6 +1245,8 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsE
                 'is-test-mode' => is_bool($flags['is-test-mode'] ?? null) ? $flags['is-test-mode'] : null,
                 'is-routed' => is_bool($flags['is-routed'] ?? null) ? $flags['is-routed'] : null,
             ], fn (mixed $value): bool => $value !== null && $value !== []),
+            enhancedStatus: $failure === null ? null : $enhanced,
+            noMail: $failure?->isFinal() === true && ($code === static::NO_MX || in_array($enhanced, Feedback::NO_MAIL_STATUSES, true)),
         );
     }
 

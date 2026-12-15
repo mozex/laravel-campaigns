@@ -89,6 +89,14 @@ class SubscriberSummary
         $subscriptions = $subscriber->subscriptions()->orderBy('list_id')->limit(static::DETAIL_LISTS)->get();
         $records = $subscriber->consentRecords()->orderByDesc('occurred_at')->orderByDesc('id')->limit(static::LEDGER_ENTRIES)->get();
         $address = Verdicts::of([$subscriber])[$subscriber->id];
+        $facts = $subscriber->getAttributes();
+        $proof = array_key_exists('proven_at', $facts) ? [
+            'proven_at' => static::date($subscriber->proven_at),
+            'proven_by' => $subscriber->proven_by,
+            'failed_at' => static::date($subscriber->failed_at),
+            'failure_status' => $subscriber->failure_status,
+            'real_person_at' => static::date($subscriber->real_person_at),
+        ] : ['proven_at' => null, 'proven_by' => null, 'failed_at' => null, 'failure_status' => null, 'real_person_at' => null];
         $keys = static::listKeys([...$subscriptions->pluck('list_id')->all(), ...$records->pluck('list_id')->filter()->all()]);
 
         return [
@@ -98,6 +106,7 @@ class SubscriberSummary
                 'reasons' => array_slice($address['reasons'], 0, static::REASONS),
                 'checked_at' => $address['checked_at'],
                 'typo_of' => $address['typo_of'],
+                ...$proof,
             ],
             'timezone' => ShownText::of($subscriber->timezone),
             'soft_bounces' => $subscriber->soft_bounces,

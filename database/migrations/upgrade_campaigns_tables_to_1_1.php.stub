@@ -74,6 +74,22 @@ return new class extends Migration
             $table->string('error', 500)->nullable();
         });
 
+        // Where the app's other mail was last read up to, per driver and
+        // sending domain (campaigns:read-deliveries).
+        Schema::create('campaign_delivery_reads', function (Blueprint $table) use ($binary): void {
+            $table->id();
+            $table->string('driver', 50);
+            $table->string('domain', 253)->collation($binary);
+            $table->timestamp('read_until')->nullable();
+            $table->timestamps();
+            $table->unique(['driver', 'domain']);
+        });
+
+        // The enhanced status code of a final failure (5.1.1).
+        Schema::table('campaign_messages', function (Blueprint $table): void {
+            $table->string('failure_status', 16)->nullable();
+        });
+
         Schema::table('campaign_subscribers', function (Blueprint $table) use ($binary): void {
             // Written with the address: its domain, and for a Gmail address
             // the one inbox every spelling of it reaches.
@@ -87,6 +103,16 @@ return new class extends Migration
             $table->jsonb('address_reasons')->nullable();
             $table->unsignedInteger('address_rules')->nullable();
             $table->unsignedInteger('address_checksum')->nullable();
+            // The latest proof that mail reached the address (a delivery, an
+            // open, a click, a confirmation) and what gave it, the latest
+            // final failure about its mailbox with its enhanced status code,
+            // and when the app last showed a real person is behind it. Each
+            // is about this address and goes when it changes.
+            $table->timestamp('proven_at')->nullable();
+            $table->string('proven_by', 16)->nullable();
+            $table->timestamp('failed_at')->nullable();
+            $table->string('failure_status', 16)->nullable();
+            $table->timestamp('real_person_at')->nullable();
             // The last column added, by which the package tells that all of
             // this ran (Support\Stubs): keep it last.
             $table->timestamp('address_checked_at')->nullable();

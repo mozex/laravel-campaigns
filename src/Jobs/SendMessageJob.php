@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Str;
+use Mozex\Campaigns\Actions\ApplyFeedbackAction;
 use Mozex\Campaigns\Actions\EnforceStopLossAction;
 use Mozex\Campaigns\Actions\PauseCampaignAction;
 use Mozex\Campaigns\Actions\RecordFeedbackAction;
@@ -30,6 +31,7 @@ use Mozex\Campaigns\Sending\MessageComposer;
 use Mozex\Campaigns\Sending\SendFailed;
 use Mozex\Campaigns\Sending\SendReceipt;
 use Mozex\Campaigns\Support\Settings;
+use Mozex\Campaigns\Support\Stubs;
 use Mozex\Campaigns\Support\Token;
 use Throwable;
 
@@ -100,6 +102,9 @@ class SendMessageJob implements ShouldQueue
         // after it reads them, and a failure there would leave the email
         // sending, never sent again.
         Settings::current()->load();
+        // Asked now, and kept for the process, so a refusal's write after the
+        // send can't fail on asking.
+        Stubs::ran('1.1');
 
         if (! $this->take($token, $trackingToken, $name)) {
             return;
@@ -295,30 +300,44 @@ class SendMessageJob implements ShouldQueue
         $now = now();
         // A hard bounce is the one a send can tell; anything else a driver
         // names (a soft bounce, a deferral) would mean a later retry, which
-        // a refusal for good has none of.
+        // a refusal for good has none of. A refusal saying the domain takes
+        // no mail says nothing about the sender, so it is no rejection.
         $bounce = $failed->deliveryFailure === DeliveryFailure::HardBounce ? DeliveryFailure::HardBounce : null;
+        $domainsOwn = $bounce === null && $failed->noMail;
 
         $this->finish(MessageStatus::Failed, [
             'failed_at' => $now,
-            'failure_reason' => $bounce->value ?? SendFailure::Rejected->value,
+            'failure_reason' => $bounce->value ?? ($domainsOwn ? DeliveryFailure::Other->value : SendFailure::Rejected->value),
             'failure_code' => static::failureCode($failed->status),
             ...($bounce === null ? [] : ['sent_at' => $now]),
+            ...(Stubs::ran('1.1') ? ['failure_status' => ApplyFeedbackAction::enhancedStatus($failed->enhancedStatus)] : []),
         ]);
 
-        if ($bounce !== null) {
-            // Reported, not thrown: the email has failed all the same.
+        // A bounce, or a refusal saying the domain takes no mail, acts as
+        // the service's own report would: one about the domain finds the
+        // message failed already, so it changes nothing else. Reported, not
+        // thrown: the email has failed all the same.
+        if ($bounce !== null || $failed->noMail) {
             rescue(fn () => $record->execute(new Feedback(
                 providerEventId: (string) Str::uuid(),
                 type: FeedbackType::Failed,
                 occurredAt: $now,
                 messageUuid: $message->uuid,
                 severity: 'permanent',
-                failure: $bounce,
+                failure: $bounce ?? DeliveryFailure::Other,
                 code: $failed->status,
+                enhancedStatus: $failed->enhancedStatus,
+                noMail: $failed->noMail,
             ), $driver));
+        }
 
+        if ($bounce !== null) {
             $stopLoss->execute(new AppliedFeedback($message->campaign_id, failed: $bounce));
 
+            return;
+        }
+
+        if ($domainsOwn) {
             return;
         }
 

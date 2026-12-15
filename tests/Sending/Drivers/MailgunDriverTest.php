@@ -307,6 +307,22 @@ it('tells what a failure means: still being tried, a hard or soft bounce, a supp
     'no failure at all' => [['event' => 'delivered'], null],
 ]);
 
+it('keeps a final failure\'s enhanced code, and says when it means the recipient\'s domain takes no mail', function (array $changes, ?string $status, bool $noMail): void {
+    config()->set('campaigns.drivers.mailgun.webhook_signing_key', 'webhook-signing-key');
+    $request = Request::create('/', 'POST', server: ['CONTENT_TYPE' => 'application/json'], content: (string) json_encode(['event-data' => mailgunEvent('permanent-failure', $changes)]));
+    $feedback = app(MailgunDriver::class)->parseWebhook($request)[0];
+
+    expect($feedback->enhancedStatus)->toBe($status)->and($feedback->noMail)->toBe($noMail);
+})->with([
+    'no such mailbox' => [['delivery-status' => ['enhanced-code' => '5.1.1']], '5.1.1', false],
+    'no mail server, Mailgun\'s own code' => [['reason' => 'generic', 'delivery-status' => ['code' => 498, 'bounce-type' => 'soft', 'enhanced-code' => null]], null, true],
+    'no such domain' => [['delivery-status' => ['enhanced-code' => '5.1.2']], '5.1.2', true],
+    'a null MX' => [['delivery-status' => ['code' => 556, 'enhanced-code' => '5.1.10']], '5.1.10', true],
+    'no route to it' => [['delivery-status' => ['enhanced-code' => '5.4.4']], '5.4.4', true],
+    'still being tried' => [['severity' => 'temporary', 'delivery-status' => ['enhanced-code' => '5.4.4']], '5.4.4', false],
+    'a delivery' => [['event' => 'delivered', 'delivery-status' => ['enhanced-code' => '2.0.0']], null, false],
+]);
+
 describe('reading Mailgun\'s logs and suppressions', function (): void {
     beforeEach(function (): void {
         Http::preventStrayRequests();

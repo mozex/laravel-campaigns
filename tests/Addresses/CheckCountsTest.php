@@ -11,10 +11,14 @@ use Mozex\Campaigns\Addresses\ListHealth;
 use Mozex\Campaigns\Addresses\Verdicts;
 use Mozex\Campaigns\Contracts\AddressCheck;
 use Mozex\Campaigns\Enums\AddressVerdict;
+use Mozex\Campaigns\Enums\MessageStatus;
 use Mozex\Campaigns\Models\AddressRun;
 use Mozex\Campaigns\Models\CampaignList;
+use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Subscriber;
+use Random\Engine\Mt19937;
+use Random\Randomizer;
 
 /**
  * Calls every address that starts with an a impossible.
@@ -31,12 +35,14 @@ class NoLetterACheck implements AddressCheck
  * The numbers a person judges a check by come from four places: the dry run,
  * the run, list health before it, and the database after it. Days made up at
  * random (people joining, addresses moved by a query, rules coming and
- * going, domains dying and coming back, a run over one list or everyone)
+ * going, domains dying and coming back, mail proving or failing addresses,
+ * a run over one list or everyone)
  * hold them to one answer. The seeds make the days the same every time, and
  * the two past the first twenty caught people counted twice.
  */
 it('counts the same people in the dry run, the run, list health and the database, whatever happened since', function (int $seed): void {
     mt_srand($seed);
+    $evidence = new Randomizer(new Mt19937($seed));
     $list = CampaignList::factory()->create(['is_default' => true]);
     $domains = ['one.io', 'two.io', 'three.io', 'four.io', 'gmail.com', 'reserved.test'];
     $domain = fn (): string => $domains[mt_rand(0, 5)];
@@ -60,6 +66,21 @@ it('counts the same people in the dry run, the run, list health and the database
         $chance(4) && config()->set('campaigns.addresses.checks.letter_a', $chance(2) ? NoLetterACheck::class : null);
         $chance(3) && Subscriber::query()->whereKey(Subscriber::query()->orderBy('id')->skip(mt_rand(0, 11))->value('id'))->toBase()->update(['email' => "moved{$day}person@{$domain()}"]);
         $chance(3) && Domain::query()->where('domain', $domain())->update(['check_after' => null]);
+
+        // What mail showed meanwhile, from a stream of its own so the days
+        // above stay the ones the seeds were picked for: proof and failures
+        // the feedback wrote, mail the check's own read finds, and a dead
+        // domain that mail reached.
+        $someone = fn (): ?int => Subscriber::query()->orderBy('id')->skip($evidence->getInt(0, 11))->value('id');
+        $evidence->getInt(1, 3) === 1 && Subscriber::query()->whereKey($someone())->toBase()->update(['proven_at' => now()->subDays($evidence->getInt(0, 40))]);
+        $evidence->getInt(1, 4) === 1 && Subscriber::query()->whereKey($someone())->toBase()->update(['failed_at' => now()->subDays($evidence->getInt(0, 3))]);
+
+        if ($evidence->getInt(1, 2) === 1 && ($mailed = Subscriber::query()->find($someone())) !== null) {
+            CampaignMessage::factory()->for($mailed)->create(['status' => MessageStatus::Delivered, 'delivered_at' => now()->subDays($evidence->getInt(1, 40))]);
+        }
+
+        $evidence->getInt(1, 4) === 1 && Domain::query()->where('domain', $domains[$evidence->getInt(0, 5)])->whereIn('state', ['dead', 'dead_once'])
+            ->update(['state' => 'unknown', 'dead_at' => null, 'check_after' => null]);
 
         $servers = array_map(fn (string $name): string|array => $name === 'gmail.com' || ! $chance(3) ? 'mx.example.io' : [], array_combine($domains, $domains));
         $scope = $chance(2) ? AddressScope::everyone() : AddressScope::list($list);

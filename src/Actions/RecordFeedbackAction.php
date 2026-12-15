@@ -194,6 +194,8 @@ class RecordFeedbackAction
             'reason' => $feedback->reason,
             'failure' => $feedback->failure?->value,
             'code' => $feedback->code,
+            'status' => ApplyFeedbackAction::enhancedStatus($feedback->enhancedStatus),
+            'no_mail' => $feedback->noMail ?: null,
             'bot' => $feedback->bot,
             'url' => $feedback->url === null ? null : static::storedUrl($feedback->url),
             'provider_message_id' => $feedback->providerMessageId,

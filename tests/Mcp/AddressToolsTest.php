@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\Facades\Schema;
 use Mozex\Campaigns\Addresses\ListHealth;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\DomainState;
@@ -18,7 +17,6 @@ use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Subscriber;
-use Mozex\Campaigns\Support\Stubs;
 
 /**
  * @param  array<string, mixed>  $arguments
@@ -88,21 +86,14 @@ it('asks for a check of the people named, and shows where it stands', function (
 });
 
 it('refuses both in the command\'s words in an app that hasn\'t run the 1.1 migration, where everyone reads as unchecked', function (): void {
-    Schema::drop('campaign_domains');
-    Schema::drop('campaign_address_runs');
-    Schema::table('campaign_subscribers', function ($table): void {
-        $table->dropIndex(['domain']);
-        $table->dropIndex(['inbox']);
-    });
-    Schema::table('campaign_subscribers', fn ($table) => $table->dropColumn(['domain', 'inbox', 'address_state', 'address_reasons', 'address_rules', 'address_checksum', 'address_checked_at']));
-    app(Stubs::class)->forget();
+    withoutAddressStub();
     Subscriber::factory()->create(['email' => 'mia@company.io']);
 
     agent(Rights::Read)->tool(GetListHealthTool::class)->assertHasErrors(['The address checks need the 1.1 migration.']);
     agent()->tool(CheckAddressesTool::class)->assertHasErrors(['The address checks need the 1.1 migration.']);
 
     expect(structuredContent(agent(Rights::Read)->tool(GetSubscriberTool::class, ['email' => 'mia@company.io'])->assertOk())['address'])
-        ->toBe(['verdict' => 'unchecked', 'reasons' => [], 'checked_at' => null, 'typo_of' => null])
+        ->toBe(['verdict' => 'unchecked', 'reasons' => [], 'checked_at' => null, 'typo_of' => null, 'proven_at' => null, 'proven_by' => null, 'failed_at' => null, 'failure_status' => null, 'real_person_at' => null])
         ->and(structuredContent(agent(Rights::Read)->tool(ListSubscribersTool::class)->assertOk())['subscribers'][0]['verdict'])->toBe('unchecked');
 });
 
@@ -130,16 +121,21 @@ it('answers a list\'s health at its longest', function (string $character): void
 it('shows one person\'s verdict with its reasons, and a row\'s alone', function (): void {
     Domain::factory()->create(['domain' => 'gmal.com', 'state' => DomainState::AddressOnly, 'typo_of' => 'gmail.com']);
     $subscriber = Subscriber::factory()->create(['email' => 'info@gmal.com']);
-    $subscriber->forceFill(['address_state' => 'warn', 'address_reasons' => ['role'], 'address_checked_at' => now()])->save();
+    $subscriber->forceFill(['address_state' => 'warn', 'address_reasons' => ['role'], 'address_checked_at' => now(), 'proven_at' => now()->subMonths(2), 'proven_by' => 'opened', 'failed_at' => now()->subMonth(), 'failure_status' => '5.2.2'])->save();
 
     $person = structuredContent(agent(Rights::Read)->tool(GetSubscriberTool::class, ['email' => 'info@gmal.com'])->assertOk()->assertHasNoErrors());
     $row = structuredContent(agent(Rights::Read)->tool(ListSubscribersTool::class)->assertOk()->assertHasNoErrors())['subscribers'][0];
 
     expect($person['address'])->toBe([
         'verdict' => 'risky',
-        'reasons' => ['role', 'a_only', 'typo'],
+        'reasons' => ['role', 'failed', 'a_only', 'typo'],
         'checked_at' => $subscriber->refresh()->address_checked_at?->toIso8601String(),
         'typo_of' => 'gmail.com',
+        'proven_at' => $subscriber->proven_at?->toIso8601String(),
+        'proven_by' => 'opened',
+        'failed_at' => $subscriber->failed_at?->toIso8601String(),
+        'failure_status' => '5.2.2',
+        'real_person_at' => null,
     ])
         ->and($row['verdict'])->toBe('risky')
         ->and($row)->not->toHaveKey('address');
