@@ -367,6 +367,34 @@ it('keeps that list under its limits in the verified order, holding back what th
         ->and($held->pauseChance)->toBeLessThan($verified->pauseChance);
 });
 
+it('names only a hold back that fits once it is set, and judges a stretch at the budget as fitting it', function (): void {
+    $list = function (?float $holdBack = null, array $limits = []): Forecaster {
+        $forecaster = people(forecaster($limits, order: SendOrder::Verified, holdBack: $holdBack), 3000, chanceOf(30, AddressVerdict::Proven, MailboxProvider::Gmail));
+
+        foreach (range(1, 469) as $i) {
+            $forecaster->add(EngagementTier::Silent, chanceOf(1500));
+            $forecaster->add(EngagementTier::Silent, chanceOf(750, provider: MailboxProvider::Yahoo));
+        }
+
+        return $forecaster;
+    };
+
+    $warning = (string) $list()->forecast()->warning;
+    preg_match('/all but about ([\d.]+) /', $warning, $named);
+
+    expect($warning)->toContain('(hold_back)')
+        ->and($list((float) $named[1])->forecast()->fitsBudget)->toBeTrue();
+
+    // 4.2 expected where 6 pause it, at a budget of 0.7, is within it,
+    // though 0.7 * 6 is 4.199999... as a float.
+    $level = forecaster(order: SendOrder::Verified);
+    $fits = new ReflectionMethod(Forecaster::class, 'fits');
+    $budget = new ReflectionProperty(Forecaster::class, 'riskBudget');
+    $budget->setValue($level, 0.7);
+
+    expect($fits->invoke($level, 42_000, 6))->toBeTrue()->and($fits->invoke($level, 42_001, 6))->toBeFalse();
+});
+
 it('counts the days a pace takes by what its minutes and hours let it send', function (): void {
     $days = fn (int $people, array $pace): int => people(forecaster(pace: $pace), $people, chanceOf(10))->forecast()->days;
 

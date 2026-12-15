@@ -210,6 +210,36 @@ describe('freezing in the verified order', function (): void {
             ->and(array_key_last($positions))->toBe('moving@company.io');
     });
 
+    it('leaves waiting whoever moved into the rest between its two reads while it holds people back', function (): void {
+        $this->freezeTime();
+        $campaign = orderedCampaign(['order_settings' => ['hold_back' => 0.1]]);
+        $moving = reader('moving@company.io', ['proven_at' => now()->subDays(3), 'proven_by' => 'delivered']);
+        reader('proven@gmail.com', ['proven_at' => now()->subDays(3), 'proven_by' => 'delivered']);
+
+        // Its proof cleared between the plan and the writing: the plan
+        // counted them among the proven, and no one of the rest was planned.
+        app()->bind(FreezeCampaignAction::class, fn () => new class(app(ContentRules::class), $moving) extends FreezeCampaignAction
+        {
+            public function __construct(ContentRules $rules, protected Subscriber $moving)
+            {
+                parent::__construct($rules);
+            }
+
+            protected function plan(Campaign $campaign, int $expected, ?BounceRates $rates): ?array
+            {
+                $plan = parent::plan($campaign, $expected, $rates);
+                $this->moving->forceFill(['proven_at' => null, 'proven_by' => null])->save();
+
+                return $plan;
+            }
+        });
+
+        app(StartCampaignAction::class)->execute($campaign, 2);
+
+        expect($campaign->fresh())->status->toBe(CampaignStatus::Sending)->recipient_count->toBe(1)->waiting_count->toBe(1)
+            ->and(CampaignMessage::query()->pluck('email')->all())->toBe(['proven@gmail.com']);
+    });
+
     it('keeps the engagement order for a campaign made before 1.2, its tier on each email', function (string $driver): void {
         useDatabase($driver);
         $this->freezeTime();

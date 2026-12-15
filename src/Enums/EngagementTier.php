@@ -6,8 +6,9 @@ namespace Mozex\Campaigns\Enums;
 
 /**
  * How recently someone showed they read the app's email or used the app,
- * by the windows in campaigns.engagement. Campaigns go to the engaged first
- * and the silent last.
+ * by the windows in campaigns.engagement. In the engagement order, campaigns
+ * go to the engaged first and the silent last; in the verified order, within
+ * the proven and the likely.
  */
 enum EngagementTier: string
 {

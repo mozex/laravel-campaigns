@@ -145,7 +145,8 @@ trait SendsCampaigns
 
             return $forecaster === null
                 ? ['Its hard bounces weren\'t forecast again here, since reading so many recipients takes too long: go by the forecast preview_audience gave before the start.', 0]
-                : [$forecaster->forecast()->warning, $forecaster->waiting()];
+                // A started campaign takes no hold back, so none is named.
+                : [$forecaster->forecast(advise: false)->warning, $forecaster->waiting()];
         } catch (Throwable $exception) {
             // The query holds the domains it asked about.
             report($exception instanceof PDOException ? DatabaseErrors::scrub('forecasting a campaign\'s hard bounces', $exception) : $exception);

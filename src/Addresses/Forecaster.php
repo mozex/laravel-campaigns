@@ -88,7 +88,7 @@ class Forecaster
     /**
      * How often the hold back the forecast names is planned again to fit.
      */
-    protected const TRIES = 3;
+    protected const TRIES = 6;
 
     /**
      * Each recipient's chance, packed, by the stream they go out in (the
@@ -116,12 +116,18 @@ class Forecaster
     protected ?array $sent = null;
 
     /**
-     * Under the verified order, everyone's chances added up for the safe
-     * and the rest it sends, and how many of the safe there are.
+     * Each group's chances added up for the people of it who go, by its
+     * number: everyone's but whom a hold back leaves waiting.
      *
-     * @var array{safe: int, safe_people: int, rest: int}
+     * @var ?array<int, int>
      */
-    protected array $sums = ['safe' => 0, 'safe_people' => 0, 'rest' => 0];
+    protected ?array $sentExpected = null;
+
+    /**
+     * Under the verified order, the chances added up of the people neither
+     * proven nor likely it sends.
+     */
+    protected int $restSum = 0;
 
     /**
      * Under the verified order, which of everyone's emails go to the rest
@@ -274,7 +280,10 @@ class Forecaster
         return ['positions' => $positions, 'counts' => $counts, 'kept' => $kept];
     }
 
-    public function forecast(): Forecast
+    /**
+     * @param  bool  $advise  whether a warning may name the hold back that would fit, which only a draft can still take
+     */
+    public function forecast(bool $advise = true): Forecast
     {
         $read = $this->everyone ??= $this->read();
         // Of the emails it sends, whom a hold back leaves waiting aside.
@@ -307,9 +316,9 @@ class Forecaster
             unchecked: $unchecked,
             onDeadDomains: $dead,
             domainsDue: $this->domainsDue,
-            warning: $this->warning($read, $guessed, $unchecked),
+            warning: $this->warning($read, $guessed, $unchecked, $advise),
             waiting: $this->waiting,
-            fitsBudget: $this->order === SendOrder::Verified ? $this->fits($read['window']) : null,
+            fitsBudget: $this->order === SendOrder::Verified ? $read['window'] === null || $this->fits($this->worst['all'], $read['window']['pauses_at']) : null,
         );
     }
 
@@ -338,14 +347,25 @@ class Forecaster
      */
     public function groups(): array
     {
+        // A hold back's cut is known once everyone is read.
+        if ($this->order === SendOrder::Verified && $this->holdBack !== null) {
+            $this->everyone ??= $this->read();
+        }
+
+        $people = $this->sent ?? $this->people;
+        $expected = $this->sentExpected ?? $this->expected;
         $groups = [];
 
         foreach ($this->groups as $number => $risk) {
+            if ($people[$number] === 0) {
+                continue;
+            }
+
             $name = $risk->group();
             $rate = $this->rates->of($risk);
             $groups[$name] ??= [...Risk::named($name), 'people' => 0, 'expected' => 0, 'rate' => $rate];
-            $groups[$name]['people'] += $this->people[$number];
-            $groups[$name]['expected'] += $this->expected[$number];
+            $groups[$name]['people'] += $people[$number];
+            $groups[$name]['expected'] += $expected[$number];
         }
 
         uksort($groups, fn (string $a, string $b): int => [$groups[$b]['expected'], $groups[$b]['people'], $a] <=> [$groups[$a]['expected'], $groups[$a]['people'], $b]);
@@ -402,7 +422,7 @@ class Forecaster
 
             return [
                 'leave_out' => $choice['named'],
-                'people' => array_sum(array_intersect_key($this->people, $choice['groups'])),
+                'people' => array_sum(array_intersect_key($this->sent ?? $this->people, $choice['groups'])),
                 'recipients' => $read['recipients'],
                 'expected_hard_bounces' => $read['expected'],
                 'pause_chance' => $this->heard && ! $this->isGuessed($read['pause'], $choice['groups']) ? $read['pause'] : null,
@@ -440,13 +460,8 @@ class Forecaster
         $recipients = count($order);
         $window = $this->worstWindow($order);
 
-        if ($this->order === SendOrder::Verified && $without === [] && $harmless === [] && $window !== null) {
-            $this->worst = ['all' => 0, 'rest' => 0];
-
-            for ($at = $window['from'] - 1; $at < $window['to']; $at++) {
-                $this->worst['all'] += $order[$at];
-                $this->worst['rest'] += $this->marks[$at] === '1' ? $order[$at] : 0;
-            }
+        if ($this->order === SendOrder::Verified && $without === [] && $harmless === []) {
+            $this->worst = $window === null ? ['all' => 0, 'rest' => 0] : $this->split($order, $this->marks, $window);
         }
 
         return [
@@ -690,20 +705,24 @@ class Forecaster
         if ($without === [] && $harmless === []) {
             $this->waiting = array_sum($counts) - array_sum($kept);
             $this->marks = $marks;
-            $this->sums = ['safe' => 0, 'safe_people' => 0, 'rest' => 0];
+            $this->restSum = 0;
             $this->sent = $this->people;
+            $this->sentExpected = $this->expected;
 
             foreach ($chances as $stream => $list) {
-                $safe = $stream[0] === 's';
                 $going = $kept[$stream] ?? 0;
-                $this->sums[$safe ? 'safe' : 'rest'] += array_sum(array_slice($list, 0, $going));
-                $this->sums['safe_people'] += $safe ? count($list) : 0;
+                $this->restSum += $stream[0] === 'r' ? array_sum(array_slice($list, 0, $going)) : 0;
 
                 // Every group's people go, but where a hold back cut the stream.
-                $codes = $going === count($list) ? [] : array_values((array) unpack('v*', $this->codes[$stream]));
+                if ($going === count($list)) {
+                    continue;
+                }
 
-                foreach ($going === count($list) ? [] : array_slice($codes, $going) as $group) {
-                    $this->sent[$group]--;
+                $codes = array_values((array) unpack('v*', $this->codes[$stream]));
+
+                for ($at = $going; $at < count($list); $at++) {
+                    $this->sent[$codes[$at]]--;
+                    $this->sentExpected[$codes[$at]] -= $list[$at];
                 }
             }
         }
@@ -761,14 +780,31 @@ class Forecaster
     }
 
     /**
-     * Whether the stretch where the most is expected stays within the risk
-     * budget's share of what pauses it.
-     *
-     * @param  ?array{emails: int, from: int, to: int, expected: float, pauses_at: int, day: int, limits: string}  $window
+     * Whether a stretch's chances, added up, stay within the risk budget's
+     * share of what pauses it, compared as whole numbers.
      */
-    protected function fits(?array $window): bool
+    protected function fits(int $chances, int $pausesAt): bool
     {
-        return $window === null || $window['expected'] <= $this->riskBudget * $window['pauses_at'];
+        return $chances <= (int) round($this->riskBudget * $pausesAt * static::CERTAIN);
+    }
+
+    /**
+     * The chances added up of everyone and of the rest in a stretch.
+     *
+     * @param  list<int>  $order
+     * @param  array{emails: int, from: int, to: int, expected: float, pauses_at: int, day: int, limits: string}  $window
+     * @return array{all: int, rest: int}
+     */
+    protected function split(array $order, string $marks, array $window): array
+    {
+        $split = ['all' => 0, 'rest' => 0];
+
+        for ($at = $window['from'] - 1; $at < $window['to']; $at++) {
+            $split['all'] += $order[$at];
+            $split['rest'] += $marks[$at] === '1' ? $order[$at] : 0;
+        }
+
+        return $split;
     }
 
     /**
@@ -826,8 +862,9 @@ class Forecaster
      *
      * @param  array{recipients: int, expected: float, pause: int, window: ?array{emails: int, from: int, to: int, expected: float, pauses_at: int, day: int, limits: string}, days: int}  $read
      * @param  bool  $guessed  whether only people no check has read bring it about
+     * @param  bool  $advise  whether it may name the hold back that would fit
      */
-    protected function warning(array $read, bool $guessed, int $unchecked): ?string
+    protected function warning(array $read, bool $guessed, int $unchecked, bool $advise = true): ?string
     {
         $window = $read['window'];
 
@@ -841,8 +878,8 @@ class Forecaster
         return match (true) {
             $guessed => "Whether hard bounces would pause it can't be told: {$number($unchecked)} of its {$number($read['recipients'])} people have addresses no check has read. At the rates for such addresses {$where}. Ask for a check (check_addresses) first.",
             ! $this->heard => "Its hard bounces may pass the limits: {$where}. But the app's driver hears of few bounces after an email is sent, so it may go on without a pause.",
-            $read['pause'] >= static::LIKELY => "Hard bounces are likely to pause it (a chance of about {$read['pause']}%): {$where}.".$this->holdBackAdvice($read, $number),
-            default => "Hard bounces may pause it (a chance of about {$read['pause']}%): {$where}.".$this->holdBackAdvice($read, $number),
+            $read['pause'] >= static::LIKELY => "Hard bounces are likely to pause it (a chance of about {$read['pause']}%): {$where}.".($advise ? $this->holdBackAdvice($read, $number) : ''),
+            default => "Hard bounces may pause it (a chance of about {$read['pause']}%): {$where}.".($advise ? $this->holdBackAdvice($read, $number) : ''),
         };
     }
 
@@ -853,9 +890,10 @@ class Forecaster
      * fewer of them thins every stretch alike: the stretch the most is
      * expected of fits once their part of it shrinks to what the budget
      * leaves beside the safe's. The order is planned again with that hold
-     * back, and once more where its own worst stretch still passes (the
-     * days fall differently), at most TRIES times, never played. Nothing
-     * when the safe alone pass the budget.
+     * back, and again where its own worst stretch still passes (the days
+     * and stretches fall differently), at most TRIES times, never played;
+     * a hold back is named only once a plan with it fits. Nothing when the
+     * safe alone pass the budget.
      *
      * @param  array{recipients: int, expected: float, pause: int, window: ?array{emails: int, from: int, to: int, expected: float, pauses_at: int, day: int, limits: string}, days: int}  $read
      * @param  Closure(int|float): string  $number
@@ -864,42 +902,44 @@ class Forecaster
     {
         $window = $read['window'];
 
-        if ($this->order !== SendOrder::Verified || $window === null || $this->fits($window) || $this->worst['rest'] === 0) {
+        if ($this->order !== SendOrder::Verified || $window === null || $this->fits($this->worst['all'], $window['pauses_at']) || $this->worst['rest'] === 0) {
             return '';
         }
 
-        $carried = $this->sums['rest'];
+        $carried = $this->restSum;
         $worst = $this->worst;
-        $fits = 0;
 
         for ($try = 0; $try < static::TRIES; $try++) {
-            $room = $this->riskBudget * $window['pauses_at'] * static::CERTAIN - ($worst['all'] - $worst['rest']);
-            $fits = (int) floor($room / max(1, $worst['rest']) * $carried / 1000) * 1000;
+            $room = (int) round($this->riskBudget * $window['pauses_at'] * static::CERTAIN) - ($worst['all'] - $worst['rest']);
+            // In tenths of a bounce, and always fewer than carried now.
+            $fits = min((int) floor($room / max(1, $worst['rest']) * $carried / 1000) * 1000, (intdiv($carried, 1000) - 1) * 1000);
 
             if ($room <= 0 || $fits <= 0) {
                 return '';
             }
 
             ['order' => $order, 'marks' => $marks] = $this->plan([], [], $fits);
+            $this->day(count($order));
             $window = $this->worstWindow($order);
 
-            if ($this->fits($window) || $window === null) {
-                break;
+            if ($window === null) {
+                return static::holdBackWords($number, $fits, $this->restSum);
             }
 
-            $carried = $worst['all'] = $worst['rest'] = 0;
+            $worst = $this->split($order, $marks, $window);
+
+            if ($this->fits($worst['all'], $window['pauses_at'])) {
+                return static::holdBackWords($number, $fits, $this->restSum);
+            }
+
+            $carried = 0;
 
             foreach ($order as $at => $chance) {
                 $carried += $marks[$at] === '1' ? $chance : 0;
             }
-
-            for ($at = $window['from'] - 1; $at < $window['to']; $at++) {
-                $worst['all'] += $order[$at];
-                $worst['rest'] += $marks[$at] === '1' ? $order[$at] : 0;
-            }
         }
 
-        return static::holdBackWords($number, $fits, $this->sums['rest']);
+        return '';
     }
 
     /**

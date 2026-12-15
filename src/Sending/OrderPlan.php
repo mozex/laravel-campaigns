@@ -45,7 +45,7 @@ use SplPriorityQueue;
  * up stay within the expected bounces allowed; everyone after waits for a
  * later campaign, as does everyone nobody can give a chance to.
  */
-final class OrderPlan
+class OrderPlan
 {
     /**
      * A chance of 1, in the hundredths of a percent Risk counts in.
@@ -64,12 +64,12 @@ final class OrderPlan
      */
     public static function stream(EngagementTier $tier, Risk $risk, MailboxProvider $turn): string
     {
-        $tierAt = self::tierIndex($tier);
+        $tierAt = static::tierIndex($tier);
 
         return match ($risk->verdict) {
             AddressVerdict::Proven => "s0{$tierAt}{$turn->index()}",
             AddressVerdict::Likely => "s1{$tierAt}{$turn->index()}",
-            default => sprintf('r%d%05d%d', $turn->index(), $risk->chance ?? self::NO_CHANCE, $tierAt),
+            default => sprintf('r%d%05d%d', $turn->index(), $risk->chance ?? static::NO_CHANCE, $tierAt),
         };
     }
 
@@ -88,19 +88,19 @@ final class OrderPlan
         $counts = array_filter($counts, fn (int $count): bool => $count > 0);
         ksort($counts, SORT_STRING);
         $safe = array_filter($counts, fn (string $stream): bool => $stream[0] === 's', ARRAY_FILTER_USE_KEY);
-        $kept = [...$safe, ...self::held(array_diff_key($counts, $safe), $holdBack)];
+        $kept = [...$safe, ...static::held(array_diff_key($counts, $safe), $holdBack)];
         $rest = array_filter(array_diff_key($kept, $safe));
 
         $safeTotal = array_sum($safe);
         $first = min(max(0, $firstDay), $safeTotal);
-        $safeOrder = self::safe($safe);
+        $safeOrder = static::safe($safe);
 
         for ($i = 0; $i < $first; $i++) {
             $emit((string) $safeOrder->current());
             $safeOrder->next();
         }
 
-        self::merge($safeOrder, $safeTotal - $first, self::rest($rest), $rest, $emit);
+        static::merge($safeOrder, $safeTotal - $first, static::rest($rest), $rest, $emit);
 
         return $kept;
     }
@@ -125,7 +125,7 @@ final class OrderPlan
         $kept = [];
 
         foreach ($order as $stream) {
-            $chance = self::chance($stream);
+            $chance = static::chance($stream);
 
             if ($chance === null) {
                 $kept[$stream] = 0;
@@ -157,7 +157,7 @@ final class OrderPlan
         }
 
         foreach ($groups as $streams) {
-            yield from self::spread($streams);
+            yield from static::spread($streams);
         }
     }
 
@@ -176,9 +176,9 @@ final class OrderPlan
             $turns[$stream[1]][$stream] = $count;
         }
 
-        $within = array_map(fn (array $streams): Generator => self::spread($streams), $turns);
+        $within = array_map(fn (array $streams): Generator => static::spread($streams), $turns);
 
-        foreach (self::spread(array_map(array_sum(...), $turns)) as $turn) {
+        foreach (static::spread(array_map(array_sum(...), $turns)) as $turn) {
             yield (string) $within[$turn]->current();
 
             $within[$turn]->next();
@@ -189,8 +189,8 @@ final class OrderPlan
      * Each key as often as its count says, spread in proportion: the rth of
      * a key with c at (2r + 1) / 2c, taken where it falls, the first key in
      * order on a tie. A division gives equal fractions the same float, and
-     * fractions of counts under 30 million differ by far more than a float
-     * blurs, so the order is exact.
+     * two fractions of any counts a freeze can hold differ by far more than
+     * a float blurs, so the order is exact.
      *
      * @template TKey of array-key
      *
@@ -227,8 +227,8 @@ final class OrderPlan
      * The safe left and the rest, each spread evenly, merged by where each
      * email falls in its own spread: the ith of the safe at (2i + 1) / 2a,
      * an email of the rest at the middle of its weight among theirs, the
-     * safe first on a tie. Compared as whole numbers: at 1.2 million people
-     * the products stay under 2^55.
+     * safe first on a tie. Compared as whole numbers, whose products stay
+     * far inside 64 bits for any audience a freeze can hold.
      *
      * @param  Generator<int, string>  $safe
      * @param  Generator<int, string>  $rest
@@ -241,7 +241,7 @@ final class OrderPlan
         $total = 0;
 
         foreach ($kept as $stream => $count) {
-            $weights[$stream] = max(1, self::chance($stream) ?? self::CERTAIN);
+            $weights[$stream] = max(1, static::chance($stream) ?? static::CERTAIN);
             $total += $count * $weights[$stream];
         }
 
@@ -279,7 +279,7 @@ final class OrderPlan
 
         $chance = (int) substr($stream, 2, 5);
 
-        return $chance === self::NO_CHANCE ? null : $chance;
+        return $chance === static::NO_CHANCE ? null : $chance;
     }
 
     protected static function tierIndex(EngagementTier $tier): int

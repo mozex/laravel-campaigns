@@ -94,6 +94,22 @@ describe('reading', function (): void {
         'neither' => ['maybe', true],
     ]);
 
+    it('reads the send order of the config, and one it can\'t read as the package\'s own', function (string $key, mixed $config, mixed $holds): void {
+        config()->set('campaigns.send_order.'.$key, $config);
+
+        expect(Settings::value('send_order.'.$key))->toBe($holds);
+    })->with([
+        'an environment\'s order' => ['default', ' Engagement ', 'engagement'],
+        'an order it doesn\'t know' => ['default', 'fastest', 'verified'],
+        'no order' => ['default', null, 'verified'],
+        'a budget in words' => ['risk_budget', '0.3', 0.3],
+        'a budget past the whole limit' => ['risk_budget', 1.5, 0.5],
+        'no budget' => ['risk_budget', 0, 0.5],
+        'a hold back' => ['hold_back', '12.5', 12.5],
+        'a hold back below none' => ['hold_back', -1, null],
+        'a hold back past the most' => ['hold_back', 2_000_000, null],
+    ]);
+
     it('reads every key\'s newest row once, and again only after a write', function (): void {
         storeSettings(['pace.first_day' => 400]);
         Settings::current()->forget();
@@ -128,7 +144,7 @@ describe('reading', function (): void {
             $path = str_replace('\\', '/', $file->getPathname());
 
             foreach (file($path) ?: [] as $number => $line) {
-                if (preg_match("/config\\(\\s*'campaigns\\.(({$keys})'|pace'|stop_loss'|engagement'|addresses'|mail')/", $line) === 1) {
+                if (preg_match("/config\\(\\s*'campaigns\\.(({$keys})'|pace'|stop_loss'|engagement'|addresses'|send_order'|mail')/", $line) === 1) {
                     $found[] = substr($path, strpos($path, '/src/') + 1).':'.($number + 1);
                 }
             }

@@ -156,7 +156,9 @@ describe('a start', function (): void {
         forecastDraft('april', proven: 200, others: 0);
         $forecast = forecastAnswer(PreviewAudienceTool::class, ['campaign' => 'march'])['forecast'];
 
-        expect(forecastAnswer(StartCampaignTool::class, ['key' => 'march', 'recipients' => 200])['warnings'])->toBe([$forecast['warning']])
+        // A started campaign takes no hold back, so its warning names none.
+        expect($forecast['warning'])->toContain('(hold_back)')
+            ->and(forecastAnswer(StartCampaignTool::class, ['key' => 'march', 'recipients' => 200])['warnings'])->toBe([strstr($forecast['warning'], ' Holding back', true)])
             ->and(forecastAnswer(StartCampaignTool::class, ['key' => 'april', 'recipients' => 200])['warnings'])->toBe([]);
     });
 

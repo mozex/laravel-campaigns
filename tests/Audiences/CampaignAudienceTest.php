@@ -164,18 +164,9 @@ describe('the audience', function (): void {
         $frozen = $messages->countBy('risk_group')->sortKeys()->all();
         $forecast = collect($groups)->mapWithKeys(fn (array $group): array => [$group['reason'] === null ? "{$group['provider']}:{$group['verdict']}" : "{$group['verdict']}:{$group['reason']}" => $group['people']])->sortKeys()->all();
 
-        // Everyone the hold back leaves waiting is in a group the forecast
-        // counts, and only there.
-        if ($holdBack === null) {
-            expect($frozen)->toBe($forecast)->and(count($frozen))->toBeGreaterThan(12);
-        } else {
-            expect(array_sum($forecast) - array_sum($frozen))->toBe($preview->waiting)
-                ->and(array_diff_key($frozen, $forecast))->toBe([]);
-
-            foreach ($frozen as $group => $people) {
-                expect($people)->toBeLessThanOrEqual($forecast[$group]);
-            }
-        }
+        // The forecast's groups are the people sent, whom a hold back leaves
+        // waiting aside.
+        expect($frozen)->toBe($forecast)->and(count($frozen))->toBeGreaterThan($holdBack === null ? 12 : 4);
     })->with('databases')->with([
         'the verified order' => [SendOrder::Verified, null],
         'the verified order, holding back' => [SendOrder::Verified, 1.5],
