@@ -11,8 +11,8 @@ use Mozex\Campaigns\Enums\DomainState;
  * Counts the people a run of the address check is about by their verdict,
  * as the run found them and as it left them. A domain's answer reaches
  * everyone on it at once and is known only after its lookup, so people are
- * kept as counts per domain, by what their address's own row said before
- * the run and says after it, until the domain is settled.
+ * kept as counts per domain, by the verdict they had and what their
+ * address's own row says now, until the domain is settled.
  *
  * Only people not opted out, blocked or sunset are counted: the others are
  * mailed nothing whatever the verdict. The counts hold no address, and
@@ -30,7 +30,7 @@ class VerdictTally
     protected const EVERYONE = 0;
 
     /**
-     * By the address's own verdict before and after, by list, by domain.
+     * By the verdict before and the address's own after, by list, by domain.
      *
      * @var array<string, array<int, array<string, int>>>
      */
@@ -62,18 +62,17 @@ class VerdictTally
     }
 
     /**
-     * Whether an address that read so before and reads so after became
-     * undeliverable by it, its domain being as the run found it.
+     * The verdict on an address that says so itself, its domain being as
+     * the run found it.
      */
-    public function leavesOut(?string $domain, AddressVerdict $before, AddressVerdict $after): bool
+    public function asFound(?string $domain, AddressVerdict $address): AddressVerdict
     {
-        $found = $this->found[$domain ?? static::NO_DOMAIN] ?? AddressVerdict::Unknown;
-
-        return Verdicts::combined($before, $found) !== AddressVerdict::Undeliverable
-            && Verdicts::combined($after, $found) === AddressVerdict::Undeliverable;
+        return Verdicts::combined($address, $this->found[$domain ?? static::NO_DOMAIN] ?? AddressVerdict::Unknown);
     }
 
     /**
+     * @param  AddressVerdict  $before  the whole verdict, by the domain the row held
+     * @param  AddressVerdict  $after  the address's own
      * @param  list<int>  $listIds  the lists counted apart that the person is on
      */
     public function add(?string $domain, AddressVerdict $before, AddressVerdict $after, array $listIds): void
@@ -86,25 +85,6 @@ class VerdictTally
     }
 
     /**
-     * How many people on the domain no check had read before this run, whose
-     * own address doesn't make them undeliverable.
-     */
-    public function unreadOn(string $domain): int
-    {
-        $count = 0;
-
-        foreach ($this->people as $verdicts => $lists) {
-            [$before, $after] = static::verdicts($verdicts);
-
-            if ($before === AddressVerdict::Unchecked && $after !== AddressVerdict::Undeliverable) {
-                $count += $lists[static::EVERYONE][$domain] ?? 0;
-            }
-        }
-
-        return $count;
-    }
-
-    /**
      * Counts a domain's people into the result, now that nothing more will
      * change the domain in this run.
      *
@@ -112,7 +92,7 @@ class VerdictTally
      */
     public function settle(string $domain, object $now, CheckResult $result): void
     {
-        $this->count($domain, $this->found[$domain] ?? AddressVerdict::Unknown, Verdicts::ofDomain($now), $now->state === DomainState::DeadOnce->value, $result);
+        $this->count($domain, Verdicts::ofDomain($now), $now->state === DomainState::DeadOnce->value, $result);
     }
 
     /**
@@ -120,14 +100,13 @@ class VerdictTally
      */
     public function settleRest(CheckResult $result): void
     {
-        $this->count(static::NO_DOMAIN, AddressVerdict::Unknown, AddressVerdict::Unknown, false, $result);
+        $this->count(static::NO_DOMAIN, AddressVerdict::Unknown, false, $result);
     }
 
-    protected function count(string $domain, AddressVerdict $found, AddressVerdict $now, bool $unconfirmed, CheckResult $result): void
+    protected function count(string $domain, AddressVerdict $now, bool $unconfirmed, CheckResult $result): void
     {
         foreach ($this->people as $verdicts => $lists) {
             [$before, $after] = static::verdicts($verdicts);
-            $before = Verdicts::combined($before, $found);
             $after = Verdicts::combined($after, $now);
 
             foreach ($lists as $list => $domains) {

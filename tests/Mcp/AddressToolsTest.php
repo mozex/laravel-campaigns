@@ -110,11 +110,13 @@ it('answers a list\'s health at its longest', function (string $character): void
     $reasons = array_map(fn (int $n): string => str_pad("r{$n}_", 32, 'r'), range(1, ListHealth::REASONS + 10));
 
     foreach (range(1, ListHealth::DOMAINS + 1) as $n) {
-        $domain = str_pad("d{$n}", 63, 'd').'.'.str_repeat('d', 63).'.'.str_repeat('d', 63).'.'.str_repeat('d', 61);
+        $domain = str_pad("d{$n}", 63, 'd').'.'.str_repeat('d', 63).'.'.str_repeat('d', 63).'.'.str_repeat('d', 60);
         Domain::factory()->dead()->create(['domain' => $domain, 'private_mx' => true, 'parked' => true, 'throwaway' => 'mail_server', 'typo_of' => str_repeat('t', 253)]);
-        Subscriber::factory()->count(ListHealth::LEAST_PEOPLE)->create()->each(fn (Subscriber $subscriber) => $subscriber->forceFill([
-            'domain' => $domain, 'address_state' => 'warn', 'address_reasons' => $reasons, 'address_checked_at' => now(),
-        ])->save());
+
+        foreach (range(1, ListHealth::LEAST_PEOPLE) as $person) {
+            Subscriber::factory()->create(['email' => "{$person}@{$domain}"])
+                ->forceFill(['address_state' => 'warn', 'address_reasons' => $reasons, 'address_checked_at' => now()])->save();
+        }
     }
 
     AddressRun::factory()->create(['error' => mb_substr(str_repeat($character, 500), 0, 500)]);

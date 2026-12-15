@@ -170,7 +170,9 @@ class AddressRun extends Model
      */
     public function fail(Throwable $exception): void
     {
-        if ($this->finished_at !== null) {
+        // As the database has it: a last write that failed leaves the date
+        // on the model alone.
+        if ($this->getRawOriginal('finished_at') !== null) {
             return;
         }
 

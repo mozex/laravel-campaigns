@@ -26,12 +26,14 @@ use Mozex\Campaigns\Addresses\Dns\DnsAnswer;
 use Mozex\Campaigns\Addresses\Dns\Resolver;
 use Mozex\Campaigns\Addresses\Dns\StaticResolver;
 use Mozex\Campaigns\Addresses\ThrowawayList;
+use Mozex\Campaigns\Addresses\Verdicts;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\CampaignsServiceProvider;
 use Mozex\Campaigns\Contracts\AddressCheck;
 use Mozex\Campaigns\DatabaseFailedException;
 use Mozex\Campaigns\Enums\AddressRunStatus;
 use Mozex\Campaigns\Enums\AddressState;
+use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\BlockReason;
 use Mozex\Campaigns\Enums\ConsentBasis;
 use Mozex\Campaigns\Enums\DeliveryFailure;
@@ -69,6 +71,17 @@ class MidRunCheck implements AddressCheck
         }
 
         return AddressFinding::pass();
+    }
+}
+
+/**
+ * Calls names of two letters impossible.
+ */
+class ShortNameCheck implements AddressCheck
+{
+    public function check(Address $address): AddressFinding
+    {
+        return strlen($address->name()) === 2 ? AddressFinding::fail('too_short') : AddressFinding::pass();
     }
 }
 
@@ -393,6 +406,59 @@ it('counts nobody as made undeliverable whose dead domain the same run finds ali
         ->and(AddressRun::query()->sole()->newly_undeliverable)->toBe(1);
 })->with('databases');
 
+it('takes back people counted through a dead domain that another run finds alive first', function (string $driver): void {
+    useDatabase($driver);
+    olderSubscriber('ann@back.io');
+    Domain::factory()->dead()->due()->create(['domain' => 'back.io']);
+    config()->set('campaigns.addresses.checks.mid_run', MidRunCheck::class);
+    resolveDomains();
+
+    // Between this run's read of the domain and its lookups.
+    MidRunCheck::$then = function (): void {
+        MidRunCheck::$then = null;
+        Domain::query()->update(['state' => DomainState::Mail, 'reason' => null, 'dead_at' => null, 'check_after' => now()->addDays(3)]);
+    };
+    checkAddresses(['--force' => true]);
+
+    expect(AddressRun::query()->sole()->newly_undeliverable)->toBe(0);
+})->with('databases');
+
+it('prints the same number from a dry run when rows changed as well as a domain that dies', function (string $driver, Closure $change): void {
+    useDatabase($driver);
+
+    foreach (['jd@gone.io', 'kd@gone.io', 'ann@gone.io', 'tom@company.io', 'lee@company.io'] as $email) {
+        olderSubscriber($email);
+    }
+
+    resolveDomains(['gone.io' => 'mx.gone.io', 'company.io' => 'mx.gone.io'], ['mx.gone.io' => '93.184.216.34']);
+    checkAddresses(['--force' => true]);
+    Domain::query()->where('domain', 'gone.io')->update(['state' => DomainState::DeadOnce, 'dead_at' => now()->subDays(2), 'check_after' => null]);
+    $change();
+    $before = Verdicts::where(Subscriber::query(), AddressVerdict::Undeliverable)->count();
+    $dns = fn () => resolveDomains(['gone.io' => []], ['gone.io' => []]);
+
+    $dns();
+    [, $dry] = checkAddresses();
+    $dns();
+    checkAddresses(['--force' => true]);
+    $left = Verdicts::where(Subscriber::query(), AddressVerdict::Undeliverable)->count() - $before;
+
+    expect($left)->toBeGreaterThan(2)
+        ->and($dry)->toContain("Undeliverable by this run, on any list: {$left}.")
+        ->and(AddressRun::query()->orderByDesc('id')->first()?->newly_undeliverable)->toBe($left);
+})->with('databases')->with([
+    'the rules, against some of its people' => [function (): void {
+        config()->set('campaigns.addresses.checks.ours', ShortNameCheck::class);
+    }],
+    'an address, moved onto it by a query' => [function (): void {
+        Subscriber::query()->where('email', 'tom@company.io')->toBase()->update(['email' => 'tom@gone.io']);
+    }],
+    'an address, moved off it by a query' => [function (): void {
+        olderSubscriber('mia@gone.io');
+        Subscriber::query()->where('email', 'ann@gone.io')->toBase()->update(['email' => 'ann@company.io']);
+    }],
+]);
+
 it('counts everyone on a domain that dies, whomever the run was about', function (string $driver): void {
     useDatabase($driver);
     $list = CampaignList::factory()->create(['key' => 'readers']);
@@ -434,6 +500,25 @@ describe('a check asked for through the MCP server', function (): void {
 
         resolveDomains();
         expect(app(RequestAddressCheckAction::class)->execute(AddressScope::everyone())->status())->toBe(AddressRunStatus::Requested);
+    });
+
+    it('ends even when its last write fails', function (): void {
+        Exceptions::fake();
+        olderSubscriber('mia@company.io');
+        resolveDomains();
+        $run = app(RequestAddressCheckAction::class)->execute(AddressScope::everyone());
+        $failed = false;
+        DB::connection()->beforeExecuting(function (string $query) use (&$failed): void {
+            if (! $failed && str_starts_with($query, 'update "campaign_address_runs"') && str_contains($query, 'finished_at')) {
+                $failed = true;
+
+                throw new PDOException('SQLSTATE[HY000]: General error: 5 database is locked');
+            }
+        });
+
+        expect(checkAddresses(['--requested' => true])[0])->toBe(1)
+            ->and($failed)->toBeTrue()
+            ->and($run->refresh()->status())->toBe(AddressRunStatus::Failed);
     });
 
     it('never keeps the daily check from running, whatever an app\'s own code throws in it', function (): void {

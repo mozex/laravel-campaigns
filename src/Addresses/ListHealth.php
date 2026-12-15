@@ -154,12 +154,14 @@ class ListHealth
         $scope->query()->notStopped()->toBase()->select(['id', 'address_reasons', ...AddressRules::READ_COLUMNS, ...Verdicts::ADDRESS_COLUMNS])->chunkById(static::ROW_CHUNK, function (Collection $rows) use (&$groups, &$names, &$inboxes): void {
             foreach ($rows as $row) {
                 $address = Address::parse((string) $row->email);
-                $verdict = Verdicts::ofAddress($row);
+                // Facts read in another address, which a query changed since,
+                // say nothing about this one.
+                $verdict = $row->address_checksum === null || (int) $row->address_checksum === $address->checksum() ? Verdicts::ofAddress($row) : AddressVerdict::Unchecked;
                 $unread = ! $this->rules->haveRead($row, $address);
                 $fails = $unread && $this->rules->read($address)['state'] === AddressState::Fail;
                 $reasons = $verdict === AddressVerdict::Unchecked ? '[]' : (string) ($row->address_reasons ?? '[]');
                 $inboxes = $inboxes && $row->inbox === $address->inbox();
-                $domain = $row->domain ?? $address->storedDomain() ?? static::NO_DOMAIN;
+                $domain = $address->storedDomain() ?? static::NO_DOMAIN;
                 $key = "{$verdict->value}|{$unread}|{$fails}|{$reasons}";
                 $groups[$key] ??= ['verdict' => $verdict, 'unread' => $unread, 'fails' => $fails, 'reasons' => static::decoded($reasons), 'people' => []];
                 $groups[$key]['people'][$domain] = ($groups[$key]['people'][$domain] ?? 0) + 1;

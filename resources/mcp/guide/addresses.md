@@ -31,7 +31,7 @@ A verdict changes nothing about who a campaign mails: `preview_audience` counts 
 - Every number but `targeted` counts the people not opted out, blocked or sunset.
 - `shared_inboxes` are Gmail inboxes that several of the addresses reach, since Gmail ignores dots and anything after a `+`: those people get a campaign more than once.
 - `domains` names only domains that at least 5 of these people are on, with `typo_of` for what a misspelled one probably meant. Never change an address on that guess: only the person can correct theirs.
-- `due` is what a check would do now. Its `undeliverable` and `unconfirmed` together are the most people that check can make undeliverable.
+- `due` is what a check would do now. Its `undeliverable` and `unconfirmed` together are the most of these people that check can make undeliverable. A domain found to take no mail takes everyone on it, on your other lists too.
 
 ## Asking for a check
 

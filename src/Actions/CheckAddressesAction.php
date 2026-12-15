@@ -79,6 +79,13 @@ class CheckAddressesAction
      */
     protected array $through = [];
 
+    /**
+     * What the rows don't say of who is on a domain, by domain (correct()).
+     *
+     * @var array<string, int>
+     */
+    protected array $corrections = [];
+
     public function __construct(
         protected AddressRules $rules,
         protected DomainCheck $check,
@@ -124,7 +131,7 @@ class CheckAddressesAction
     {
         $result = new CheckResult;
         $lists = $scope->lists();
-        $this->through = [];
+        $this->through = $this->corrections = [];
 
         foreach ($lists as $key) {
             $result->lists[$key] = ['people' => 0, 'undeliverable_before' => 0, 'undeliverable_after' => 0, 'unconfirmed' => 0];
@@ -134,8 +141,8 @@ class CheckAddressesAction
         $people = $this->addresses($scope->query()->select([
             'id', ...AddressRules::READ_COLUMNS, ...Verdicts::ADDRESS_COLUMNS,
         ])->toBase(), array_keys($lists), $write, $tally, $result, $run);
-        $looked = $this->lookUp(array_map(strval(...), array_keys($people)), $write, $seconds, $tally, $result, $run, $progress);
-        $this->mark($people, $looked, $write, $tally, $result);
+        $looked = $this->lookUp(array_map(strval(...), array_keys($people)), $write, $seconds, $result, $run, $progress);
+        $this->mark($people, $looked, $write, $tally, $result, $run);
         $tally->settleRest($result);
 
         $run?->update([
@@ -174,14 +181,17 @@ class CheckAddressesAction
         // Plain rows: a model for each would cost more than the checks.
         $subscribers->chunkById(static::CHUNK, function (Collection $rows) use ($rules, $listIds, $write, $tally, $result, $run, &$people): void {
             $addresses = $rows->mapWithKeys(fn (object $row): array => [(int) $row->id => Address::parse((string) $row->email)])->all();
-            $this->findDomains($addresses, $tally);
+            $this->findDomains([...$rows->pluck('domain')->all(), ...array_map(fn (Address $address): ?string => $address->storedDomain(), $addresses)], $tally);
             $counted = $this->counted(array_keys($addresses), $listIds);
             $changes = [];
 
             foreach ($rows as $row) {
                 $address = $addresses[(int) $row->id];
                 $domain = $address->storedDomain();
-                $before = $after = Verdicts::ofAddress($row);
+                $own = $after = Verdicts::ofAddress($row);
+                // By the domain the row holds, which an address changed by a
+                // query has left.
+                $before = $tally->asFound($row->domain, $own);
                 $result->people++;
 
                 if ($domain !== null) {
@@ -206,11 +216,23 @@ class CheckAddressesAction
                     $changes[] = [
                         'row' => $row,
                         'values' => $values,
-                        'left_out' => isset($counted[(int) $row->id]) && $tally->leavesOut($domain, $before, $after),
+                        'left_out' => isset($counted[(int) $row->id])
+                            && $before !== AddressVerdict::Undeliverable
+                            && $tally->asFound($domain, $after) === AddressVerdict::Undeliverable,
                         // Its domain alone does it, which this run's lookup
                         // may yet take back.
                         'through' => $after === AddressVerdict::Undeliverable ? null : $domain,
                     ];
+
+                    if (isset($counted[(int) $row->id])) {
+                        // Undeliverable all along, for another reason.
+                        $before !== AddressVerdict::Undeliverable || $this->correct($domain, $after, -1);
+
+                        if (! $write) {
+                            $this->correct($domain, $after, 1);
+                            $this->correct($row->domain, $own, -1);
+                        }
+                    }
                 }
 
                 if (isset($counted[(int) $row->id])) {
@@ -234,18 +256,16 @@ class CheckAddressesAction
     }
 
     /**
-     * Keeps what the domains on these addresses say now, before anything in
-     * this run changes them.
+     * Keeps what these domains say now, before anything in this run changes
+     * them.
      *
-     * @param  array<int, Address>  $addresses
+     * @param  array<array-key, ?string>  $domains
      */
-    protected function findDomains(array $addresses, VerdictTally $tally): void
+    protected function findDomains(array $domains, VerdictTally $tally): void
     {
         $names = [];
 
-        foreach ($addresses as $address) {
-            $domain = $address->storedDomain();
-
+        foreach ($domains as $domain) {
             if ($domain !== null && ! $tally->knows($domain)) {
                 $names[$domain] = true;
             }
@@ -325,8 +345,8 @@ class CheckAddressesAction
     /**
      * Counts people this run made undeliverable, in its row at once: a run
      * stopped half way leaves them undeliverable, and no later one would
-     * count them. A negative number takes back those its lookups found
-     * reachable after all.
+     * count them. A negative number takes back those found reachable after
+     * all.
      */
     protected function leftOut(int $people, CheckResult $result, ?AddressRun $run): void
     {
@@ -337,16 +357,27 @@ class CheckAddressesAction
     }
 
     /**
-     * Everyone a domain that takes no mail makes undeliverable, whether or
-     * not this run is about them: no later one finds the domain changed. A
-     * run that writes nothing adds the people it read, whose rows don't say
-     * so.
+     * Keeps what onDeadDomain(), which reads the rows, can't see in them: a
+     * person undeliverable before for another reason, and in a run that
+     * writes nothing, those its writes would have put on the domain or
+     * taken off it. Only an address that doesn't fail by itself counts.
      */
-    protected function onDeadDomain(string $domain, bool $write, VerdictTally $tally): int
+    protected function correct(?string $domain, AddressVerdict $address, int $people): void
+    {
+        if ($domain !== null && ! in_array($address, [AddressVerdict::Unchecked, AddressVerdict::Undeliverable], true)) {
+            $this->corrections[$domain] = ($this->corrections[$domain] ?? 0) + $people;
+        }
+    }
+
+    /**
+     * Everyone a domain that died makes undeliverable who wasn't, whether or
+     * not this run is about them: no later one finds the domain changed.
+     */
+    protected function onDeadDomain(string $domain): int
     {
         return Subscriber::query()->notStopped()->where('domain', $domain)->whereNotNull('address_checked_at')
             ->where(fn (EloquentBuilder $query): EloquentBuilder => $query->whereNull('address_state')->orWhere('address_state', '!=', AddressState::Fail))
-            ->count() + ($write ? 0 : $tally->unreadOn($domain));
+            ->count() + ($this->corrections[$domain] ?? 0);
     }
 
     /**
@@ -358,7 +389,7 @@ class CheckAddressesAction
      * @param  ?Closure(int, int): void  $progress
      * @return array<string, array<string, mixed>>
      */
-    protected function lookUp(array $domains, bool $write, int $seconds, VerdictTally $tally, CheckResult $result, ?AddressRun $run, ?Closure $progress): array
+    protected function lookUp(array $domains, bool $write, int $seconds, CheckResult $result, ?AddressRun $run, ?Closure $progress): array
     {
         $until = microtime(true) + $seconds;
         $outOfTime = fn (): bool => microtime(true) >= $until;
@@ -392,9 +423,7 @@ class CheckAddressesAction
                 }
 
                 if ($after === AddressVerdict::Undeliverable && $before !== $after) {
-                    $this->leftOut($this->onDeadDomain((string) $name, $write, $tally), $result, $run);
-                } elseif ($before === AddressVerdict::Undeliverable && $before !== $after) {
-                    $this->leftOut(-($this->through[$name] ?? 0), $result, $run);
+                    $this->leftOut($this->onDeadDomain((string) $name), $result, $run);
                 }
             }
 
@@ -471,7 +500,7 @@ class CheckAddressesAction
      * @param  array<string, int>  $people
      * @param  array<string, array<string, mixed>>  $looked
      */
-    protected function mark(array $people, array $looked, bool $write, VerdictTally $tally, CheckResult $result): void
+    protected function mark(array $people, array $looked, bool $write, VerdictTally $tally, CheckResult $result, ?AddressRun $run): void
     {
         $domains = array_map(strval(...), array_keys($people));
 
@@ -493,7 +522,14 @@ class CheckAddressesAction
             }
 
             $result->domain($domain, $people[$domain->domain]);
-            $tally->settle($domain->domain, (object) $domain->getAttributes(), $result);
+            $row = (object) $domain->getAttributes();
+            $tally->settle($domain->domain, $row, $result);
+
+            // Counted through a domain found dead that takes mail after all,
+            // whichever run told.
+            if (isset($this->through[$domain->domain]) && Verdicts::ofDomain($row) !== AddressVerdict::Undeliverable) {
+                $this->leftOut(-$this->through[$domain->domain], $result, $run);
+            }
         }
     }
 

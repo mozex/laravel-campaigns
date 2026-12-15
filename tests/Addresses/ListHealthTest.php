@@ -175,6 +175,11 @@ it('tells the most people a check can make undeliverable, and no fewer than it d
     'an address changed by a query' => [function (): void {
         Subscriber::query()->where('email', 'ann@company.io')->toBase()->update(['email' => 'a..n@company.io']);
     }],
+    'addresses moved by a query to a dead domain and a reserved one' => [function (): void {
+        Domain::factory()->dead()->create(['domain' => 'gone.io', 'check_after' => now()->addDays(3)]);
+        Subscriber::query()->where('email', 'ann@company.io')->toBase()->update(['email' => 'ann@gone.io']);
+        Subscriber::query()->where('email', 'tom@company.io')->toBase()->update(['email' => 'tom@example.org']);
+    }],
     'a reserved name its run couldn\'t settle' => [function (): void {
         Domain::query()->where('domain', 'example.com')->update(['state' => DomainState::Unknown, 'reason' => null, 'check_after' => null]);
     }],

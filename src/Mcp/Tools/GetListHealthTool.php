@@ -75,7 +75,7 @@ class GetListHealthTool extends CampaignsTool
                 'addresses' => $schema->integer()->required()->description('Addresses no check has read as they stand, by today\'s rules.'),
                 'undeliverable' => $schema->integer()->required()->description('People it makes undeliverable whatever DNS answers: no mailbox can have their address, or their domain is known to take no mail.'),
                 'domains' => $schema->integer()->required()->description('Domains due a lookup.'),
-                'unconfirmed' => $schema->integer()->required()->description('People on domains due a lookup that said once they take no mail: if the lookup agrees, they become undeliverable. With undeliverable, the most people a check now can make undeliverable.'),
+                'unconfirmed' => $schema->integer()->required()->description('People on domains due a lookup that said once they take no mail: if the lookup agrees, they become undeliverable, and everyone else on the domain with them. With undeliverable, the most of these people a check now can make undeliverable.'),
             ])->description('What a check would do now for these people; it reads the opted out, blocked and sunset of them too.'),
             'last_check' => Schemas::addressRun($schema)->nullable()->description('The latest address check, whoever started it and whomever it was about; null before the first.'),
             'last_request' => Schemas::addressRun($schema)->nullable()->description('The latest one asked for with check_addresses; null when none was.'),
