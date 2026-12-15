@@ -25,6 +25,7 @@ class Stubs
      */
     protected const LAST = [
         '1.1' => ['campaign_subscribers', 'address_checked_at'],
+        '1.2' => ['campaigns', 'order_settings'],
     ];
 
     /**
@@ -41,7 +42,7 @@ class Stubs
     protected array $answers = [];
 
     /**
-     * @param  '1.1'  $version
+     * @param  '1.1'|'1.2'  $version
      */
     public static function ran(string $version, ?Connection $connection = null): bool
     {
@@ -49,7 +50,7 @@ class Stubs
     }
 
     /**
-     * @param  '1.1'  $version
+     * @param  '1.1'|'1.2'  $version
      */
     public function has(string $version, Connection $connection): bool
     {

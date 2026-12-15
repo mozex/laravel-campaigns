@@ -96,7 +96,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
      * The migration stubs, oldest first. A published migration has already
      * run, so a change to the tables after a release is a new stub here.
      */
-    public const MIGRATIONS = ['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_2', 'upgrade_campaigns_tables_to_0_3', 'upgrade_campaigns_tables_to_0_4', 'upgrade_campaigns_tables_to_0_6', 'upgrade_campaigns_tables_to_0_7', 'upgrade_campaigns_tables_to_1_0', 'upgrade_campaigns_tables_to_1_1'];
+    public const MIGRATIONS = ['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_2', 'upgrade_campaigns_tables_to_0_3', 'upgrade_campaigns_tables_to_0_4', 'upgrade_campaigns_tables_to_0_6', 'upgrade_campaigns_tables_to_0_7', 'upgrade_campaigns_tables_to_1_0', 'upgrade_campaigns_tables_to_1_1', 'upgrade_campaigns_tables_to_1_2'];
 
     protected string $repository = 'https://github.com/mozex/laravel-campaigns';
 

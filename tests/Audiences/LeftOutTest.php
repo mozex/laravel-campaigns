@@ -14,6 +14,7 @@ use Mozex\Campaigns\Audiences\CampaignAudience;
 use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\DomainState;
+use Mozex\Campaigns\Enums\SendOrder;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
@@ -78,7 +79,8 @@ it('mails the people the preview, the list, the freeze and each person\'s own an
         Domain::query()->delete();
         [$news, $offers] = crowd($seed);
 
-        $campaign = Campaign::factory()->create(['target_lists' => [$news->id, $offers->id]]);
+        // The verified order, whose freeze reads everyone twice.
+        $campaign = Campaign::factory()->create(['target_lists' => [$news->id, $offers->id], 'send_order' => SendOrder::Verified]);
         Revision::factory()->of($campaign)->withContent()->create();
         $audience = CampaignAudience::for($campaign);
         $preview = $audience->preview();

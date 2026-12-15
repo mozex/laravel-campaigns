@@ -7,6 +7,7 @@ namespace Mozex\Campaigns\Support;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\Builder;
 use Mozex\Campaigns\CampaignsException;
+use Mozex\Campaigns\Enums\SendOrder;
 use Mozex\Campaigns\Models\StoredSetting;
 use Mozex\Campaigns\Sending\Pace;
 use Mozex\Campaigns\Sending\StopLoss;
@@ -42,6 +43,9 @@ class Settings
         'engagement.sunset_months' => 12,
         'engagement.sunset_emails' => null,
         'addresses.leave_out_undeliverable' => true,
+        'send_order.default' => 'verified',
+        'send_order.risk_budget' => 0.5,
+        'send_order.hold_back' => null,
         'alert_address' => null,
         'mail.reply_to' => null,
         'stop_loss.early_until' => 200,
@@ -68,6 +72,11 @@ class Settings
      * The largest stop-loss count.
      */
     public const MAX_COUNT = 100_000_000;
+
+    /**
+     * The most expected hard bounces a campaign may hold back for.
+     */
+    public const MAX_HOLD_BACK = 1_000_000;
 
     /**
      * Each key's newest row, by key, once read.
@@ -222,6 +231,9 @@ class Settings
             // An environment's "false" reads as false, a blank one as unset.
             'addresses.leave_out_undeliverable' => is_bool($value) ? $value : (is_scalar($value) && trim((string) $value) !== '' ? filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) : null) ?? $default,
             'alert_address', 'mail.reply_to' => is_string($value) && trim($value) !== '' ? trim($value) : null,
+            'send_order.default' => (is_string($value) ? SendOrder::tryFrom(strtolower(trim($value))) : null)->value ?? $default,
+            'send_order.risk_budget' => static::share(static::number($value)) ?? $default,
+            'send_order.hold_back' => static::holdBack(static::number($value)),
             default => static::number($value) ?? $default,
         };
     }
@@ -263,6 +275,12 @@ class Settings
             'engagement.sunset_months' => static::wholeOrNull($key, $value, static::MAX_SUNSET_MONTHS, 'null never sunsets anyone by time'),
             'engagement.sunset_emails' => static::wholeOrNull($key, $value, static::MAX_SUNSET_EMAILS, 'null sunsets nobody by the emails they ignore'),
             'addresses.leave_out_undeliverable' => is_bool($value) ? $value : throw CampaignsException::invalidStoredSetting($key, 'it is true or false'),
+            'send_order.default' => (is_string($value) ? SendOrder::tryFrom($value) : null)->value
+                ?? throw CampaignsException::invalidStoredSetting($key, 'it is "verified" or "engagement"'),
+            'send_order.risk_budget' => static::share(is_int($value) || is_float($value) ? $value : null)
+                ?? throw CampaignsException::invalidStoredSetting($key, 'it is a share of the stop-loss\'s limit above 0, up to 1'),
+            'send_order.hold_back' => $value === null ? null : (static::holdBack(is_int($value) || is_float($value) ? $value : null)
+                ?? throw CampaignsException::invalidStoredSetting($key, 'it is a number of expected hard bounces from 0 to '.number_format(static::MAX_HOLD_BACK).', or null (nobody held back)')),
             'alert_address' => static::address($key, $value) ?? throw CampaignsException::invalidStoredSetting($key, 'it is an address; it can\'t be cleared, which would silence the alerts'),
             default => static::address($key, $value),
         };
@@ -301,6 +319,22 @@ class Settings
         }
 
         return is_string($value) && is_numeric(trim($value)) ? trim($value) + 0 : null;
+    }
+
+    /**
+     * A share above 0 and up to 1, or null.
+     */
+    public static function share(int|float|null $value): int|float|null
+    {
+        return $value !== null && $value > 0 && $value <= 1 ? $value : null;
+    }
+
+    /**
+     * Expected hard bounces from 0 to MAX_HOLD_BACK, or null.
+     */
+    public static function holdBack(int|float|null $value): int|float|null
+    {
+        return $value !== null && $value >= 0 && $value <= static::MAX_HOLD_BACK ? $value : null;
     }
 
     /**

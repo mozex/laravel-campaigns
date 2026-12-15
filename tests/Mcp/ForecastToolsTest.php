@@ -169,7 +169,7 @@ describe('a start', function (): void {
 
             public function warned(Campaign $campaign): ?string
             {
-                return self::forecastWarning($campaign);
+                return self::forecastWarning($campaign)[0];
             }
         };
 

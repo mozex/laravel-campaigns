@@ -14,6 +14,7 @@ use Illuminate\Support\Carbon;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Database\Factories\CampaignFactory;
 use Mozex\Campaigns\Enums\CampaignStatus;
+use Mozex\Campaigns\Enums\SendOrder;
 use Mozex\Campaigns\Models\Concerns\HasRevisions;
 
 /**
@@ -35,6 +36,9 @@ use Mozex\Campaigns\Models\Concerns\HasRevisions;
  * @property ?array<string, mixed> $pace_defaults
  * @property ?array<string, mixed> $thresholds
  * @property ?int $recipient_count
+ * @property ?SendOrder $send_order
+ * @property ?int $waiting_count
+ * @property ?array<string, mixed> $order_settings
  * @property ?string $pause_reason
  * @property ?string $start_error
  * @property ?string $start_run
@@ -84,6 +88,9 @@ class Campaign extends Model
         'pace_defaults',
         'thresholds',
         'recipient_count',
+        'send_order',
+        'waiting_count',
+        'order_settings',
         'pause_reason',
         'start_error',
         'start_run',
@@ -121,7 +128,7 @@ class Campaign extends Model
     }
 
     /**
-     * @return array{status: class-string<CampaignStatus>, track_opens: 'boolean', track_clicks: 'boolean', utm: 'array', target_lists: 'array', audience: 'array', pace: 'array', pace_defaults: 'array', thresholds: 'array', recipient_count: 'integer', report: 'array', scheduled_at: 'datetime', pace_started_at: 'datetime', rate_halved_until: 'datetime', limits_reset_at: 'datetime', domain_limits_reset_at: 'datetime', events_read_until: 'datetime', pixel_seen_at: 'datetime', started_at: 'datetime', paused_at: 'datetime', completed_at: 'datetime', canceled_at: 'datetime'}
+     * @return array{status: class-string<CampaignStatus>, track_opens: 'boolean', track_clicks: 'boolean', utm: 'array', target_lists: 'array', audience: 'array', pace: 'array', pace_defaults: 'array', thresholds: 'array', recipient_count: 'integer', send_order: class-string<SendOrder>, waiting_count: 'integer', order_settings: 'array', report: 'array', scheduled_at: 'datetime', pace_started_at: 'datetime', rate_halved_until: 'datetime', limits_reset_at: 'datetime', domain_limits_reset_at: 'datetime', events_read_until: 'datetime', pixel_seen_at: 'datetime', started_at: 'datetime', paused_at: 'datetime', completed_at: 'datetime', canceled_at: 'datetime'}
      */
     protected function casts(): array
     {
@@ -136,6 +143,9 @@ class Campaign extends Model
             'pace_defaults' => 'array',
             'thresholds' => 'array',
             'recipient_count' => 'integer',
+            'send_order' => SendOrder::class,
+            'waiting_count' => 'integer',
+            'order_settings' => 'array',
             'report' => 'array',
             'scheduled_at' => 'datetime',
             'pace_started_at' => 'datetime',

@@ -56,7 +56,7 @@ class FreezeCampaignJob implements ShouldQueue
         $campaign = Campaign::query()->find($this->campaignId);
 
         if ($campaign !== null) {
-            FreezeCampaignAction::refuse($campaign, 'Its start stopped before the audience was frozen (it ran out of time, or its worker stopped). Start it again.', $this->run);
+            FreezeCampaignAction::refuse($campaign, FreezeCampaignAction::STOPPED.' (it ran out of time, or its worker stopped). '.FreezeCampaignAction::TOO_LARGE, $this->run);
         }
     }
 }

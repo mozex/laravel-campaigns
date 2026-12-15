@@ -908,11 +908,23 @@ function settingChanges(array $changes): array
 }
 
 /**
- * Takes everything the 1.1 migration adds back out of the test's tables, as
+ * Takes everything the 1.2 migration adds back out of the test's tables, as
  * an app that updated the package and hasn't migrated has them.
+ */
+function withoutOrderStub(): void
+{
+    Schema::table('campaign_messages', fn (Blueprint $table) => $table->dropColumn(['tier']));
+    Schema::table('campaigns', fn (Blueprint $table) => $table->dropColumn(['send_order', 'waiting_count', 'order_settings']));
+    app(Stubs::class)->forget();
+}
+
+/**
+ * Takes everything the 1.1 migration adds back out of the test's tables, and
+ * the 1.2 one's, which an app runs after it.
  */
 function withoutAddressStub(): void
 {
+    withoutOrderStub();
     Schema::drop('campaign_domains');
     Schema::drop('campaign_address_runs');
     Schema::drop('campaign_delivery_reads');

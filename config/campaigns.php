@@ -170,7 +170,8 @@ return [
      * settings or the house rules through the campaigns server. It is one of
      * the settings that can be stored there (update_settings), over this
      * value; so are mail.reply_to, the pace, the sunset limits, the
-     * stop-loss and addresses.leave_out_undeliverable. Default: nobody.
+     * stop-loss, addresses.leave_out_undeliverable and send_order. Default:
+     * nobody.
      */
     'alert_address' => env('CAMPAIGNS_ALERT_ADDRESS'),
 
@@ -408,6 +409,32 @@ return [
         'active_days' => 365,
         'sunset_months' => 12,
         'sunset_emails' => null,
+    ],
+
+    /*
+     * The order a campaign's emails go in, copied into each campaign when
+     * it is made (update_campaign changes a draft's own). "default" is
+     * "verified": the people mail has reached lately first, then those a
+     * real person is known to be behind, with everyone else spread evenly
+     * through the rest of the campaign once its first day is done, so a
+     * domain warms up on good mail and no stretch of emails bunches the
+     * riskiest addresses. "engagement" is every campaign's order before 1.2:
+     * the engaged first, then the active, then the silent.
+     *
+     * "risk_budget" is the share of what pauses a stretch of emails (the
+     * stop-loss's limits) its expected hard bounces may reach; the forecast
+     * says when the verified order can't keep to it. "hold_back" is how many
+     * expected hard bounces of the people neither proven nor likely a
+     * campaign may carry, the lowest chances first; the others wait for a
+     * later campaign. null holds nobody back.
+     *
+     * A person can change each of them while the app runs (update_settings),
+     * which then wins over these values for campaigns made from then on.
+     */
+    'send_order' => [
+        'default' => env('CAMPAIGNS_SEND_ORDER', 'verified'),
+        'risk_budget' => 0.5,
+        'hold_back' => null,
     ],
 
     /*

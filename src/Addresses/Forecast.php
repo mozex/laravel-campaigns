@@ -25,6 +25,8 @@ readonly class Forecast
      * @param  int  $unchecked  people no address check has read
      * @param  int  $onDeadDomains  people whose domain takes no mail, whom the expected leaves out
      * @param  int  $domainsDue  their domains due a lookup
+     * @param  int  $waiting  people the campaign's hold back leaves for a later one, whom the rest leaves out
+     * @param  ?bool  $fitsBudget  whether its worst stretch stays within the risk budget; null for the engagement order, which has none
      */
     public function __construct(
         public int $recipients,
@@ -39,6 +41,8 @@ readonly class Forecast
         public int $onDeadDomains,
         public int $domainsDue,
         public ?string $warning,
+        public int $waiting = 0,
+        public ?bool $fitsBudget = null,
     ) {}
 
     public function isLikelyToPause(): ?bool
@@ -52,7 +56,7 @@ readonly class Forecast
     }
 
     /**
-     * @return array{recipients: int, expected_hard_bounces: float, expected_low: float, expected_high: float, own_emails: int, pause_chance: ?int, likely_to_pause: ?bool, may_pause: ?bool, worst_window: ?array{emails: int, from: int, to: int, expected: float, pauses_at: int, day: int, limits: string}, days: int, unchecked: int, on_dead_domains: int, domains_due: int, warning: ?string}
+     * @return array{recipients: int, expected_hard_bounces: float, expected_low: float, expected_high: float, own_emails: int, pause_chance: ?int, likely_to_pause: ?bool, may_pause: ?bool, worst_window: ?array{emails: int, from: int, to: int, expected: float, pauses_at: int, day: int, limits: string}, days: int, unchecked: int, on_dead_domains: int, domains_due: int, waiting: int, fits_budget: ?bool, warning: ?string}
      */
     public function toArray(): array
     {
@@ -70,6 +74,8 @@ readonly class Forecast
             'unchecked' => $this->unchecked,
             'on_dead_domains' => $this->onDeadDomains,
             'domains_due' => $this->domainsDue,
+            'waiting' => $this->waiting,
+            'fits_budget' => $this->fitsBudget,
             'warning' => $this->warning,
         ];
     }

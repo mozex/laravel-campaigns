@@ -7,6 +7,7 @@ namespace Mozex\Campaigns\Mcp\Tools\Concerns;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Mozex\Campaigns\CampaignsException;
+use Mozex\Campaigns\Enums\SendOrder;
 use Mozex\Campaigns\Models\StoredSetting;
 use Mozex\Campaigns\Support\Settings;
 use Mozex\Campaigns\Support\ShownText;
@@ -40,6 +41,9 @@ trait DescribesSettings
         'engagement.sunset_months' => 'Months a silent person is mailed before their sunset, 1 to 1,200; null for never by time.',
         'engagement.sunset_emails' => 'Campaign emails a silent person may ignore before their sunset, 1 to 1,000; null for never by ignored emails.',
         'addresses.leave_out_undeliverable' => 'Whether campaigns leave out the people no mail can reach (the verdict undeliverable); false mails them like the rest.',
+        'send_order.default' => 'The order campaigns created from now on send in: verified (people mail has reached lately first, the rest spread evenly after the first day) or engagement (the engaged first).',
+        'send_order.risk_budget' => 'The share of what pauses a stretch of emails its expected hard bounces may reach, which the forecast holds the verified order to, above 0 up to 1.',
+        'send_order.hold_back' => 'Expected hard bounces of the people neither proven nor likely a campaign may carry, the lowest chances first, the rest waiting for a later campaign; null holds nobody back.',
         'alert_address' => 'Who is mailed when the stop-loss pauses a campaign, at a first spam report, when the queue stalls, or when an address check finds many people no mail can reach. It can\'t be cleared.',
         'mail.reply_to' => 'Where replies to campaigns created from now on go; null for the From address.',
         'stop_loss.early_until' => 'The sends the early bounce limits cover.',
@@ -67,6 +71,8 @@ trait DescribesSettings
             'pace.sending_hours' => $schema->array()->items($schema->string())->nullable(),
             'pace.timezone' => $schema->string(),
             'addresses.leave_out_undeliverable' => $schema->boolean(),
+            'send_order.default' => $schema->string()->enum(array_column(SendOrder::cases(), 'value')),
+            'send_order.hold_back' => $schema->number()->nullable(),
             'alert_address', 'mail.reply_to' => $schema->string()->nullable(),
             default => $schema->number(),
         };

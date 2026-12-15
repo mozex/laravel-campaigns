@@ -7,7 +7,7 @@ weight: 1
 
 ## Settings changed with no deploy
 
-The keys a person changes while campaigns run can also be stored in the database through the campaigns server, and a stored value wins over your config and its env variable. They are the default pace (`pace.*`), the sunset limits (`engagement.sunset_months`, `engagement.sunset_emails`), `addresses.leave_out_undeliverable`, `alert_address`, `mail.reply_to` and the eleven `stop_loss` limits, each marked *stored* below. An agent reads them with `get_settings` and changes them with `update_settings`, which asks the person first and mails every change to the alert address. Every version is kept with who made it, and a reset gives a key back to your config.
+The keys a person changes while campaigns run can also be stored in the database through the campaigns server, and a stored value wins over your config and its env variable. They are the default pace (`pace.*`), the sunset limits (`engagement.sunset_months`, `engagement.sunset_emails`), `addresses.leave_out_undeliverable`, the send order (`send_order.*`), `alert_address`, `mail.reply_to` and the eleven `stop_loss` limits, each marked *stored* below. An agent reads them with `get_settings` and changes them with `update_settings`, which asks the person first and mails every change to the alert address. Every version is kept with who made it, and a reset gives a key back to your config.
 
 `get_overview` shows each one's value and where it comes from (stored, your config, or the package's default), so a config edit that seems to change nothing is easy to explain. Everything else stays in the config: keys and secrets, the driver, the domain, the queue, the cache store, paths, guards and who may connect.
 
@@ -133,5 +133,7 @@ It's asked once for each address and its answer kept, so it has to answer from t
 ## Pace and limits
 
 `pace` is what a campaign falls back to for any value it leaves unset: `first_day` (100 emails on day one), `daily_growth` (20% more each day), `daily_cap` (none), `per_minute` (10), `sending_hours` (none, or a window such as `['09:00', '18:00']`) and `timezone` (`UTC`). Each is *stored*, and a campaign keeps the defaults it started with, so a new default reaches only drafts. `domain_daily_caps` caps a sending domain across all its campaigns, `['news.example.com' => 5000]`. [Sending and Pace](../campaigns/sending.md) explains how they combine.
+
+`send_order` sets the order campaigns made from then on take, each key *stored*: `default` (`CAMPAIGNS_SEND_ORDER`, `verified` or `engagement`), `risk_budget` (`0.5`, a share above 0 up to 1) and `hold_back` (`null`, or expected hard bounces from 0 to 1,000,000). A campaign copies them when it's made and keeps its copy; a draft's own change through `update_campaign`. [The send order](../campaigns/sending.md#the-send-order) says what each does.
 
 `stop_loss` sets when a campaign pauses itself, each limit *stored*. [Feedback and the Stop-Loss](../campaigns/feedback.md) lists each key and its default.

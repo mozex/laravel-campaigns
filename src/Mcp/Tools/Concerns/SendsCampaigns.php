@@ -94,6 +94,9 @@ trait SendsCampaigns
     protected static function checked(Campaign $campaign, bool $readBack, ?int $approved = null): ResponseFactory
     {
         $warnings = [];
+        // A start's forecast, first, since its hold back leaves some of the
+        // approved waiting, whom the freeze makes no messages for.
+        [$forecastWarning, $waiting] = $approved === null ? [null, 0] : static::forecastWarning($campaign);
 
         try {
             // A driver an app registered may fail to build with anything.
@@ -103,7 +106,7 @@ trait SendsCampaigns
             $readings = ['gmail' => $gmail, 'usage' => $usage];
 
             $warnings[] = is_string($gmail['warning'] ?? null) ? $gmail['warning'] : null;
-            $warnings[] = ProviderUsage::warning($usage, static::unsent($campaign, $approved), static::nextDay($campaign), static::othersUnsent($campaign));
+            $warnings[] = ProviderUsage::warning($usage, static::unsent($campaign, $approved === null ? null : $approved - $waiting), static::nextDay($campaign), static::othersUnsent($campaign));
 
             // Checked here, so a value JSON can't hold never fails the answer
             // to a change already made.
@@ -114,9 +117,7 @@ trait SendsCampaigns
             $warnings[] = 'The readings couldn\'t be read ('.class_basename($exception).'), so nothing here says how Gmail\'s spam rate, the provider\'s usage or the driver stand: read get_overview before going on.';
         }
 
-        if ($approved !== null) {
-            $warnings[] = static::forecastWarning($campaign);
-        }
+        $warnings[] = $forecastWarning;
 
         return Response::structured([
             'campaign' => CampaignProgress::of($campaign),
@@ -126,35 +127,37 @@ trait SendsCampaigns
     }
 
     /**
-     * What the forecast of a campaign just started warns of. It reads the
-     * audience the freeze reads, whose facts no email of its own has changed
-     * yet.
+     * What the forecast of a campaign just started warns of, and how many of
+     * its approved its hold back leaves waiting. It reads the audience the
+     * freeze reads, whose facts no email of its own has changed yet.
+     *
+     * @return array{0: ?string, 1: int}
      */
-    protected static function forecastWarning(Campaign $campaign): ?string
+    protected static function forecastWarning(Campaign $campaign): array
     {
         // Handed back to a draft on a sync queue: start_error says why.
         if ($campaign->status === CampaignStatus::Draft) {
-            return null;
+            return [null, 0];
         }
 
         try {
             $forecaster = CampaignAudience::for($campaign)->forecaster(static::FORECAST_SECONDS);
 
             return $forecaster === null
-                ? 'Its hard bounces weren\'t forecast again here, since reading so many recipients takes too long: go by the forecast preview_audience gave before the start.'
-                : $forecaster->forecast()->warning;
+                ? ['Its hard bounces weren\'t forecast again here, since reading so many recipients takes too long: go by the forecast preview_audience gave before the start.', 0]
+                : [$forecaster->forecast()->warning, $forecaster->waiting()];
         } catch (Throwable $exception) {
             // The query holds the domains it asked about.
             report($exception instanceof PDOException ? DatabaseErrors::scrub('forecasting a campaign\'s hard bounces', $exception) : $exception);
 
-            return 'Its hard bounces couldn\'t be forecast ('.class_basename($exception).'): go by the forecast preview_audience gave before the start.';
+            return ['Its hard bounces couldn\'t be forecast ('.class_basename($exception).'): go by the forecast preview_audience gave before the start.', 0];
         }
     }
 
     /**
      * The campaign's emails still to send: a starting campaign's approved
-     * count, since its freeze is queued and its messages don't exist yet;
-     * none for one that won't send.
+     * count, less whom its hold back leaves waiting, since its freeze is
+     * queued and its messages don't exist yet; none for one that won't send.
      */
     protected static function unsent(Campaign $campaign, ?int $approved): ?int
     {

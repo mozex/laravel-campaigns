@@ -9,6 +9,7 @@ use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\EngagementTier;
 use Mozex\Campaigns\Enums\MailboxProvider;
+use Mozex\Campaigns\Enums\SendOrder;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Reports\CheckSummary;
 use Mozex\Campaigns\Sending\Pace;
@@ -21,7 +22,7 @@ use Mozex\Campaigns\Sending\StopLoss;
  * @param  array<string, mixed>  $pace
  * @param  ?array<string, int|float>  $domain  the domain's limits, when not the campaign's
  */
-function forecaster(array $limits = [], array $pace = [], ?array $domain = null, bool $heard = true, ?BounceRates $rates = null): Forecaster
+function forecaster(array $limits = [], array $pace = [], ?array $domain = null, bool $heard = true, ?BounceRates $rates = null, SendOrder $order = SendOrder::Engagement, ?float $holdBack = null): Forecaster
 {
     $campaign = (new Campaign)->forceFill(['status' => CampaignStatus::Draft, 'pace' => $pace]);
 
@@ -31,6 +32,9 @@ function forecaster(array $limits = [], array $pace = [], ?array $domain = null,
         [...StopLoss::thresholds(), ...$domain ?? $limits],
         Pace::resolve($campaign),
         $heard,
+        $order,
+        0.5,
+        $holdBack,
     );
 }
 
@@ -333,6 +337,36 @@ it('warns of the spam sign-ups and the block of never-mailed addresses an averag
         ->and($clean->window['day'])->toBeGreaterThan(9);
 });
 
+it('keeps that list under its limits in the verified order, holding back what the forecast names', function (): void {
+    $rates = new BounceRates;
+    $list = function (SendOrder $order, ?float $holdBack = null) use ($rates): Forecaster {
+        $forecaster = people(forecaster(order: $order, holdBack: $holdBack), 4300, $rates->risk(MailboxProvider::Gmail, AddressVerdict::Proven), EngagementTier::Active);
+        people($forecaster, 400, $rates->risk(MailboxProvider::Yahoo, AddressVerdict::Unknown));
+        people($forecaster, 1500, $rates->risk(MailboxProvider::Gmail, AddressVerdict::Proven));
+
+        return people($forecaster, 120, $rates->risk(MailboxProvider::Other, AddressVerdict::Risky, ['gibberish']), EngagementTier::Engaged);
+    };
+
+    $today = $list(SendOrder::Engagement)->forecast();
+    $verified = $list(SendOrder::Verified)->forecast();
+    preg_match('/all but about ([\d.]+) /', (string) $verified->warning, $named);
+    $held = $list(SendOrder::Verified, (float) $named[1])->forecast();
+
+    // Today's order sends the sign-ups first, ten times what pauses it in its
+    // first days; the verified order spreads them, its worst stretch near
+    // its limit days later, and the hold back the forecast names keeps
+    // every stretch within half of it.
+    expect($today)->isLikelyToPause()->toBeTrue()->fitsBudget->toBeNull()
+        ->and($today->window['expected'])->toBeGreaterThan(5 * $today->window['pauses_at'])
+        ->and($verified->window['expected'])->toBeLessThan($verified->window['pauses_at'] + 1)
+        ->and($verified->window['day'])->toBeGreaterThan($today->window['day'])
+        ->and($verified->fitsBudget)->toBeFalse()
+        ->and($held)->fitsBudget->toBeTrue()->waiting->toBeGreaterThan(0)
+        ->and($held->recipients + $held->waiting)->toBe(6320)
+        ->and($held->window['expected'])->toBeLessThanOrEqual($held->window['pauses_at'] / 2)
+        ->and($held->pauseChance)->toBeLessThan($verified->pauseChance);
+});
+
 it('counts the days a pace takes by what its minutes and hours let it send', function (): void {
     $days = fn (int $people, array $pace): int => people(forecaster(pace: $pace), $people, chanceOf(10))->forecast()->days;
 
@@ -350,4 +384,10 @@ it('warns in words a check\'s row shows whole, for a campaign to nine million', 
     foreach ([[true, true, 100], [false, false, 100], [true, false, 100], [true, false, 25]] as $wording) {
         expect(strlen($words(...$wording)))->toBeLessThanOrEqual(CheckSummary::MESSAGE_LENGTH);
     }
+
+    // With the hold back the verified order names beside it.
+    $number = fn (int|float $value): string => number_format($value, is_float($value) && floor($value) !== $value ? 1 : 0);
+    $longest = $words(true, false, 100).(new ReflectionMethod(Forecaster::class, 'holdBackWords'))->invoke(null, $number, 9_999_999_000, 9_999_999_999);
+
+    expect($longest)->toContain('hold_back')->and(strlen($longest))->toBeLessThanOrEqual(CheckSummary::MESSAGE_LENGTH);
 });

@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 use Mozex\Campaigns\Database\Factories\CampaignMessageFactory;
+use Mozex\Campaigns\Enums\EngagementTier;
 use Mozex\Campaigns\Enums\MessageStatus;
 
 /**
@@ -52,6 +53,7 @@ use Mozex\Campaigns\Enums\MessageStatus;
  * @property ?bool $failure_no_mail
  * @property ?string $risk_group
  * @property ?int $bounce_risk
+ * @property ?EngagementTier $tier
  * @property ?Carbon $created_at
  * @property ?Carbon $updated_at
  */
@@ -114,6 +116,7 @@ class CampaignMessage extends Model
         'failure_no_mail',
         'risk_group',
         'bounce_risk',
+        'tier',
     ];
 
     protected $hidden = [
@@ -128,7 +131,7 @@ class CampaignMessage extends Model
     }
 
     /**
-     * @return array{list_ids: 'array', position: 'integer', status: class-string<MessageStatus>, opens_tracked: 'boolean', reads_back: 'boolean', claimed_at: 'datetime', sending_at: 'datetime', sent_at: 'datetime', delivered_at: 'datetime', opened_at: 'datetime', clicked_at: 'datetime', reading_unknown_at: 'datetime', unsubscribed_at: 'datetime', complained_at: 'datetime', failed_at: 'datetime', failure_code: 'integer', failure_no_mail: 'boolean', bounce_risk: 'integer'}
+     * @return array{list_ids: 'array', position: 'integer', status: class-string<MessageStatus>, opens_tracked: 'boolean', reads_back: 'boolean', claimed_at: 'datetime', sending_at: 'datetime', sent_at: 'datetime', delivered_at: 'datetime', opened_at: 'datetime', clicked_at: 'datetime', reading_unknown_at: 'datetime', unsubscribed_at: 'datetime', complained_at: 'datetime', failed_at: 'datetime', failure_code: 'integer', failure_no_mail: 'boolean', bounce_risk: 'integer', tier: class-string<EngagementTier>}
      */
     protected function casts(): array
     {
@@ -151,6 +154,7 @@ class CampaignMessage extends Model
             'failure_code' => 'integer',
             'failure_no_mail' => 'boolean',
             'bounce_risk' => 'integer',
+            'tier' => EngagementTier::class,
         ];
     }
 

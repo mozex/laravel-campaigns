@@ -162,6 +162,9 @@ class CampaignReport
         $confirmable = $unconfirmable = $reached = 0;
         $byGroup = [];
         $estimated = Stubs::ran('1.1', $campaign->getConnection()) ? ['reads_back', 'risk_group', 'bounce_risk'] : [];
+        // From 1.2 an email keeps its tier, which the verified order's
+        // positions no longer carry.
+        $tierColumn = Stubs::ran('1.2', $campaign->getConnection()) ? ['tier'] : [];
 
         // Plain rows, not models: hydrating each message and its dates
         // outlasts a request's time limit once a campaign reaches hundreds
@@ -169,7 +172,7 @@ class CampaignReport
         $messages = CampaignMessage::query()
             ->where('campaign_id', $campaign->id)
             ->toBase()
-            ->select(['id', 'uuid', 'list_ids', 'email', 'locale', 'position', 'status', 'driver', 'sent_at', 'delivered_at', 'opened_at', 'clicked_at', 'unsubscribed_at', 'complained_at', 'failed_at', 'failure_reason', ...$estimated])
+            ->select(['id', 'uuid', 'list_ids', 'email', 'locale', 'position', 'status', 'driver', 'sent_at', 'delivered_at', 'opened_at', 'clicked_at', 'unsubscribed_at', 'complained_at', 'failed_at', 'failure_reason', ...$estimated, ...$tierColumn])
             ->lazyById(static::CHUNK, 'id');
 
         foreach ($messages as $message) {
@@ -212,7 +215,8 @@ class CampaignReport
             $byLocale[$locale] ??= static::ROW;
             static::add($byLocale[$locale], $row);
 
-            $tier = ($tiers[intdiv((int) $message->position, FreezeCampaignAction::TIER_STEP)] ?? EngagementTier::Silent)->value;
+            $tier = EngagementTier::tryFrom((string) ($message->tier ?? ''))->value
+                ?? ($tiers[intdiv((int) $message->position, FreezeCampaignAction::TIER_STEP)] ?? EngagementTier::Silent)->value;
             static::add($byTier[$tier], $row);
 
             $provider = $message->email === null ? static::UNKNOWN_PROVIDER : MailboxProvider::fromEmail((string) $message->email)->value;

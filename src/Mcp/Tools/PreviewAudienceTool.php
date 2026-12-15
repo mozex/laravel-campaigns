@@ -75,6 +75,7 @@ class PreviewAudienceTool extends CampaignsTool
             'by_provider' => $schema->object($counts(array_column(MailboxProvider::cases(), 'value'))),
             'by_verdict' => $schema->object($counts(array_column(AddressVerdict::cases(), 'value')))->description('Recipients by the verdict on their address: undeliverable is 0 while campaigns leave them out (dropped counts them).'),
             'unmatched_emails' => $schema->integer()->description('Addresses the audience names that matched no subscriber.'),
+            'waiting' => $schema->integer()->description('Recipients its hold_back leaves for a later campaign, all of them counted in recipients, which start_campaign takes; the forecast is of the rest.'),
             'forecast' => Schemas::forecast($schema)->nullable()->description('Null for a campaign that has started: its own deliveries have changed what is known of its people since. get_campaign_report then shows what was expected beside what came.'),
         ];
     }

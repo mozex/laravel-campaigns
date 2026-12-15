@@ -27,6 +27,7 @@ use Mozex\Campaigns\Content\EmailSource;
 use Mozex\Campaigns\Contracts\Audience;
 use Mozex\Campaigns\DatabaseFailedException;
 use Mozex\Campaigns\Enums\CampaignStatus;
+use Mozex\Campaigns\Enums\SendOrder;
 use Mozex\Campaigns\Events\CampaignPausedEvent;
 use Mozex\Campaigns\Events\CampaignStartedEvent;
 use Mozex\Campaigns\Jobs\FreezeCampaignJob;
@@ -64,10 +65,11 @@ function readers(): CampaignList
 }
 
 describe('starting a campaign', function (): void {
-    it('freezes the engaged first, then takes mailbox providers in turn', function (string $driver): void {
+    it('freezes the engaged first, then takes mailbox providers in turn, in the engagement order', function (string $driver): void {
         useDatabase($driver);
         $this->freezeTime();
         $campaign = readersCampaign();
+        $campaign->forceFill(['send_order' => SendOrder::Engagement])->save();
 
         // Made out of the send order, so only the positions can order them.
         foreach ([

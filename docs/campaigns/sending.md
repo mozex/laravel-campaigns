@@ -9,13 +9,25 @@ A campaign never goes out in one burst. A pump hands its emails to your queue a 
 
 `start_campaign` takes the recipient count the person approved. It claims the draft and queues a job that freezes the campaign in one transaction: the email (with its UTM tags) and one message row per recipient, in send order. If the count it finds differs from the one approved (someone unsubscribed in between), it rolls back and returns the campaign to a draft with `start_error` saying why, so nothing goes out on a number nobody agreed to.
 
+The freeze has 300 seconds. It writes roughly 3,000 recipients a second on MySQL and somewhat fewer on PostgreSQL, so an audience of about 750,000 or more may not fit: split it across campaigns by list or by a filter.
+
 A campaign given a time (`at`, with its UTC offset, at most a year ahead) is frozen at once and waits as `scheduled`; the pump starts it when its time comes. A time up to 15 minutes in the past starts it now; one further back is refused, since a mistyped year would otherwise send at once.
 
 People who unsubscribe, are blocked, reach the sunset or turn out to have an [undeliverable address](../lists-and-subscribers/address-checks.md#who-campaigns-leave-out) after the freeze are still skipped when their turn comes: every send checks the person again.
 
 ## The send order
 
-The freeze sorts recipients by engagement tier (engaged, active, then silent), and within a tier takes mailbox providers in turn (Gmail, Microsoft, Yahoo, Apple and the rest), so the people most likely to read come first and no single provider gets a run of emails.
+Each campaign keeps the order it was created with, `send_order` in its settings. New campaigns take `send_order.default`, which is `verified`.
+
+**Verified.** The people mail has reached lately go first (proven), then those your app knows a real person is behind (likely), each group engaged readers first. Everyone else, the addresses nobody has proved yet, is spread evenly through the campaign once its first day is done, so the first day warms the domain up on good mail and no stretch of emails bunches the riskiest addresses. Mailbox providers are spread in proportion to their numbers rather than in strict turns, so the small ones aren't used up early, and a business domain hosted by Google or Microsoft counts as that provider (its mail servers say so after an [address check](../lists-and-subscribers/address-checks.md)).
+
+The spread is by expected hard bounces: someone at 12% takes four times the room of someone at 3%. `risk_budget` (0.5) is the share of what pauses a stretch of emails those bounces may reach. The order never moves anyone for it; the [forecast](../lists-and-subscribers/address-checks.md#the-bounce-forecast) answers `fits_budget` and, when the campaign may pause, names a `hold_back` that would fit.
+
+**Holding back.** `hold_back` is how many expected hard bounces of the people neither proven nor likely a campaign may carry. The freeze takes them lowest chance first up to that number, and the rest wait for a later campaign; nobody is told. The approved count is everyone before the cut, the campaign's `recipient_count` is the emails it sends, and `waiting_count` is the people it held back. It's off by default. Set before your first address check, it holds back nearly everyone, since nobody is proven yet.
+
+**Engagement.** The order every campaign had before 1.2: engaged, active, then silent, the mailbox providers taking turns by the address's own name within each. A campaign made before 1.2 keeps it, and any campaign can choose it with `send_order: engagement`.
+
+`get_campaign_status` says in one line which order a campaign uses and how many it held back.
 
 ## The pace
 

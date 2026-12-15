@@ -258,7 +258,7 @@ class PumpCampaignsAction
     protected function handBackLostStarts(CarbonInterface $now): array
     {
         $handedBack = [];
-        $reason = 'Its start stopped before the audience was frozen (its job never ran, or never finished). Start it again.';
+        $reason = FreezeCampaignAction::STOPPED.' (its job never ran, or never finished). '.FreezeCampaignAction::TOO_LARGE;
 
         $lost = Campaign::query()
             ->where('status', CampaignStatus::Starting)

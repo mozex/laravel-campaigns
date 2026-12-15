@@ -8,6 +8,8 @@ use Closure;
 use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\EngagementTier;
 use Mozex\Campaigns\Enums\MailboxProvider;
+use Mozex\Campaigns\Enums\SendOrder;
+use Mozex\Campaigns\Sending\OrderPlan;
 use Mozex\Campaigns\Sending\Pace;
 use Mozex\Campaigns\Sending\StopLoss;
 use Random\Engine\Xoshiro256StarStar;
@@ -22,8 +24,9 @@ use WeakMap;
  * passes hundreds of overlapping stretches, and crossing a limit in any one
  * pauses it, so 7,000 people at 1% pause more often than not while none of
  * their stretches has more than an 11% chance of it. So the emails are put
- * in the order the freeze gives them (the engagement tiers one after
- * another, the mailbox providers in turn within each) and the whole campaign
+ * in the order the freeze gives them (the engagement order's tiers one
+ * after another with the mailbox providers in turn within each, or the
+ * verified order's plan, OrderPlan, people held back left out) and the whole campaign
  * is played up to RUNS times, each bounce held against the limits as the stop-loss
  * holds it (StopLoss::pausingBounces()): the campaign's own, and the sending
  * domain's over its last 24 hours, which at a slow pace bite first. The
@@ -83,16 +86,52 @@ class Forecaster
     protected const CERTAIN = 10_000;
 
     /**
-     * Each recipient's chance, packed, by tier and the provider whose turns
-     * they take, in the order they were added; and their group's number
-     * beside it.
+     * How often the hold back the forecast names is planned again to fit.
+     */
+    protected const TRIES = 3;
+
+    /**
+     * Each recipient's chance, packed, by the stream they go out in (the
+     * engagement order's tier and provider, or OrderPlan's stream), in the
+     * order they were added; and their group's number beside it.
      *
-     * @var array<string, array<string, string>>
+     * @var array<string, string>
      */
     protected array $chances = [];
 
-    /** @var array<string, array<string, string>> */
+    /** @var array<string, string> */
     protected array $codes = [];
+
+    /**
+     * How many of everyone a hold back leaves for a later campaign.
+     */
+    protected int $waiting = 0;
+
+    /**
+     * How many people of each group go, by its number: everyone but whom a
+     * hold back leaves waiting.
+     *
+     * @var ?array<int, int>
+     */
+    protected ?array $sent = null;
+
+    /**
+     * Under the verified order, everyone's chances added up for the safe
+     * and the rest it sends, and how many of the safe there are.
+     *
+     * @var array{safe: int, safe_people: int, rest: int}
+     */
+    protected array $sums = ['safe' => 0, 'safe_people' => 0, 'rest' => 0];
+
+    /**
+     * Under the verified order, which of everyone's emails go to the rest
+     * ("1") and which to the safe ("0"), in order; and in the stretch the
+     * most is expected of, the chances of all and of the rest added up.
+     */
+    protected string $marks = '';
+
+    /** @var array{all: int, rest: int} */
+    protected array $worst = ['all' => 0, 'rest' => 0];
 
     /**
      * One risk of each group met, by the group's number, which is also its
@@ -140,6 +179,8 @@ class Forecaster
      * @param  array<string, int|float>  $domainLimits  its sending domain's, likewise
      * @param  array{first_day: int, daily_growth: int|float, daily_cap: ?int, per_minute: int, sending_hours: ?array{0: string, 1: string}, timezone: string}  $pace
      * @param  bool  $heard  whether the app's driver hears what becomes of an email after its service takes it
+     * @param  float  $riskBudget  the share of what pauses a stretch its expected bounces may reach, under the verified order
+     * @param  int|float|null  $holdBack  the expected bounces the verified order's rest may carry; null for everyone
      */
     public function __construct(
         protected BounceRates $rates,
@@ -147,6 +188,9 @@ class Forecaster
         protected array $domainLimits,
         protected array $pace,
         protected bool $heard = true,
+        protected SendOrder $order = SendOrder::Engagement,
+        protected float $riskBudget = 0.5,
+        protected int|float|null $holdBack = null,
     ) {
         /** @var WeakMap<Risk, array{group: int, chance: string, code: string}> $known */
         $known = new WeakMap;
@@ -155,19 +199,20 @@ class Forecaster
 
     /**
      * @param  Risk  $risk  one shared by everyone it fits, as Risks gives it
+     * @param  ?MailboxProvider  $turn  the provider whose servers take their mail, which the verified order's turns go by; the address's own by default
      */
-    public function add(EngagementTier $tier, Risk $risk): void
+    public function add(EngagementTier $tier, Risk $risk, ?MailboxProvider $turn = null): void
     {
         ['group' => $group, 'chance' => $chance, 'code' => $code] = $this->known[$risk] ??= $this->know($risk);
 
-        $turn = $risk->provider->value;
-        $this->chances[$tier->value][$turn] ??= '';
-        $this->codes[$tier->value][$turn] ??= '';
+        $stream = $this->stream($tier, $risk, $turn ?? $risk->provider);
+        $this->chances[$stream] ??= '';
+        $this->codes[$stream] ??= '';
 
         // Added in place: put together anew, the whole stream would be
         // copied for every person.
-        $this->chances[$tier->value][$turn] .= $chance;
-        $this->codes[$tier->value][$turn] .= $code;
+        $this->chances[$stream] .= $chance;
+        $this->codes[$stream] .= $code;
         $this->everyone = null;
         $this->people[$group]++;
         $this->expected[$group] += $risk->chance ?? 0;
@@ -181,10 +226,60 @@ class Forecaster
         $this->domainsDue = $domains;
     }
 
+    /**
+     * The stream a person goes out in, by the order.
+     */
+    public function stream(EngagementTier $tier, Risk $risk, MailboxProvider $turn): string
+    {
+        return $this->order === SendOrder::Verified
+            ? OrderPlan::stream($tier, $risk, $turn)
+            : 'e'.array_search($tier, EngagementTier::cases(), true).$risk->provider->index();
+    }
+
+    /**
+     * How many were added: everyone before a hold back.
+     */
+    public function people(): int
+    {
+        return array_sum($this->people);
+    }
+
+    /**
+     * How many a hold back leaves for a later campaign.
+     */
+    public function waiting(): int
+    {
+        $this->everyone ??= $this->read();
+
+        return $this->waiting;
+    }
+
+    /**
+     * The verified order's places, for the freeze: each stream's, packed as
+     * unsigned 32-bit numbers in the order its people were added, with how
+     * many of each stream were added and how many of them go.
+     *
+     * @return array{positions: array<string, string>, counts: array<string, int>, kept: array<string, int>}
+     */
+    public function positions(): array
+    {
+        $counts = array_map(fn (string $packed): int => intdiv(strlen($packed), 2), $this->chances);
+        $positions = array_fill_keys(array_keys($counts), '');
+        $next = 0;
+
+        $kept = OrderPlan::plan($counts, $this->firstDay(), $this->heldBack(), function (string $stream) use (&$positions, &$next): void {
+            $positions[$stream] .= pack('V', $next++);
+        });
+
+        return ['positions' => $positions, 'counts' => $counts, 'kept' => $kept];
+    }
+
     public function forecast(): Forecast
     {
         $read = $this->everyone ??= $this->read();
-        $unchecked = $this->byVerdict()[AddressVerdict::Unchecked->value];
+        // Of the emails it sends, whom a hold back leaves waiting aside.
+        $sent = $this->sent ?? $this->people;
+        $unchecked = array_sum(array_intersect_key($sent, $this->groupsOf(AddressVerdict::Unchecked)));
         $guessed = $this->isGuessed($read['pause']);
         $low = $high = 0.0;
         $dead = 0;
@@ -192,9 +287,9 @@ class Forecaster
 
         foreach ($this->groups as $number => $risk) {
             $rate = $this->rates->of($risk);
-            $low += $this->people[$number] * ($rate['low'] ?? 0.0) / 100;
-            $high += $this->people[$number] * ($rate['high'] ?? 0.0) / 100;
-            $dead += $rate === null ? $this->people[$number] : 0;
+            $low += $sent[$number] * ($rate['low'] ?? 0.0) / 100;
+            $high += $sent[$number] * ($rate['high'] ?? 0.0) / 100;
+            $dead += $rate === null ? $sent[$number] : 0;
             // A reason's group is here once per provider, and its emails are
             // one count.
             $own[$risk->group()] = $rate['own_emails'] ?? 0;
@@ -213,6 +308,8 @@ class Forecaster
             onDeadDomains: $dead,
             domainsDue: $this->domainsDue,
             warning: $this->warning($read, $guessed, $unchecked),
+            waiting: $this->waiting,
+            fitsBudget: $this->order === SendOrder::Verified ? $this->fits($read['window']) : null,
         );
     }
 
@@ -341,12 +438,22 @@ class Forecaster
     {
         $order = $this->inOrder($without, $harmless);
         $recipients = count($order);
+        $window = $this->worstWindow($order);
+
+        if ($this->order === SendOrder::Verified && $without === [] && $harmless === [] && $window !== null) {
+            $this->worst = ['all' => 0, 'rest' => 0];
+
+            for ($at = $window['from'] - 1; $at < $window['to']; $at++) {
+                $this->worst['all'] += $order[$at];
+                $this->worst['rest'] += $this->marks[$at] === '1' ? $order[$at] : 0;
+            }
+        }
 
         return [
             'recipients' => $recipients,
             'expected' => static::bounces(array_sum($order)),
             'pause' => $this->pauseChance($order),
-            'window' => $this->worstWindow($order),
+            'window' => $window,
             'days' => $recipients === 0 ? 0 : $this->day($recipients),
         ];
     }
@@ -536,13 +643,17 @@ class Forecaster
      */
     protected function inOrder(array $without, array $harmless): array
     {
+        if ($this->order === SendOrder::Verified) {
+            return $this->planned($without, $harmless);
+        }
+
         $order = [];
 
-        foreach (EngagementTier::cases() as $tier) {
+        foreach (array_keys(EngagementTier::cases()) as $tier) {
             $turns = [];
 
             foreach (MailboxProvider::cases() as $provider) {
-                $turns[] = $this->chancesOf($tier, $provider, $without, $harmless);
+                $turns[] = $this->chancesOf('e'.$tier.$provider->index(), $without, $harmless);
             }
 
             for ($rank = 0; $turns !== []; $rank++) {
@@ -562,13 +673,112 @@ class Forecaster
     }
 
     /**
+     * The verified order's chances, by OrderPlan, people held back left
+     * out. Those kept harmless keep their places, since the plan goes by
+     * the streams' own chances.
+     *
      * @param  array<int, true>  $without
      * @param  array<int, true>  $harmless
      * @return list<int>
      */
-    protected function chancesOf(EngagementTier $tier, MailboxProvider $provider, array $without, array $harmless): array
+    protected function planned(array $without, array $harmless): array
     {
-        $packed = $this->chances[$tier->value][$provider->value] ?? '';
+        ['order' => $order, 'marks' => $marks, 'kept' => $kept, 'chances' => $chances, 'counts' => $counts] = $this->plan($without, $harmless, $this->heldBack());
+
+        // Everyone's, as they are: what is read with some made harmless
+        // keeps their places but not their chances.
+        if ($without === [] && $harmless === []) {
+            $this->waiting = array_sum($counts) - array_sum($kept);
+            $this->marks = $marks;
+            $this->sums = ['safe' => 0, 'safe_people' => 0, 'rest' => 0];
+            $this->sent = $this->people;
+
+            foreach ($chances as $stream => $list) {
+                $safe = $stream[0] === 's';
+                $going = $kept[$stream] ?? 0;
+                $this->sums[$safe ? 'safe' : 'rest'] += array_sum(array_slice($list, 0, $going));
+                $this->sums['safe_people'] += $safe ? count($list) : 0;
+
+                // Every group's people go, but where a hold back cut the stream.
+                $codes = $going === count($list) ? [] : array_values((array) unpack('v*', $this->codes[$stream]));
+
+                foreach ($going === count($list) ? [] : array_slice($codes, $going) as $group) {
+                    $this->sent[$group]--;
+                }
+            }
+        }
+
+        $this->day(count($order));
+
+        return $order;
+    }
+
+    /**
+     * The verified order's chances by OrderPlan for a hold back, with which
+     * go to the rest ("1") and which to the safe ("0").
+     *
+     * @param  array<int, true>  $without
+     * @param  array<int, true>  $harmless
+     * @return array{order: list<int>, marks: string, kept: array<string, int>, chances: array<string, list<int>>, counts: array<string, int>}
+     */
+    protected function plan(array $without, array $harmless, ?int $heldBack): array
+    {
+        $chances = [];
+
+        foreach (array_keys($this->chances) as $stream) {
+            $chances[$stream] = $this->chancesOf($stream, $without, $harmless);
+        }
+
+        $counts = array_map(count(...), $chances);
+        $at = array_fill_keys(array_keys($chances), 0);
+        $order = [];
+        $marks = '';
+
+        $kept = OrderPlan::plan($counts, $this->firstDay(), $heldBack, function (string $stream) use (&$order, &$at, &$marks, $chances): void {
+            $order[] = $chances[$stream][$at[$stream]++];
+            $marks .= $stream[0] === 'r' ? '1' : '0';
+        });
+
+        return ['order' => $order, 'marks' => $marks, 'kept' => $kept, 'chances' => $chances, 'counts' => $counts];
+    }
+
+    /**
+     * The emails its first day sends, which the verified order gives the
+     * safe alone.
+     */
+    protected function firstDay(): int
+    {
+        return Pace::dayMost($this->pace, 1);
+    }
+
+    /**
+     * The hold back in the hundredths of a percent chances count in, or
+     * null for none.
+     */
+    protected function heldBack(): ?int
+    {
+        return $this->holdBack === null ? null : (int) round($this->holdBack * static::CERTAIN);
+    }
+
+    /**
+     * Whether the stretch where the most is expected stays within the risk
+     * budget's share of what pauses it.
+     *
+     * @param  ?array{emails: int, from: int, to: int, expected: float, pauses_at: int, day: int, limits: string}  $window
+     */
+    protected function fits(?array $window): bool
+    {
+        return $window === null || $window['expected'] <= $this->riskBudget * $window['pauses_at'];
+    }
+
+    /**
+     * @param  array<int, true>  $without
+     * @param  array<int, true>  $harmless
+     * @return list<int>
+     */
+    protected function chancesOf(string $stream, array $without, array $harmless): array
+    {
+        $packed = $this->chances[$stream] ?? '';
 
         /** @var list<int> $chances */
         $chances = $packed === '' ? [] : array_values((array) unpack('v*', $packed));
@@ -578,7 +788,7 @@ class Forecaster
         }
 
         /** @var list<int> $groups */
-        $groups = $packed === '' ? [] : array_values((array) unpack('v*', $this->codes[$tier->value][$provider->value]));
+        $groups = $packed === '' ? [] : array_values((array) unpack('v*', $this->codes[$stream]));
         $kept = [];
 
         foreach ($chances as $at => $chance) {
@@ -631,9 +841,76 @@ class Forecaster
         return match (true) {
             $guessed => "Whether hard bounces would pause it can't be told: {$number($unchecked)} of its {$number($read['recipients'])} people have addresses no check has read. At the rates for such addresses {$where}. Ask for a check (check_addresses) first.",
             ! $this->heard => "Its hard bounces may pass the limits: {$where}. But the app's driver hears of few bounces after an email is sent, so it may go on without a pause.",
-            $read['pause'] >= static::LIKELY => "Hard bounces are likely to pause it (a chance of about {$read['pause']}%): {$where}.",
-            default => "Hard bounces may pause it (a chance of about {$read['pause']}%): {$where}.",
+            $read['pause'] >= static::LIKELY => "Hard bounces are likely to pause it (a chance of about {$read['pause']}%): {$where}.".$this->holdBackAdvice($read, $number),
+            default => "Hard bounces may pause it (a chance of about {$read['pause']}%): {$where}.".$this->holdBackAdvice($read, $number),
         };
+    }
+
+    /**
+     * Under the verified order, when its worst stretch passes the risk
+     * budget, about how many expected hard bounces of the people neither
+     * proven nor likely would fit it. They are spread evenly, so carrying
+     * fewer of them thins every stretch alike: the stretch the most is
+     * expected of fits once their part of it shrinks to what the budget
+     * leaves beside the safe's. The order is planned again with that hold
+     * back, and once more where its own worst stretch still passes (the
+     * days fall differently), at most TRIES times, never played. Nothing
+     * when the safe alone pass the budget.
+     *
+     * @param  array{recipients: int, expected: float, pause: int, window: ?array{emails: int, from: int, to: int, expected: float, pauses_at: int, day: int, limits: string}, days: int}  $read
+     * @param  Closure(int|float): string  $number
+     */
+    protected function holdBackAdvice(array $read, Closure $number): string
+    {
+        $window = $read['window'];
+
+        if ($this->order !== SendOrder::Verified || $window === null || $this->fits($window) || $this->worst['rest'] === 0) {
+            return '';
+        }
+
+        $carried = $this->sums['rest'];
+        $worst = $this->worst;
+        $fits = 0;
+
+        for ($try = 0; $try < static::TRIES; $try++) {
+            $room = $this->riskBudget * $window['pauses_at'] * static::CERTAIN - ($worst['all'] - $worst['rest']);
+            $fits = (int) floor($room / max(1, $worst['rest']) * $carried / 1000) * 1000;
+
+            if ($room <= 0 || $fits <= 0) {
+                return '';
+            }
+
+            ['order' => $order, 'marks' => $marks] = $this->plan([], [], $fits);
+            $window = $this->worstWindow($order);
+
+            if ($this->fits($window) || $window === null) {
+                break;
+            }
+
+            $carried = $worst['all'] = $worst['rest'] = 0;
+
+            foreach ($order as $at => $chance) {
+                $carried += $marks[$at] === '1' ? $chance : 0;
+            }
+
+            for ($at = $window['from'] - 1; $at < $window['to']; $at++) {
+                $worst['all'] += $order[$at];
+                $worst['rest'] += $marks[$at] === '1' ? $order[$at] : 0;
+            }
+        }
+
+        return static::holdBackWords($number, $fits, $this->sums['rest']);
+    }
+
+    /**
+     * The hold back the forecast names, in words: what would fit of what
+     * the people neither proven nor likely bring, as chances added up.
+     *
+     * @param  Closure(int|float): string  $number
+     */
+    protected static function holdBackWords(Closure $number, int $fits, int $carried): string
+    {
+        return " Holding back all but about {$number($fits / static::CERTAIN)} of the others' {$number(static::bounces($carried))} (hold_back) would keep it within its risk budget.";
     }
 
     /**

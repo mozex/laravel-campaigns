@@ -20,6 +20,7 @@ use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\EngagementTier;
 use Mozex\Campaigns\Enums\MailboxProvider;
+use Mozex\Campaigns\Enums\SendOrder;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Enums\SunsetReason;
 use Mozex\Campaigns\Models\Campaign;
@@ -30,8 +31,10 @@ use Mozex\Campaigns\Sending\Allowance;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
 use Mozex\Campaigns\Sending\Pace;
 use Mozex\Campaigns\Sending\StopLoss;
+use Mozex\Campaigns\Support\CampaignSettings;
 use Mozex\Campaigns\Support\Engagement;
 use Mozex\Campaigns\Support\Sender;
+use Mozex\Campaigns\Support\Stubs;
 
 /**
  * The one query behind a campaign's audience, shared by the preview, the
@@ -112,10 +115,11 @@ class CampaignAudience
     /**
      * Calls the callback with each recipient, in id order, the target lists
      * it is subscribed on and, given a reader of them, what an email to it
-     * risks: the first row of each Gmail inbox only. A chunk is read at a
-     * time. Returns how many there were.
+     * risks and the provider whose servers take its mail: the first row of
+     * each Gmail inbox only. A chunk is read at a time. Returns how many
+     * there were.
      *
-     * @param  Closure(Subscriber, list<int>, ?Risk): void  $callback
+     * @param  Closure(Subscriber, list<int>, ?Risk, ?MailboxProvider): void  $callback
      */
     public function each(Closure $callback, int $chunk = 500, ?Risks $risks = null): int
     {
@@ -157,7 +161,8 @@ class CampaignAudience
                         continue;
                     }
 
-                    $callback($subscriber, $lists, $risks?->of($row($subscriber)));
+                    $risk = $risks?->of($row($subscriber));
+                    $callback($subscriber, $lists, $risk, $risk === null ? null : $risks->turn($row($subscriber), $risk));
                     $count++;
                 }
             });
@@ -248,6 +253,7 @@ class CampaignAudience
             sunsetBy: $sunsetBy,
             byVerdict: $forecaster->byVerdict(),
             forecast: $this->hasStarted() ? null : $forecaster->forecast(),
+            waiting: $this->hasStarted() ? 0 : $forecaster->waiting(),
         );
     }
 
@@ -261,18 +267,19 @@ class CampaignAudience
 
     /**
      * The recipients read for their forecast alone, or null when that took
-     * longer than the seconds given.
+     * longer than the seconds given; by the rates given, so a freeze reads
+     * its people's risks again by the same ones.
      *
      * @return ($seconds is null ? Forecaster : ?Forecaster)
      */
-    public function forecaster(?int $seconds = null): ?Forecaster
+    public function forecaster(?int $seconds = null, ?BounceRates $rates = null): ?Forecaster
     {
         $until = $seconds === null ? null : microtime(true) + $seconds;
         $inTime = true;
 
         $forecaster = $this->read(chunk: function () use ($until, &$inTime): bool {
             return $inTime = $until === null || microtime(true) < $until;
-        });
+        }, rates: $rates);
 
         return $inTime ? $forecaster : null;
     }
@@ -306,11 +313,12 @@ class CampaignAudience
      * @param  ?Closure(list<int>): (bool|void)  $chunk  called with the recipients' ids of each chunk once read; false stops there
      * @param  array{undeliverable: int, shared_inbox: int}  $leftOut  added to
      */
-    protected function read(?Closure $each = null, ?Closure $chunk = null, array &$leftOut = ['undeliverable' => 0, 'shared_inbox' => 0]): Forecaster
+    protected function read(?Closure $each = null, ?Closure $chunk = null, array &$leftOut = ['undeliverable' => 0, 'shared_inbox' => 0], ?BounceRates $rates = null): Forecaster
     {
         $campaign = $this->campaign ?? (new Campaign)->forceFill(['status' => CampaignStatus::Draft]);
         $drivers = app(DriverManager::class);
-        $rates = BounceRates::current();
+        $rates ??= BounceRates::current();
+        [$order, $budget, $holdBack] = $this->order();
         $risks = new Risks($rates);
         $tierOf = Engagement::rowTiers();
         $leavesOut = Verdicts::leavesOut();
@@ -323,6 +331,9 @@ class CampaignAudience
             StopLoss::thresholds(),
             $this->pace($campaign),
             $drivers->readsBack($drivers->getDefaultDriver()),
+            $order,
+            $budget,
+            $holdBack,
         );
 
         $this->targeted()->notStopped()->toBase()->select([...static::COLUMNS, ...static::inboxColumn(), ...$risks->columns()])->chunkById(static::ROW_CHUNK, function (Collection $rows) use ($forecaster, $risks, $tierOf, $leavesOut, $isFirst, $each, $chunk, &$leftOut, &$last): mixed {
@@ -354,7 +365,7 @@ class CampaignAudience
 
                 $ids[] = (int) $row->id;
                 $tier = $tierOf($row);
-                $forecaster->add($tier, $risk);
+                $forecaster->add($tier, $risk, $risks->turn($row, $risk));
 
                 if ($each !== null) {
                     $each($row, $tier, $risk);
@@ -367,6 +378,33 @@ class CampaignAudience
         $forecaster->domainsDue($risks->domainsDue());
 
         return $forecaster;
+    }
+
+    /**
+     * The order the campaign's emails go in, with its risk budget and hold
+     * back: its own, over the stored defaults for a setting it lacks; the
+     * stored defaults without a campaign, as one made now takes them; the
+     * engagement order for one made before 1.2 or before its migration ran.
+     *
+     * @return array{0: SendOrder, 1: float, 2: int|float|null}
+     */
+    public function order(): array
+    {
+        if (! Stubs::ran('1.2')) {
+            return [SendOrder::Engagement, 0.5, null];
+        }
+
+        $defaults = CampaignSettings::orderDefaults();
+        $settings = [...$defaults['order_settings'] ?? [], ...$this->campaign->order_settings ?? []];
+        $order = $this->campaign === null ? $defaults['send_order'] ?? SendOrder::Engagement : $this->campaign->send_order ?? SendOrder::Engagement;
+        $budget = $settings['risk_budget'] ?? null;
+        $holdBack = $settings['hold_back'] ?? null;
+
+        return [
+            $order,
+            is_int($budget) || is_float($budget) ? (float) $budget : 0.5,
+            is_int($holdBack) || is_float($holdBack) ? $holdBack : null,
+        ];
     }
 
     /**

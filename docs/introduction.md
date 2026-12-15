@@ -14,7 +14,7 @@ The sending service only delivers. Emails leave through a driver: Mailgun, Amazo
 ## What it does
 
 - **Consent you can prove.** Every subscribe, opt-out, block and confirmation is an append-only record with its source, its legal basis and, when the person acted, their IP address and browser. One unsubscribe stops all of your marketing to that person, and nothing but the person can undo it.
-- **Paced sending on your own queue.** A campaign starts at 100 emails on day one and grows 20% a day, handed to your queue a few a minute, across mailbox providers in turn, engaged readers first. Every number is a setting per campaign.
+- **Paced sending on your own queue.** A campaign starts at 100 emails on day one and grows 20% a day, handed to your queue a few a minute: the addresses mail has reached lately first, the rest spread evenly through the campaign after its first day, mailbox providers in proportion. Every number is a setting per campaign.
 - **The service's feedback, acted on.** Hard bounces, spam reports and unsubscribes stop an address at once; three soft bounces in a row block it. When the service keeps logs the driver reads (Mailgun's), a reconciler fills in whatever a webhook missed.
 - **Address checks.** A daily check reads every address and looks up whether its domain takes mail, and campaigns leave out the people no mail can reach. It mails nobody.
 - **A stop-loss.** A campaign whose bounces, spam reports or unsubscribes pass their limits pauses itself, and so does every campaign on a domain whose last 24 hours look bad. You get an email.

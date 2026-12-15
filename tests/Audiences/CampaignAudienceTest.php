@@ -12,6 +12,7 @@ use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\DomainState;
 use Mozex\Campaigns\Enums\MessageStatus;
+use Mozex\Campaigns\Enums\SendOrder;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
@@ -77,6 +78,7 @@ describe('the audience', function (): void {
             'by_provider' => ['gmail' => 2, 'microsoft' => 1, 'yahoo' => 1, 'apple' => 1, 'other' => 0],
             'by_verdict' => ['proven' => 0, 'likely' => 0, 'unknown' => 0, 'risky' => 0, 'undeliverable' => 0, 'unchecked' => 5],
             'unmatched_emails' => 0,
+            'waiting' => 0,
         ])
             ->and($campaign->fresh())
             ->status->toBe(CampaignStatus::Sending)
@@ -89,7 +91,7 @@ describe('the audience', function (): void {
             ->status->toBe(MessageStatus::Pending);
     })->with('databases');
 
-    it('forecasts the emails a start freezes, each with the risk the freeze keeps, in the order they go', function (string $driver): void {
+    it('forecasts the emails a start freezes, each with the risk the freeze keeps, in the order they go', function (string $driver, SendOrder $order, ?float $holdBack): void {
         useDatabase($driver);
         // Everyone, the undeliverable too, whose chances count the most.
         config()->set(['campaigns.pace.first_day' => 40, 'campaigns.addresses.leave_out_undeliverable' => false]);
@@ -116,7 +118,11 @@ describe('the audience', function (): void {
             ])->save();
         }
 
-        $campaign = Campaign::factory()->create(['target_lists' => [$news->id, $offers->id]]);
+        // Some business domains' mail goes to Google's servers, which the
+        // verified order's turns go by.
+        Domain::query()->where('domain', 'company.io')->update(['mail_provider' => 'gmail']);
+
+        $campaign = Campaign::factory()->create(['target_lists' => [$news->id, $offers->id], 'send_order' => $order, 'order_settings' => ['hold_back' => $holdBack]]);
         Revision::factory()->of($campaign)->withContent()->create();
         $preview = CampaignAudience::for($campaign)->preview();
         $groups = CampaignAudience::for($campaign)->forecaster()->groups();
@@ -125,8 +131,14 @@ describe('the audience', function (): void {
         $messages = CampaignMessage::query()->orderBy('position')->get();
         $window = $preview->forecast->window;
         $stretch = $messages->slice($window['from'] - 1, $window['emails']);
+        $sent = 150 - $preview->waiting;
 
-        expect($messages)->toHaveCount(150)
+        expect($preview->recipients)->toBe(150)
+            ->and($preview->forecast->recipients)->toBe($sent)
+            ->and($campaign->fresh())->recipient_count->toBe($sent)->waiting_count->toBe($preview->waiting)
+            ->and($preview->waiting > 0)->toBe($holdBack !== null)
+            ->and($messages->pluck('tier')->filter()->count())->toBe($sent)
+            ->and($messages)->toHaveCount($sent)
             ->and($preview->forecast->expected)->toBe(round($messages->sum('bounce_risk') / 10_000, 1))
             ->and($window['expected'])->toBe(round($stretch->sum('bounce_risk') / 10_000, 1))
             ->and($preview->forecast->onDeadDomains)->toBe($messages->whereNull('bounce_risk')->count())
@@ -141,7 +153,7 @@ describe('the audience', function (): void {
         $limits = StopLoss::thresholds();
         $nearest = 0.0;
 
-        foreach (range(1, 150) as $sent) {
+        foreach (range(1, $sent) as $sent) {
             $size = StopLoss::window($sent, $limits);
             $nearest = max($nearest, array_sum(array_slice($chances, $sent - $size, $size)) / 10_000 / StopLoss::pausingBounces($sent, $limits));
         }
@@ -152,8 +164,23 @@ describe('the audience', function (): void {
         $frozen = $messages->countBy('risk_group')->sortKeys()->all();
         $forecast = collect($groups)->mapWithKeys(fn (array $group): array => [$group['reason'] === null ? "{$group['provider']}:{$group['verdict']}" : "{$group['verdict']}:{$group['reason']}" => $group['people']])->sortKeys()->all();
 
-        expect($frozen)->toBe($forecast)->and(count($frozen))->toBeGreaterThan(12);
-    })->with('databases');
+        // Everyone the hold back leaves waiting is in a group the forecast
+        // counts, and only there.
+        if ($holdBack === null) {
+            expect($frozen)->toBe($forecast)->and(count($frozen))->toBeGreaterThan(12);
+        } else {
+            expect(array_sum($forecast) - array_sum($frozen))->toBe($preview->waiting)
+                ->and(array_diff_key($frozen, $forecast))->toBe([]);
+
+            foreach ($frozen as $group => $people) {
+                expect($people)->toBeLessThanOrEqual($forecast[$group]);
+            }
+        }
+    })->with('databases')->with([
+        'the verified order' => [SendOrder::Verified, null],
+        'the verified order, holding back' => [SendOrder::Verified, 1.5],
+        'the engagement order' => [SendOrder::Engagement, null],
+    ]);
 
     it('forecasts at the pace its sending domain\'s cap leaves', function (): void {
         $list = CampaignList::factory()->create();

@@ -78,10 +78,16 @@ class CreateCampaignAction
             }
         }
 
+        $given = CampaignSettings::columns($settings);
+        $order = CampaignSettings::orderDefaults();
+
         $columns = [
             'from_name' => Sender::name(),
             'reply_to' => Sender::replyTo(),
-            ...CampaignSettings::columns($settings),
+            ...$order,
+            ...$given,
+            // Its own order settings over the defaults, as an update merges them.
+            ...array_key_exists('order_settings', $given) ? ['order_settings' => [...$order['order_settings'] ?? [], ...$given['order_settings']]] : [],
             'key' => $key,
             'name' => TextValue::required('name', $name, 255),
             'status' => CampaignStatus::Draft,

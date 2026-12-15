@@ -7,6 +7,7 @@ namespace Mozex\Campaigns\Reports;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\DeliveryFailure;
 use Mozex\Campaigns\Enums\MessageStatus;
+use Mozex\Campaigns\Enums\SendOrder;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Sending\Allowance;
@@ -38,6 +39,8 @@ class CampaignProgress
             'name' => ShownText::of($campaign->name),
             'status' => $campaign->status->value,
             'recipient_count' => $campaign->recipient_count,
+            'waiting_count' => $campaign->waiting_count,
+            'send_order' => static::order($campaign),
             'start_error' => ShownText::of($campaign->start_error, CampaignSummary::REASON_LENGTH),
             'scheduled_at' => $campaign->scheduled_at?->toIso8601String(),
             'started_at' => $campaign->started_at?->toIso8601String(),
@@ -54,6 +57,21 @@ class CampaignProgress
             'pace' => static::pace($campaign, $stalled),
             'limits' => (object) StopLoss::thresholds($campaign),
         ];
+    }
+
+    /**
+     * The order its emails go in, in one line.
+     */
+    protected static function order(Campaign $campaign): string
+    {
+        if (($campaign->send_order ?? SendOrder::Engagement) === SendOrder::Engagement) {
+            return 'Engagement: the engaged first, then the active, then the silent, the mailbox providers taking turns within each.';
+        }
+
+        $waiting = (int) $campaign->waiting_count;
+
+        return 'Verified: the people mail has reached lately first, then those known to be real, its first day to them alone; everyone else spread evenly through the rest by their expected hard bounces'
+            .($waiting > 0 ? ', and '.number_format($waiting).' held back for a later campaign (hold_back).' : '.');
     }
 
     /**

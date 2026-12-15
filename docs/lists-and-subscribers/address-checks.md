@@ -99,7 +99,7 @@ A dead domain comes with why as well: `no_records` (no mail server and no addres
 
 A campaign can average few bounces and still pause on its third day, when its first few hundred emails go to the worst addresses on the list. So before a start, the package forecasts the whole campaign: `preview_audience` gives the short form and `forecast_campaign` all of it, for a draft or for lists and an audience you haven't saved yet.
 
-Each recipient gets a chance of a hard bounce, from the provider their address names and its verdict, or from a reason that goes with more bounces, such as a name typed at random. The package puts the recipients in the order the campaign would mail them, at its pace, and plays the sending up to a thousand times against the [stop-loss](../campaigns/feedback.md#the-stop-loss): the campaign's own limits, and its sending domain's over 24 hours. What comes back:
+Each recipient gets a chance of a hard bounce, from the provider their address names and its verdict, or from a reason that goes with more bounces, such as a name typed at random. The package puts the recipients in the order the campaign would mail them ([its send order](../campaigns/sending.md#the-send-order)), at its pace, and plays the sending up to a thousand times against the [stop-loss](../campaigns/feedback.md#the-stop-loss): the campaign's own limits, and its sending domain's over 24 hours. What comes back:
 
 | Field | What it says |
 |---|---|
@@ -108,7 +108,9 @@ Each recipient gets a chance of a hard bounce, from the provider their address n
 | `worst_window` | the stretch of emails with the most bounces expected against its limit, and the day the pace reaches it |
 | `own_emails` | how many of your own campaign emails the rates rest on |
 | `on_dead_domains` | recipients whose domain said once that it takes no mail, left out of the expected number because services disagree on whether that's a hard bounce |
-| `warning` | what to tell the person deciding, from a 20% chance of a pause up |
+| `waiting` | people the campaign's `hold_back` leaves for a later one; every other number is of the emails it sends |
+| `fits_budget` | in the verified order, whether the worst stretch stays within the campaign's `risk_budget`; `null` in the engagement order |
+| `warning` | what to tell the person deciding, from a 20% chance of a pause up, with the `hold_back` that would fit the budget when the verified order can't |
 
 `forecast_campaign` adds the groups the bounces come from and, when the campaign may pause, the same forecast without the risky, the unchecked or another group, so you can see what leaving them out would buy.
 

@@ -38,6 +38,7 @@ class UpdateSettingsAction
         'pace' => 'drafts only: a campaign started or scheduled keeps the default pace it started with (speed_up_campaign and slow_down_campaign change its own)',
         'engagement' => 'every count from now on, and the people still waiting in a running campaign, each checked again before its email (one skipped stays skipped)',
         'addresses' => 'every count from now on, and the people still waiting in a running campaign, each checked again before its email (one skipped stays skipped); nobody left out when a campaign started joins it',
+        'send_order' => 'campaigns created from now on; a campaign keeps the order and settings it was created with, which update_campaign changes while it is a draft',
         'alert_address' => 'the next alert',
         'mail' => 'campaigns created from now on, test emails of templates and double opt-in emails; a campaign already made keeps its own reply_to',
         'stop_loss' => 'running campaigns and their sending domain\'s last 24 hours, at the next check; a campaign\'s own thresholds still win for it',

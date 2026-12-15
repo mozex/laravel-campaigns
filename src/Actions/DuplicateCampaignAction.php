@@ -10,6 +10,7 @@ use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\TestSend;
 use Mozex\Campaigns\Support\Keys;
+use Mozex\Campaigns\Support\Stubs;
 use Mozex\Campaigns\Support\TextValue;
 
 /**
@@ -49,6 +50,9 @@ class DuplicateCampaignAction
                         'from_name', 'from_email', 'reply_to', 'track_opens', 'track_clicks', 'utm',
                         'target_lists', 'audience', 'pace', 'thresholds', 'template_id',
                     ]),
+                    // Its order as the original holds it, null (the
+                    // engagement order of a campaign made before 1.2) too.
+                    ...Stubs::ran('1.2', $source->getConnection()) ? $source->only(['send_order', 'order_settings']) : [],
                     'key' => $key,
                     'name' => $name,
                     'status' => CampaignStatus::Draft,

@@ -18,6 +18,7 @@ use Mozex\Campaigns\Enums\ImportChange;
 use Mozex\Campaigns\Enums\ListKind;
 use Mozex\Campaigns\Enums\MailboxProvider;
 use Mozex\Campaigns\Enums\MessageStatus;
+use Mozex\Campaigns\Enums\SendOrder;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Enums\SunsetReason;
 use Mozex\Campaigns\Models\AddressRun;
@@ -245,7 +246,7 @@ class Schemas
     public static function forecast(JsonSchema $schema): Type
     {
         return $schema->object([
-            'recipients' => $schema->integer()->required(),
+            'recipients' => $schema->integer()->required()->description('The emails it would send, the people a hold_back leaves waiting aside.'),
             'expected_hard_bounces' => $schema->number()->required()->description('An estimate from the recipients\' addresses; people on a domain that takes no mail are left out of it.'),
             'expected_low' => $schema->number()->required(),
             'expected_high' => $schema->number()->required()->description('The fewest and the most, were every rate at that end of its 90% range.'),
@@ -258,6 +259,8 @@ class Schemas
             'unchecked' => $schema->integer()->required()->description('Recipients whose address no check has read: their rate is a guess.'),
             'on_dead_domains' => $schema->integer()->required()->description('Recipients whose domain takes no mail, or said so once: none can be reached, and sending services differ on whether that is a hard bounce.'),
             'domains_due' => $schema->integer()->required()->description('Their domains due a lookup, or never looked up: with many, ask for check_addresses before relying on the rest.'),
+            'waiting' => $schema->integer()->required()->description('People its hold_back leaves for a later campaign; the numbers above are of the rest.'),
+            'fits_budget' => $schema->boolean()->nullable()->required()->description('Under the verified order, whether its worst stretch stays within its risk budget; null under the engagement order.'),
             'warning' => $schema->string()->nullable()->required()->description('What to tell the person you work for when the campaign may pause, or when nobody can tell; null otherwise.'),
         ]);
     }
@@ -491,7 +494,7 @@ class Schemas
             'from_email' => $schema->string()->required(),
             'lists' => $schema->array()->items($schema->string())->required()->description('Its target lists\' keys: the first '.CampaignSummary::ROW_LISTS.' in a list of campaigns, '.CampaignSummary::DETAIL_LISTS.' for one campaign.'),
             'lists_total' => $schema->integer()->required(),
-            'recipient_count' => $schema->integer()->nullable()->required()->description('How many it was frozen for, once started or scheduled.'),
+            'recipient_count' => $schema->integer()->nullable()->required()->description('The emails it was frozen for, once started or scheduled: its approved recipients, less any its hold_back left waiting.'),
             'created_at' => $schema->string()->nullable()->required(),
             'scheduled_at' => $schema->string()->nullable()->required(),
             'started_at' => $schema->string()->nullable()->required(),
@@ -512,6 +515,8 @@ class Schemas
             'track_opens' => $schema->boolean()->required(),
             'track_clicks' => $schema->boolean()->required(),
             'utm' => $schema->object()->required()->description('The UTM tags its start adds to links to the app\'s own sites; empty for none.'),
+            'send_order' => $schema->string()->enum(array_column(SendOrder::cases(), 'value'))->required()->description('verified: the people mail has reached lately first, then those known to be real, the rest spread evenly after the first day; engagement: the engaged first, then the active, then the silent.'),
+            'order_settings' => $schema->object()->required()->description('Its risk_budget and hold_back (send_order in get_settings has what each does); empty under the engagement order of a campaign from before them.'),
             'pace' => $schema->object()->required()->description('The pace settings given; the rest follow the default pace (get_settings), as it was when the campaign started.'),
             'thresholds' => $schema->object()->required()->description('Its own stop-loss limits; the rest follow the stop-loss settings (get_settings).'),
             'audience' => $schema->object([
@@ -549,7 +554,9 @@ class Schemas
             'key' => $schema->string()->required(),
             'name' => $schema->string()->required(),
             'status' => $schema->string()->enum(array_column(CampaignStatus::cases(), 'value'))->required()->description('starting while a start is being frozen: read it again until it is sending, scheduled, or a draft with start_error.'),
-            'recipient_count' => $schema->integer()->nullable()->required()->description('How many it was frozen for.'),
+            'recipient_count' => $schema->integer()->nullable()->required()->description('How many it was frozen for: the emails it sends.'),
+            'waiting_count' => $schema->integer()->nullable()->required()->description('The approved recipients its hold_back left for a later campaign; null before it started, or for a campaign from before the order settings.'),
+            'send_order' => $schema->string()->required()->description('The order its emails go in, in words.'),
             'start_error' => $schema->string()->nullable()->required()->description('Why its last start was handed back to a draft.'),
             'scheduled_at' => $schema->string()->nullable()->required(),
             'started_at' => $schema->string()->nullable()->required(),

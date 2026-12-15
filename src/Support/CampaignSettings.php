@@ -7,6 +7,7 @@ namespace Mozex\Campaigns\Support;
 use Mozex\Campaigns\Audiences\AudienceDefinition;
 use Mozex\Campaigns\Audiences\CampaignAudience;
 use Mozex\Campaigns\CampaignsException;
+use Mozex\Campaigns\Enums\SendOrder;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\Subscriber;
@@ -20,7 +21,12 @@ use Mozex\Campaigns\Sending\StopLoss;
  */
 class CampaignSettings
 {
-    public const KEYS = ['name', 'from_name', 'from_email', 'reply_to', 'lists', 'audience', 'track_opens', 'track_clicks', 'utm', 'pace', 'thresholds'];
+    public const KEYS = ['name', 'from_name', 'from_email', 'reply_to', 'lists', 'audience', 'track_opens', 'track_clicks', 'utm', 'pace', 'thresholds', 'send_order', 'order_settings'];
+
+    /**
+     * What a campaign's order_settings hold.
+     */
+    public const ORDER_SETTINGS = ['risk_budget', 'hold_back'];
 
     public const UTM_TAGS = ['source', 'medium', 'campaign', 'content', 'term'];
 
@@ -46,6 +52,8 @@ class CampaignSettings
                 'utm' => ['utm' => static::utm($value)],
                 'pace' => ['pace' => Pace::validate(static::map('pace', $value))],
                 'thresholds' => ['thresholds' => static::thresholds($value)],
+                'send_order' => ['send_order' => static::sendOrder($value)],
+                'order_settings' => ['order_settings' => static::orderSettings($value)],
                 default => throw CampaignsException::invalidSetting((string) $key, 'there is no such setting; use '.implode(', ', static::KEYS)),
             }];
         }
@@ -73,13 +81,35 @@ class CampaignSettings
      */
     public static function merged(array $columns, Campaign $campaign): array
     {
-        foreach (['pace', 'thresholds'] as $column) {
+        foreach (['pace', 'thresholds', 'order_settings'] as $column) {
             if (array_key_exists($column, $columns)) {
                 $columns[$column] = [...$campaign->getAttribute($column) ?? [], ...$columns[$column]];
             }
         }
 
         return $columns;
+    }
+
+    /**
+     * The order and its settings a campaign made now takes: the stored
+     * defaults, under any given. None before the 1.2 migration ran, whose
+     * campaigns all go in the engagement order.
+     *
+     * @return array<string, mixed>
+     */
+    public static function orderDefaults(): array
+    {
+        if (! Stubs::ran('1.2')) {
+            return [];
+        }
+
+        return [
+            'send_order' => SendOrder::from((string) Settings::value('send_order.default')),
+            'order_settings' => [
+                'risk_budget' => Settings::value('send_order.risk_budget'),
+                'hold_back' => Settings::value('send_order.hold_back'),
+            ],
+        ];
     }
 
     /**
@@ -222,6 +252,50 @@ class CampaignSettings
         }
 
         return $thresholds;
+    }
+
+    /**
+     * @throws CampaignsException
+     */
+    protected static function sendOrder(mixed $value): SendOrder
+    {
+        static::refuseUnmigrated('send_order');
+
+        return (is_string($value) ? SendOrder::tryFrom($value) : null)
+            ?? throw CampaignsException::invalidSetting('send_order', 'it is "verified" or "engagement"');
+    }
+
+    /**
+     * @return array<string, int|float|null>
+     *
+     * @throws CampaignsException
+     */
+    protected static function orderSettings(mixed $value): array
+    {
+        static::refuseUnmigrated('order_settings');
+        $settings = [];
+
+        foreach (static::map('order_settings', $value) as $key => $setting) {
+            $settings[(string) $key] = match ($key) {
+                'risk_budget' => Settings::share(is_int($setting) || is_float($setting) ? $setting : null)
+                    ?? throw CampaignsException::invalidSetting('order_settings', 'risk_budget is a share of the stop-loss\'s limit above 0, up to 1'),
+                'hold_back' => $setting === null ? null : (Settings::holdBack(is_int($setting) || is_float($setting) ? $setting : null)
+                    ?? throw CampaignsException::invalidSetting('order_settings', 'hold_back is a number of expected hard bounces from 0 to '.number_format(Settings::MAX_HOLD_BACK).', or null (nobody held back)')),
+                default => throw CampaignsException::invalidSetting('order_settings', 'there is no setting "'.mb_strimwidth((string) $key, 0, 40, '...').'"; use '.implode(', ', static::ORDER_SETTINGS)),
+            };
+        }
+
+        return $settings;
+    }
+
+    /**
+     * @throws CampaignsException before the 1.2 migration ran, whose columns hold the order
+     */
+    protected static function refuseUnmigrated(string $key): void
+    {
+        if (! Stubs::ran('1.2')) {
+            throw CampaignsException::invalidSetting($key, 'it needs the package\'s 1.2 migration, which hasn\'t run yet');
+        }
     }
 
     /**

@@ -6,6 +6,7 @@ namespace Mozex\Campaigns\Mcp\Tools\Concerns;
 
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
+use Mozex\Campaigns\Enums\SendOrder;
 use Mozex\Campaigns\Mcp\Schemas;
 use Mozex\Campaigns\Support\CampaignSettings;
 
@@ -29,6 +30,11 @@ trait DescribesCampaignSettings
             'track_clicks' => $schema->boolean(),
             'pace' => $schema->object()->description(Schemas::PACE),
             'thresholds' => $schema->object()->description('Its own stop-loss limits, by the names get_settings gives them under stop_loss; left out, a limit follows the stop-loss settings.'),
+            'send_order' => $schema->string()->enum(array_column(SendOrder::cases(), 'value'))->description('The order its emails go in; a new campaign takes send_order.default from get_settings.'),
+            'order_settings' => $schema->object([
+                'risk_budget' => $schema->number(),
+                'hold_back' => $schema->number()->nullable(),
+            ])->description('Its risk_budget and hold_back, as get_settings describes them under send_order; they merge into what it has, a new campaign starting from those settings.'),
         ])->description('Any of '.implode(', ', CampaignSettings::KEYS).'. utm takes true for the default UTM tags (source and medium from the config, the key as campaign), false for none, or {"source", "medium", "campaign", "content", "term"} to replace them.');
     }
 

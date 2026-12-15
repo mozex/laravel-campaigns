@@ -494,6 +494,7 @@ it('answers every tool within its output schema, through a template\'s checks an
         'campaigns.pace.daily_cap' => 5000,
         'campaigns.pace.sending_hours' => ['09:00', '17:00'],
         'campaigns.engagement.sunset_emails' => 5,
+        'campaigns.send_order.hold_back' => 3,
         'campaigns.alert_address' => 'alerts@example.com',
     ]);
     answered(GetSettingsTool::class);
@@ -502,6 +503,7 @@ it('answers every tool within its output schema, through a template\'s checks an
         'pace.sending_hours' => ['08:00', '18:00'], 'pace.timezone' => 'Europe/Paris',
         'engagement.sunset_months' => 24, 'engagement.sunset_emails' => 6,
         'addresses.leave_out_undeliverable' => false,
+        'send_order.default' => 'engagement', 'send_order.risk_budget' => 0.4, 'send_order.hold_back' => 2.5,
         'alert_address' => 'alerts-2@example.com', 'mail.reply_to' => 'replies@example.com',
         ...collect(StopLoss::KEYS)->mapWithKeys(fn (string $key): array => ['stop_loss.'.$key => in_array($key, StopLoss::RATES, true) ? 1.5 : 7])->all(),
     ];

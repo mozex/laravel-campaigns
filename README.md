@@ -66,7 +66,7 @@ Business sponsors get logo placement in package READMEs. [**See sponsorship tier
 
 **Consent you can prove.** Every subscribe, opt-out, block and confirmation is an append-only record with its source and basis. One unsubscribe stops all your marketing to that person, and only the person can undo it.
 
-**Sending that warms up.** Each campaign starts small (100 emails on day one by default), grows each day, and goes out a few emails a minute from your own queue, engaged readers first, mailbox providers in turn.
+**Sending that warms up.** Each campaign starts small (100 emails on day one by default), grows each day, and goes out a few emails a minute from your own queue: the addresses mail has reached first, everyone else spread evenly once the first day is done, mailbox providers in proportion.
 
 **Addresses checked before you send.** A daily check finds the addresses no mail can reach (a closed company's domain, `gmal.com`, a name Gmail gives nobody) without mailing anyone, and campaigns leave them out. Several spellings of one Gmail address get one email, and one unsubscribe stops them all.
 

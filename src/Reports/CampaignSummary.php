@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Reports;
 
+use Mozex\Campaigns\Enums\SendOrder;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Support\Links;
@@ -87,6 +88,8 @@ class CampaignSummary
             'track_opens' => $campaign->track_opens,
             'track_clicks' => $campaign->track_clicks,
             'utm' => (object) array_map(fn (string $tag): string => (string) ShownText::of($tag), $campaign->utmTags()),
+            'send_order' => ($campaign->send_order ?? SendOrder::Engagement)->value,
+            'order_settings' => (object) ($campaign->order_settings ?? []),
             'pace' => (object) ($campaign->pace ?? []),
             'thresholds' => (object) ($campaign->thresholds ?? []),
             'audience' => static::audience($campaign->audience),

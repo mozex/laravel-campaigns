@@ -103,7 +103,7 @@ class Risks
         $now = now()->format('Y-m-d H:i:s');
 
         foreach (array_chunk(array_map(strval(...), array_keys($new)), static::DOMAIN_CHUNK) as $names) {
-            $found = Domain::query()->toBase()->select(['domain', 'check_after', ...Verdicts::DOMAIN_COLUMNS])->whereIn('domain', $names)->get()->keyBy('domain');
+            $found = Domain::query()->toBase()->select(['domain', 'check_after', 'mail_provider', ...Verdicts::DOMAIN_COLUMNS])->whereIn('domain', $names)->get()->keyBy('domain');
 
             foreach ($names as $name) {
                 $domain = $found[$name] ?? null;
@@ -148,6 +148,21 @@ class Risks
     }
 
     /**
+     * The provider whose servers take the row's mail, which the verified
+     * order's turns go by: the one its domain's mail servers name (a
+     * business domain Google hosts is Gmail's), else the one the address's
+     * name says, as the risk has it.
+     *
+     * @param  object  $row  as of() takes it
+     */
+    public function turn(object $row, Risk $risk): MailboxProvider
+    {
+        $mail = $this->facts[$this->domains[static::domainOf($row) ?? ''] ?? '']->mail_provider ?? null;
+
+        return (is_string($mail) ? MailboxProvider::tryFrom($mail) : null) ?? $risk->provider;
+    }
+
+    /**
      * The domain beside the address, or for a row from before the 1.1
      * migration, which holds none until a check reads it, the address's own.
      * One a check did read stands as it holds it, as for a query: the
@@ -177,7 +192,7 @@ class Risks
     {
         $key = implode('|', [
             $domain->state, $domain->reason, (int) (bool) $domain->private_mx, $domain->throwaway,
-            (int) (bool) $domain->parked, (int) ($domain->typo_of !== null), $domain->provider,
+            (int) (bool) $domain->parked, (int) ($domain->typo_of !== null), $domain->provider, $domain->mail_provider,
         ]);
 
         $this->facts[$key] ??= $domain;

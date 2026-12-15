@@ -39,7 +39,7 @@ describe('get_settings', function (): void {
 
         $settings = structuredContent(agent(Rights::Read)->tool(GetSettingsTool::class)->assertOk());
 
-        expect(array_keys($settings['settings']))->toBe(['pace', 'engagement', 'addresses', 'alert_address', 'mail', 'stop_loss'])
+        expect(array_keys($settings['settings']))->toBe(['pace', 'engagement', 'addresses', 'send_order', 'alert_address', 'mail', 'stop_loss'])
             ->and($settings['settings']['pace']['first_day'])->toBe(['value' => 200, 'config' => 100, 'source' => 'stored', 'changed_by' => 'laptop', 'changed_at' => now()->toIso8601String()])
             ->and($settings['settings']['pace']['per_minute'])->toBe(['value' => 25, 'config' => 25, 'source' => 'config', 'changed_by' => null, 'changed_at' => null])
             // 5 for 5.0 is still the package's own.

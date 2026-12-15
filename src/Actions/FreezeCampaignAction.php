@@ -19,12 +19,14 @@ use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\EngagementTier;
 use Mozex\Campaigns\Enums\MailboxProvider;
 use Mozex\Campaigns\Enums\MessageStatus;
+use Mozex\Campaigns\Enums\SendOrder;
 use Mozex\Campaigns\Events\CampaignStartedEvent;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignLink;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\Revision;
 use Mozex\Campaigns\Models\Subscriber;
+use Mozex\Campaigns\Sending\OrderPlan;
 use Mozex\Campaigns\Support\AfterCommit;
 use Mozex\Campaigns\Support\DatabaseErrors;
 use Mozex\Campaigns\Support\Engagement;
@@ -37,22 +39,40 @@ use Throwable;
  * tags added to links to the app's own sites and a row for each address its
  * links lead to (CampaignLink, which click tracking redirects through), and
  * its audience, one message per recipient with the target lists it qualified
- * through, its address and locale at that moment, and its place in the send
- * order. All of it is one transaction with the move to sending or
- * scheduled, so a recipient count that differs from the one confirmed
- * leaves nothing behind, and the campaign goes back to being a draft with
- * start_error saying why.
+ * through, its address and locale at that moment, its engagement tier, and
+ * its place in the send order. All of it is one transaction with the move
+ * to sending or scheduled, so a recipient count that differs from the one
+ * confirmed leaves nothing behind, and the campaign goes back to being a
+ * draft with start_error saying why.
+ *
+ * The verified order (OrderPlan) places people by how many go in each
+ * stream, so its freeze reads the audience twice: once as plain rows, as
+ * the preview does, to plan, then as models to write, each person taking
+ * the next place of their stream. Whoever the second read finds that the
+ * first didn't (READ COMMITTED lets a row change between them) goes after
+ * the last, or waits where their stream was cut. The approved count is of
+ * everyone before a hold back's cut, so both reads are held to it; the
+ * messages written are recipient_count and those held back waiting_count.
  */
 class FreezeCampaignAction
 {
     /**
-     * The positions a tier spans: the engaged go first, then the active,
-     * then the silent. Within a tier, recipients take turns by mailbox
-     * provider, so no provider sees a burst.
+     * The positions a tier spans in the engagement order: the engaged go
+     * first, then the active, then the silent. Within a tier, recipients
+     * take turns by mailbox provider, so no provider sees a burst.
      */
     public const TIER_STEP = 1_000_000_000_000;
 
     protected const CHUNK = 500;
+
+    /**
+     * How a start a freeze never finished is handed back, then what to do.
+     * One transaction writes every message within the job's 300 seconds, so
+     * an audience of about a million or more can't be frozen at once.
+     */
+    public const STOPPED = 'Its start stopped before the audience was frozen';
+
+    public const TOO_LARGE = 'Start it again; an audience of about 750,000 or more may be too large to freeze at once, so split it across campaigns (by list, or by a filter such as the date people were created).';
 
     public function __construct(protected ContentRules $rules) {}
 
@@ -66,10 +86,11 @@ class FreezeCampaignAction
         // The rates are read before the transaction: what stops them from
         // being read only makes the estimates the configured ones, and inside
         // it a failed query or a cache kept in the database would undo it.
-        $risks = new Risks(BounceRates::current());
+        $rates = BounceRates::current();
+        $risks = new Risks($rates);
 
         try {
-            $frozen = $campaign->getConnection()->transaction(fn (): ?Campaign => $this->freeze($campaign, $expectedRecipients, $run, $risks));
+            $frozen = $campaign->getConnection()->transaction(fn (): ?Campaign => $this->freeze($campaign, $expectedRecipients, $run, $risks, $rates));
         } catch (CampaignsException|ValidationException $exception) {
             static::refuse($campaign, static::reason($exception), $run);
 
@@ -146,7 +167,7 @@ class FreezeCampaignAction
             ]) === 1;
     }
 
-    protected function freeze(Campaign $campaign, int $expected, string $run, Risks $risks): ?Campaign
+    protected function freeze(Campaign $campaign, int $expected, string $run, Risks $risks, ?BounceRates $rates = null): ?Campaign
     {
         $locked = Campaign::query()->whereKey($campaign->getKey())->lockForUpdate()->first();
 
@@ -157,7 +178,9 @@ class FreezeCampaignAction
 
         $revision = $this->revision($locked);
         CampaignLink::writeFor($revision);
-        $count = $this->messages($locked, $risks);
+        $plan = $this->plan($locked, $expected, $rates);
+        $waiting = 0;
+        $count = $this->messages($locked, $risks, $plan, $waiting);
 
         if ($count !== $expected) {
             throw CampaignsException::recipientCountChanged($expected, $count);
@@ -168,7 +191,8 @@ class FreezeCampaignAction
         $locked->forceFill([
             'status' => $scheduled ? CampaignStatus::Scheduled : CampaignStatus::Sending,
             'frozen_revision_id' => $revision->id,
-            'recipient_count' => $count,
+            'recipient_count' => $count - $waiting,
+            ...Stubs::ran('1.2', $locked->getConnection()) ? ['waiting_count' => $waiting] : [],
             'start_error' => null,
             'started_at' => $scheduled ? null : now(),
             'pace_started_at' => $scheduled ? null : now(),
@@ -216,10 +240,40 @@ class FreezeCampaignAction
     }
 
     /**
-     * Writes one pending message per recipient, with what the email was
-     * taken to risk, and returns how many.
+     * The verified order's places, from a first read of everyone as plain
+     * rows by the rates the second read takes, or null for the engagement
+     * order, which places each person as it reads them.
+     *
+     * @return ?array{positions: array<string, string>, counts: array<string, int>, kept: array<string, int>, hold_back: bool}
+     *
+     * @throws CampaignsException when the first read already counts other than the approved
      */
-    protected function messages(Campaign $campaign, Risks $risks): int
+    protected function plan(Campaign $campaign, int $expected, ?BounceRates $rates): ?array
+    {
+        $audience = CampaignAudience::for($campaign);
+        [$order, , $holdBack] = $audience->order();
+
+        if ($order !== SendOrder::Verified) {
+            return null;
+        }
+
+        $forecaster = $audience->forecaster(rates: $rates);
+
+        if ($forecaster->people() !== $expected) {
+            throw CampaignsException::recipientCountChanged($expected, $forecaster->people());
+        }
+
+        return [...$forecaster->positions(), 'hold_back' => $holdBack !== null];
+    }
+
+    /**
+     * Writes one pending message per recipient a hold back doesn't leave
+     * waiting, with what the email was taken to risk, and returns how many
+     * recipients there were, those waiting included, whom it counts.
+     *
+     * @param  ?array{positions: array<string, string>, counts: array<string, int>, kept: array<string, int>, hold_back: bool}  $plan
+     */
+    protected function messages(Campaign $campaign, Risks $risks, ?array $plan = null, int &$waiting = 0): int
     {
         $tiers = EngagementTier::cases();
         $providers = count(MailboxProvider::cases());
@@ -228,12 +282,34 @@ class FreezeCampaignAction
         $now = now();
         $tierOf = Engagement::tiers();
         $migrated = Stubs::ran('1.1', $campaign->getConnection());
+        $keepsTier = Stubs::ran('1.2', $campaign->getConnection());
+        // After the last place the plan gives, for whoever it didn't count.
+        $after = $plan === null ? 0 : array_sum($plan['kept']);
 
-        $count = CampaignAudience::for($campaign)->each(function (Subscriber $subscriber, array $lists, Risk $risk) use ($campaign, $tiers, $providers, &$ranks, &$rows, $now, $tierOf, $migrated): void {
+        $count = CampaignAudience::for($campaign)->each(function (Subscriber $subscriber, array $lists, Risk $risk, MailboxProvider $turn) use ($campaign, $tiers, $providers, $plan, &$ranks, &$rows, &$waiting, &$after, $now, $tierOf, $migrated, $keepsTier): void {
             $tier = $tierOf($subscriber);
-            $provider = $risk->provider;
-            $rank = $ranks[$tier->value][$provider->value] ?? 0;
-            $ranks[$tier->value][$provider->value] = $rank + 1;
+
+            if ($plan === null) {
+                $provider = $risk->provider;
+                $rank = $ranks[$tier->value][$provider->value] ?? 0;
+                $ranks[$tier->value][$provider->value] = $rank + 1;
+                $position = (int) array_search($tier, $tiers, true) * static::TIER_STEP + $rank * $providers + $provider->index();
+            } else {
+                $stream = OrderPlan::stream($tier, $risk, $turn);
+                $rank = $ranks[$stream] = ($ranks[$stream] ?? -1) + 1;
+                $kept = $plan['kept'][$stream] ?? null;
+                $cut = $kept === null ? $plan['hold_back'] && $stream[0] === 'r' : $kept < $plan['counts'][$stream];
+
+                if ($kept !== null && $rank < $kept) {
+                    $position = (int) unpack('V', $plan['positions'][$stream], $rank * 4)[1];
+                } elseif ($cut) {
+                    $waiting++;
+
+                    return;
+                } else {
+                    $position = $after++;
+                }
+            }
 
             $rows[] = [
                 'uuid' => (string) Str::orderedUuid(),
@@ -242,9 +318,10 @@ class FreezeCampaignAction
                 'list_ids' => json_encode($lists, JSON_THROW_ON_ERROR),
                 'email' => $subscriber->email,
                 'locale' => $subscriber->locale,
-                'position' => (int) array_search($tier, $tiers, true) * static::TIER_STEP + $rank * $providers + $provider->index(),
+                'position' => $position,
                 'status' => MessageStatus::Pending->value,
                 ...$migrated ? ['risk_group' => $risk->group(), 'bounce_risk' => $risk->chance] : [],
+                ...$keepsTier ? ['tier' => $tier->value] : [],
                 'created_at' => $now,
                 'updated_at' => $now,
             ];
