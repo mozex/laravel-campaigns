@@ -138,7 +138,7 @@ The blocks are made on your campaigns queue, 500 people at a time, with the reas
 
 `undo_block_batch` lifts the batch: everyone it still blocks gets mail again, with their count of soft bounces as it was. Someone blocked since for another reason (a bounce, a complaint, a block by hand) stays blocked, even if the batch blocked them first, so an undo never sends mail to an address that failed. An undo started while the block still runs stops it, and sees every block it made. The batch id is in `block_by_filter`'s answer and in `get_subscriber`'s `blocked_batch`. Since `bulk` belongs to blocks made here, the contacts import refuses it as a reason.
 
-Your own code does the same through `BlockByFilterAction` and `UndoBlockBatchAction`.
+Your own code does the same through `BlockByFilterAction` and `UndoBlockBatchAction`. Their consent records carry your context's `source` and who asked (its meta's `by`), not the rest of it, since the queued job carries no names.
 
 ## Seeing one person's facts
 

@@ -29,6 +29,12 @@ class BlockByFilterTool extends CampaignsTool
 {
     use NamesPeople;
 
+    /**
+     * Minutes after which an open batch that nothing touched may have lost
+     * its job.
+     */
+    protected const STUCK_MINUTES = 15;
+
     protected bool $requiresApproval = true;
 
     public function schema(JsonSchema $schema): array
@@ -72,9 +78,10 @@ class BlockByFilterTool extends CampaignsTool
             $notes = $preview['shared_inbox'] > 0 ? ['A block stops every address of its Gmail inbox, so shared_inbox people outside it stop getting email too.'] : [];
 
             if ($open !== null) {
-                $notes[] = $open->status() === BlockBatchStatus::Blocking
+                // A job working on it touches it at every chunk.
+                $notes[] = $open->status() === BlockBatchStatus::Blocking && $open->updated_at->gt(now()->subMinutes(static::STUCK_MINUTES))
                     ? "Batch {$open->id} of these people is still blocking them on the queue: wait for it to end, then ask again for anyone who joined since."
-                    : "Batch {$open->id} of these people stopped before it ended: a run carries it on, for the people there when it was approved; anyone who joined since takes another run once it ends.";
+                    : "Batch {$open->id} of these people hasn't ended and isn't moving: a run with this number queues it again, for the people there when it was approved; anyone who joined since takes another run once it ends.";
             }
 
             return Response::structured([

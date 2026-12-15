@@ -67,7 +67,8 @@ class BlockBatchJob implements ShouldQueue
         }
 
         $until = microtime(true) + static::WORK_SECONDS;
-        $context = new ConsentContext($this->source, meta: ['by' => $this->undo ? $batch->undone_by : $batch->by]);
+        $by = $this->undo ? $batch->undone_by : $batch->by;
+        $context = new ConsentContext($this->source, meta: $by === null ? [] : ['by' => $by]);
 
         try {
             $more = $this->undo ? $undo->run($batch, $context, $until) : $block->run($batch, $context, $until);

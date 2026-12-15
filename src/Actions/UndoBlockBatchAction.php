@@ -42,7 +42,8 @@ class UndoBlockBatchAction
     /**
      * Marks the batch undone and queues its undo, or queues again an undo
      * that hasn't ended (its job stopped, or was lost). Returns false when
-     * its undo had ended already.
+     * its undo had ended already. As for the block, the records carry the
+     * context's source and its first asker only.
      */
     public function execute(BlockBatch $batch, ConsentContext $context): bool
     {

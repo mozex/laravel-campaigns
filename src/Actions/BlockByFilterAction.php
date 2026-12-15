@@ -126,6 +126,11 @@ class BlockByFilterAction
      * the half it blocked. One with nobody left is marked ended, and a new
      * batch takes those who joined since.
      *
+     * The consent records the job writes carry the context's source and
+     * who asked (its meta's "by", kept on the batch) only, since a queued
+     * job's payload holds no name; a batch carried on keeps its first
+     * asker.
+     *
      * @throws CampaignsException when it narrows nothing, names nobody to block, the count differs, or another run is starting
      */
     public function execute(AddressScope $scope, int $approved, ConsentContext $context): BlockBatch
