@@ -149,7 +149,7 @@ it('answers a driver\'s webhooks only while it is configured, never building one
     $this->postJson(route('campaigns.webhooks', 'mailgun'), [])->assertStatus(500);
 
     expect($manager->isConfigured('mailgun'))->toBeTrue()
-        ->and(DriverManager::abilities($manager->get('mailgun')))->toBe(['events', 'suppressions', 'metrics', 'usage']);
+        ->and(DriverManager::abilities($manager->get('mailgun')))->toBe(['events', 'suppressions', 'metrics', 'usage', 'deliveries']);
 
     // Once its key is set, Mailgun's are verified, whichever driver sends.
     config()->set('campaigns.drivers.mailgun.webhook_signing_key', 'webhook-signing-key');

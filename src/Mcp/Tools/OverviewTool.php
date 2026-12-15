@@ -70,7 +70,7 @@ class OverviewTool extends CampaignsTool
                 'enabled' => $schema->boolean()->required()->description('Whether campaigns may start and test emails go out.'),
                 'driver' => $schema->object([
                     'name' => $schema->string()->required(),
-                    'abilities' => $schema->array()->items($schema->string()->enum(array_keys(DriverManager::ABILITIES)))->required()->description('What the driver reads back from its service besides sending: webhooks, events (its logs), suppressions (its lists of refused addresses), metrics (its daily counts), usage (what the account sent against its plan or quota). sending.notes, domain.provider and usage.note say what a missing one means.'),
+                    'abilities' => $schema->array()->items($schema->string()->enum(array_keys(DriverManager::ABILITIES)))->required()->description('What the driver reads back from its service besides sending: webhooks, events (its logs), suppressions (its lists of refused addresses), metrics (its daily counts), usage (what the account sent against its plan or quota), deliveries (its logs of the app\'s other mail, which prove addresses). sending.notes, domain.provider and usage.note say what a missing one means.'),
                 ])->required()->description('The driver that sends (campaigns.driver).'),
                 'mailer' => $schema->string()->required(),
                 'from_address' => $schema->string()->nullable()->required(),

@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use Carbon\Carbon;
+use Carbon\CarbonInterface;
 use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
@@ -14,6 +16,7 @@ use Mozex\Campaigns\Actions\PumpCampaignsAction;
 use Mozex\Campaigns\Actions\RecordFeedbackAction;
 use Mozex\Campaigns\Actions\SendConfirmationAction;
 use Mozex\Campaigns\Checks\PreSendChecks;
+use Mozex\Campaigns\Contracts\Lists\KnowsRealPeople;
 use Mozex\Campaigns\Enums\DeliveryFailure;
 use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\SendFailure;
@@ -94,6 +97,7 @@ use Mozex\Campaigns\Support\Settings;
 use Mozex\Campaigns\Tests\Fixtures\Mcp\SchemaCheckedServer;
 use Mozex\Campaigns\Tests\Fixtures\Member;
 use Mozex\Campaigns\Tests\Fixtures\MemberDirectory;
+use Mozex\Campaigns\Tests\Fixtures\MemberList;
 use Mozex\Campaigns\Tests\Fixtures\MembersInCountry;
 
 /*
@@ -262,6 +266,9 @@ it('answers every tool within its output schema, through a template\'s checks an
         }
     });
     Campaigns::recordActivity(Member::query()->where('email', 'member@example.org')->firstOrFail());
+    // The app tells its real people apart, which only its sync reads.
+    config()->set('campaigns.list_sources', ['members' => MembersWhoOrdered::class]);
+    Artisan::call('campaigns:sync-list', ['list' => 'members', '--force' => true]);
     answered(CreateListTool::class, ['key' => 'readers', 'name' => 'Readers', 'description' => 'Everyone who reads', 'is_default' => true]);
     answered(CreateListTool::class, ['key' => 'events', 'name' => 'Events', 'double_opt_in' => true, 'basis' => 'soft_opt_in']);
     answered(CreateListTool::class, ['key' => 'walk-ins', 'name' => 'Walk-ins']);
@@ -552,8 +559,6 @@ it('answers every tool within its output schema, through a template\'s checks an
     // the faked queue can't fill it, since Laravel 12's fake dates nothing,
     // so QueueHealthTest dates one on a real queue).
     expect(neverFilled())->toBe([
-        // Only a list source writes it, which no tool reaches.
-        '.address.real_person_at',
         '.gmail.compliance.registrable_domain.honor_unsubscribe.reason',
         '.gmail.compliance.registrable_domain.one_click_unsubscribe.reason',
         '.gmail.compliance.subdomain.one_click_unsubscribe.reason',
@@ -563,3 +568,14 @@ it('answers every tool within its output schema, through a template\'s checks an
         '.sending.oldest_job_at',
     ]);
 })->with('databases');
+
+/**
+ * Members who ordered: the one named Member did, a week ago.
+ */
+class MembersWhoOrdered extends MemberList implements KnowsRealPeople
+{
+    public function realPersonAt(Model $record): ?CarbonInterface
+    {
+        return $record->getAttribute('name') === 'Member' ? now()->subWeek() : null;
+    }
+}

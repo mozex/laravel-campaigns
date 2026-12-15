@@ -100,6 +100,12 @@ class ApplyFeedbackAction
      */
     public const RECHECK_AFTER_HOURS = 24;
 
+    /**
+     * The domain states that say it takes no mail, which proof after them
+     * undoes (reopen()).
+     */
+    public const DEAD_STATES = [DomainState::Dead->value, DomainState::DeadOnce->value];
+
     public function __construct(
         protected BlockAction $block,
         protected OptOutAction $optOut,
@@ -318,20 +324,36 @@ class ApplyFeedbackAction
             return;
         }
 
-        $domain = Domain::query()->toBase()->where('domain', $name)->first(['id', 'state', 'dead_at']);
-        $deadAt = $domain === null ? null : (string) $domain->dead_at;
-
         // Read first, as almost every domain takes mail, and gmail.com's row
         // would otherwise be locked by every delivery.
-        if ($domain === null || ! in_array($domain->state, [DomainState::Dead->value, DomainState::DeadOnce->value], true) || $deadAt === '' || $deadAt >= $at->format('Y-m-d H:i:s')) {
-            return;
+        $domain = Domain::query()->toBase()->where('domain', $name)->first(['id', 'state', 'dead_at']);
+
+        if ($domain !== null) {
+            static::reopen($domain, $at);
+        }
+    }
+
+    /**
+     * A domain found to take no mail (dead, or dead once) that mail reached
+     * after it was found so is unknown again, and due, so it is looked up
+     * before anyone on it is left out: written only while the row is as
+     * read. Whether it was.
+     *
+     * @param  object{id: int|string, state: string, dead_at: ?string}  $domain  a plain row
+     */
+    public static function reopen(object $domain, CarbonInterface $at): bool
+    {
+        $deadAt = (string) $domain->dead_at;
+
+        if (! in_array($domain->state, static::DEAD_STATES, true) || $deadAt === '' || $deadAt >= $at->format('Y-m-d H:i:s')) {
+            return false;
         }
 
-        Domain::query()
+        return Domain::query()
             ->whereKey($domain->id)
             ->where('state', $domain->state)
             ->where('dead_at', $domain->dead_at)
-            ->update(['state' => DomainState::Unknown, 'reason' => null, 'dead_at' => null, 'check_after' => null, 'unknown_count' => 0, 'updated_at' => now()]);
+            ->update(['state' => DomainState::Unknown, 'reason' => null, 'dead_at' => null, 'check_after' => null, 'unknown_count' => 0, 'updated_at' => now()]) > 0;
     }
 
     /**

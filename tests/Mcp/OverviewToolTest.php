@@ -27,6 +27,7 @@ use Mozex\Campaigns\Models\AddressRun;
 use Mozex\Campaigns\Models\ApiToken;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
+use Mozex\Campaigns\Models\DeliveryRead;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\TestAddress;
@@ -92,6 +93,10 @@ it('reads every list\'s counts, the open campaigns and the placeholders with the
     Domain::factory()->due()->create();
     Domain::factory()->create();
 
+    // The app's other mail is read too, so no extra is left unset.
+    config()->set('campaigns.addresses.evidence_domains', ['mg.example.com']);
+    DeliveryRead::query()->create(['driver' => 'mailgun', 'domain' => 'mg.example.com', 'read_until' => now()]);
+
     $overview = mcpServer()->actingAs(ApiToken::factory()->readOnly()->create(), 'campaigns')
         ->tool(OverviewTool::class)
         ->assertOk()
@@ -124,7 +129,7 @@ it('reads every list\'s counts, the open campaigns and the placeholders with the
     expect($content['app'])->toBe('Acme')
         ->and($content['sending'])->toBe([
             'enabled' => true,
-            'driver' => ['name' => 'mailgun', 'abilities' => ['webhooks', 'events', 'suppressions', 'metrics', 'usage']],
+            'driver' => ['name' => 'mailgun', 'abilities' => ['webhooks', 'events', 'suppressions', 'metrics', 'usage', 'deliveries']],
             'mailer' => 'campaigns',
             'from_address' => 'news@news.example.com',
             'from_name' => 'Example News',
@@ -284,11 +289,12 @@ it('stays under the answer limit with every column at its longest', function (st
         ->assertOk()
         ->assertHasNoErrors());
 
-    expect($content['sending']['notes'])->toHaveCount(8)
+    expect($content['sending']['notes'])->toHaveCount(9)
         ->and($content['sending']['notes'][5])->toContain('waits for a first run by a person')
+        ->and($content['sending']['notes'][6])->toStartWith('Only campaign mail proves addresses')
         ->and(mb_strlen($content['addresses']['last_check']['error']))->toBe(AddressChecks::ERROR_LENGTH + 3)
         ->and($content['sending']['notes'][0])->toContain('reached its webhook route')
-        ->and($content['sending']['notes'][6])->toContain('can\'t say how long its jobs wait')
+        ->and($content['sending']['notes'][7])->toContain('can\'t say how long its jobs wait')
         ->and($content['sending']['test_addresses'])->toHaveCount(AddTestAddressAction::MAX)
         ->and($content['domain']['provider']['days'])->toHaveCount(DomainSummary::DAYS)
         ->and($content['domain']['gmail']['warning'])->toContain('stop line')
@@ -520,4 +526,33 @@ it('shows a count the provider doesn\'t keep as null, never 0', function (): voi
 
     expect($provider['days'][DomainSummary::DAYS - 1])->toBe(['date' => now()->utc()->toDateString(), 'sent' => 7, 'forwarded' => null, 'hard_bounces' => 0, 'complaints' => 0, 'unsubscribes' => null])
         ->and($provider['totals'])->toBe(['sent' => 7, 'forwarded' => 0, 'hard_bounces' => 0, 'complaints' => 0, 'unsubscribes' => 0]);
+});
+
+it('says what the deliveries read would add, why it can\'t run, or that it waits for a first run by hand', function (): void {
+    $notes = fn (): array => array_values(array_filter(
+        structuredContent(agent(Rights::Read)->tool(OverviewTool::class)->assertOk())['sending']['notes'],
+        fn (string $note): bool => str_contains($note, 'campaigns:read-deliveries') || str_contains($note, 'evidence_domains'),
+    ));
+
+    $unset = $notes();
+
+    config()->set('campaigns.addresses.evidence_domains', ['mg.example.com', 'mail.example.com']);
+    $waiting = $notes();
+
+    DeliveryRead::query()->create(['driver' => 'fake', 'domain' => 'mg.example.com', 'read_until' => now()]);
+    DeliveryRead::query()->create(['driver' => 'fake', 'domain' => 'mail.example.com', 'read_until' => now()]);
+    $started = $notes();
+
+    app(DriverManager::class)->swap('fake', new FakeSendOnlyDriver);
+    $cannot = $notes();
+
+    config()->set('campaigns.addresses.evidence_domains', []);
+
+    expect($unset)->toBe(['Only campaign mail proves addresses: campaigns.addresses.evidence_domains (CAMPAIGNS_EVIDENCE_DOMAINS) names none of the domains the app\'s other mail goes out through. With them, campaigns:read-deliveries proves every address a sign-in link or receipt reached, so fewer people read as unknown. See '.Docs::url(Docs::EXTRAS).'.'])
+        ->and($waiting)->toHaveCount(1)
+        ->and($waiting[0])->toStartWith('The daily deliveries read waits for a first run by a person on the server for 2 of the evidence domains')
+        ->and($started)->toBe([])
+        ->and($cannot)->toBe(['The campaigns driver "fake" can\'t read the app\'s other mail from its service\'s logs, so campaigns.addresses.evidence_domains proves no address. See '.Docs::url(Docs::EXTRAS).'.'])
+        // A driver that could never read it: nothing to add.
+        ->and($notes())->toBe([]);
 });

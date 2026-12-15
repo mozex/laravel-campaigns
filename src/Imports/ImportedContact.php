@@ -25,6 +25,7 @@ readonly class ImportedContact
     public const FIELDS = [
         'email', 'name', 'first_name', 'locale', 'timezone', 'country', 'custom_fields',
         'last_opened_at', 'last_clicked_at', 'last_active_at', 'first_mailed_at', 'opted_out', 'blocked', 'meta',
+        'last_delivered_at',
     ];
 
     /**
@@ -34,6 +35,7 @@ readonly class ImportedContact
      * @param  ?BlockReason  $block  The other system couldn't or mustn't mail the address, and why.
      * @param  array<string, mixed>  $meta  Kept in this contact's consent records, such as its original lists and the date it was added there.
      * @param  ?CarbonInterface  $firstMailedAt  When the other system first mailed the address, so the sunset counts that history; it only ever moves earlier.
+     * @param  ?CarbonInterface  $lastDeliveredAt  When the other system's mail last reached the address, which proves it takes mail; it only ever moves later.
      */
     public function __construct(
         public string $email,
@@ -50,6 +52,7 @@ readonly class ImportedContact
         public ?BlockReason $block = null,
         public array $meta = [],
         public ?CarbonInterface $firstMailedAt = null,
+        public ?CarbonInterface $lastDeliveredAt = null,
     ) {}
 
     /**
@@ -91,6 +94,7 @@ readonly class ImportedContact
             block: static::reason($row, 'blocked'),
             meta: static::map($row, 'meta'),
             firstMailedAt: static::date($row, 'first_mailed_at'),
+            lastDeliveredAt: static::date($row, 'last_delivered_at'),
         );
     }
 

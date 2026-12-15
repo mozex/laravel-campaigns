@@ -12,6 +12,7 @@ use Illuminate\Support\Manager;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Contracts\CampaignDriver;
 use Mozex\Campaigns\Contracts\Drivers\ChecksSetup;
+use Mozex\Campaigns\Contracts\Drivers\ReadsDeliveries;
 use Mozex\Campaigns\Contracts\Drivers\ReadsEvents;
 use Mozex\Campaigns\Contracts\Drivers\ReadsMetrics;
 use Mozex\Campaigns\Contracts\Drivers\ReadsSuppressions;
@@ -103,6 +104,7 @@ class DriverManager extends Manager
         'suppressions' => ReadsSuppressions::class,
         'metrics' => ReadsMetrics::class,
         'usage' => ReadsUsage::class,
+        'deliveries' => ReadsDeliveries::class,
     ];
 
     /**

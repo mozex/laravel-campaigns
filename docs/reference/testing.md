@@ -27,7 +27,7 @@ $driver->readsWork();                     // until this
 $driver->keepLogsFor(30);
 ```
 
-`log()` and `suppress()` fill its logs and suppression lists, for code that reconciles or imports them, and `webhook()` gives the next request to `/campaigns/webhooks/fake` the events it carries (a request made without it is refused). Until `used()` is called, the account has sent nothing this month and has no allowance. For a rolling quota, pass `period: Usage::DAY, enforced: true` (`Mozex\Campaigns\Sending\Usage`). The package keeps a usage reading in `campaigns.cache_store` for an hour, so clear that cache before changing it within a test.
+`log()` and `suppress()` fill its logs and suppression lists, for code that reconciles or imports them, `deliver($domain, new Delivery(...))` (`Mozex\Campaigns\Sending\Delivery`) the logs of the app's other mail that `campaigns:read-deliveries` reads, and `webhook()` gives the next request to `/campaigns/webhooks/fake` the events it carries (a request made without it is refused). Until `used()` is called, the account has sent nothing this month and has no allowance. For a rolling quota, pass `period: Usage::DAY, enforced: true` (`Mozex\Campaigns\Sending\Usage`). The package keeps a usage reading in `campaigns.cache_store` for an hour, so clear that cache before changing it within a test.
 
 The fake has every ability a driver can have. To see what your code does with a driver that has fewer, put `FakeSendOnlyDriver` (it only sends) or `FakeWebhookDriver` (webhooks and suppression lists, no logs or counts) in its place; both take the same calls:
 

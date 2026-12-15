@@ -226,6 +226,19 @@ it('censors the lookups and keys of the requests the app makes', function (strin
     'another API\'s look-alike path' => ['https://api.example.com/v3/mg.example.com/bounces/person%40example.com', 'https://api.example.com/v3/mg.example.com/bounces/person%40example.com'],
 ]);
 
+it('censors the recipient one address\'s log read filters by, and every recipient Mailgun\'s logs answer with', function (): void {
+    $request = ['start' => 'Mon, 08 Jul 2024 00:00:00 -0000', 'events' => ['delivered', 'failed'], 'filter' => ['AND' => [['attribute' => 'recipient', 'comparator' => '=', 'values' => [['label' => 'person@example.com', 'value' => 'person@example.com']]]]]];
+    $answer = mailgunLogs([mailgunLogItem('delivered', ['recipient' => 'person@example.com'])], 'next');
+
+    $censored = SensitiveData::body('https://api.eu.mailgun.net/v1/analytics/logs', $request);
+    $answered = SensitiveData::body('https://api.mailgun.net/v1/analytics/logs', $answer, response: true);
+
+    expect($censored)->toBe([...$request, 'filter' => CENSORED_VALUE])
+        ->and($answered['items'])->toBe(CENSORED_VALUE)
+        ->and($answered['pagination'])->toBe($answer['pagination'])
+        ->and(json_encode($answered))->not->toContain('person@example.com');
+});
+
 it('censors the outgoing requests\' headers and bodies by their host', function (): void {
     expect(SensitiveData::headers('https://api.mailgun.net/v3/domains/mg.example.com', ['Authorization' => 'Basic a2V5', 'Accept' => 'application/json']))->toBe(['Authorization' => CENSORED_VALUE, 'Accept' => 'application/json'])
         ->and(SensitiveData::headers('https://email.us-east-1.amazonaws.com/v2/email/account', ['Authorization' => 'AWS4-HMAC-SHA256 x', 'X-Amz-Security-Token' => 't']))->toBe(['Authorization' => CENSORED_VALUE, 'X-Amz-Security-Token' => CENSORED_VALUE])

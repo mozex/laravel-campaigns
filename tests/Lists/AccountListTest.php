@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Artisan;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Lists\AccountList;
@@ -104,3 +107,38 @@ it('keeps the confirmed address while a change waits, never taking another perso
         ->and($ours?->fresh()?->email)->toBe('ana.new@example.com')
         ->and($stranger->fresh())->email->toBe('xavier@example.com')->subscribable_type->toBeNull();
 });
+
+it('proves a confirmed address at its confirmation, or at a later proof the app adds, never while a change waits', function (): void {
+    $account = Account::query()->create(['email' => 'ana@example.com']);
+    $account->forceFill(['email_verified_at' => now()->subYear()])->save();
+
+    Artisan::call('campaigns:sync-list', ['list' => 'accounts', '--force' => true]);
+    $atConfirmation = [Subscriber::findFor($account)?->proven_at?->toIso8601String(), Subscriber::findFor($account)?->proven_by];
+
+    // A reset sent to the new address while it waits proves nothing about
+    // the confirmed one the list keeps.
+    config()->set('campaigns.list_sources', ['accounts' => AccountsWithResets::class]);
+    $account->forceFill(['email' => 'ana@new.example', 'email_verified_at' => null])->save();
+    Artisan::call('campaigns:sync-list', ['list' => 'accounts', '--force' => true]);
+    $whileWaiting = Subscriber::findFor($account)?->proven_at?->toIso8601String();
+
+    $account->markEmailAsVerified();
+    Artisan::call('campaigns:sync-list', ['list' => 'accounts', '--force' => true]);
+
+    expect($atConfirmation)->toBe([now()->subYear()->toIso8601String(), 'app_record'])
+        ->and($whileWaiting)->toBe($atConfirmation[0])
+        ->and(Subscriber::findFor($account)?->email)->toBe('ana@new.example')
+        ->and(Subscriber::findFor($account)?->proven_at?->toIso8601String())->toBe(now()->toIso8601String());
+});
+
+/**
+ * Accounts whose last used password reset proves their address: now, as a
+ * stand-in for a resets table.
+ */
+class AccountsWithResets extends AccountList
+{
+    protected function otherProofAt(Model $record): ?CarbonInterface
+    {
+        return now();
+    }
+}

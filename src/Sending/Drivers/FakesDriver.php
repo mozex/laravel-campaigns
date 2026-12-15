@@ -8,6 +8,7 @@ use Carbon\CarbonInterface;
 use Illuminate\Http\Request;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Enums\SendFailure;
+use Mozex\Campaigns\Sending\Delivery;
 use Mozex\Campaigns\Sending\DomainMetrics;
 use Mozex\Campaigns\Sending\Feedback;
 use Mozex\Campaigns\Sending\OutgoingMessage;
@@ -25,7 +26,7 @@ use SensitiveParameter;
  * keeps every message it is given and answers with a made-up id, or with
  * the failures it was told to give (failNext()); its webhooks carry what it
  * was told to post (webhook()), its logs and suppression lists hold what it
- * was given (log(), suppress()), its domain counts and the account's usage
+ * was given (log(), deliver(), suppress()), its domain counts and the account's usage
  * what it was told (count(), used(); none sent this month with no
  * allowance until then), its service's webhooks the addresses it was given
  * (postsTo()) or added, and its reads can be made to fail (failReads()). It keeps
@@ -48,6 +49,13 @@ trait FakesDriver
 
     /** @var list<Suppression> */
     protected array $suppressed = [];
+
+    /**
+     * The app's other mail the service's logs hold, by sending domain.
+     *
+     * @var array<string, list<Delivery>>
+     */
+    protected array $deliveries = [];
 
     /**
      * The fake service's webhooks: each event with the addresses it posts
@@ -228,6 +236,44 @@ trait FakesDriver
         usort($events, fn (Feedback $a, Feedback $b): int => $a->occurredAt <=> $b->occurredAt);
 
         return $events;
+    }
+
+    /**
+     * Deliveries and failures of the app's other mail the service's logs
+     * hold for a sending domain, read back by deliveriesBetween().
+     */
+    public function deliver(string $domain, Delivery ...$deliveries): static
+    {
+        $this->deliveries[strtolower($domain)] = [...$this->deliveries[strtolower($domain)] ?? [], ...array_values($deliveries)];
+
+        return $this;
+    }
+
+    /**
+     * @return iterable<Delivery>
+     */
+    public function deliveriesBetween(string $domain, CarbonInterface $from, CarbonInterface $to, #[SensitiveParameter] ?string $recipient = null): iterable
+    {
+        $this->throwReadFailure();
+
+        // Reached as far back as the logs keep them.
+        $oldest = now()->subDays($this->logDays);
+
+        $deliveries = array_filter(
+            $this->deliveries[strtolower($domain)] ?? [],
+            fn (Delivery $delivery): bool => $delivery->occurredAt->betweenIncluded($from, $to)
+                && $delivery->occurredAt->greaterThanOrEqualTo($oldest)
+                && ($recipient === null || strtolower($delivery->recipient) === strtolower($recipient)),
+        );
+
+        usort($deliveries, fn (Delivery $a, Delivery $b): int => $a->occurredAt <=> $b->occurredAt);
+
+        return $deliveries;
+    }
+
+    public function deliveryDays(): int
+    {
+        return $this->logDays;
     }
 
     public function keepLogsFor(int $days): static

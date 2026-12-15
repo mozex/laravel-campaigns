@@ -83,7 +83,7 @@ it('brings contacts onto a static list with their details, engagement and the ot
         ->and($result->problems)->toBe([
             'Row 3: it has no email address that can be mailed.',
             'Row 4: the same address as row 1, which counts instead.',
-            'Row 5: A contact has no field "segment". Use email, name, first_name, locale, timezone, country, custom_fields, last_opened_at, last_clicked_at, last_active_at, first_mailed_at, opted_out, blocked, meta.',
+            'Row 5: A contact has no field "segment". Use email, name, first_name, locale, timezone, country, custom_fields, last_opened_at, last_clicked_at, last_active_at, first_mailed_at, opted_out, blocked, meta, last_delivered_at.',
             'Row 6: The contact\'s last_clicked_at can\'t be imported: it is in the future.',
             'Row 8: The contact\'s last_opened_at can\'t be imported: it is before 2 January 1970, too early to store.',
             'Row 9: the same address as row 1, which counts instead; this row\'s opt-out or block was added to it.',
@@ -516,6 +516,52 @@ it('moves when another service first mailed someone only earlier, for every subs
         ->and(Subscriber::findByEmail('later@example.com')?->isMailable())->toBeFalse()
         ->and(Subscriber::findByEmail('never@example.com')?->isMailable())->toBeFalse();
 })->with('databases');
+
+it('proves an address by another service\'s last delivery, only ever later, never on a row kept only for its suppression nor as a first email', function (string $driver): void {
+    useDatabase($driver);
+    $this->freezeSecond();
+    $list = CampaignList::factory()->create();
+    $delivered = now()->subMonths(2);
+
+    Subscriber::factory()->create(['email' => 'newer@example.com', 'proven_at' => now()->subMonth(), 'proven_by' => 'delivered']);
+    Subscriber::factory()->create(['email' => 'older@example.com', 'proven_at' => now()->subYear(), 'proven_by' => 'opened']);
+    Subscriber::factory()->blocked()->create(['email' => 'kept@example.com']);
+    $member = Member::query()->create(['email' => 'member@example.com']);
+
+    $date = $delivered->toIso8601String();
+    $rows = [
+        ['email' => 'newer@example.com', 'last_delivered_at' => $date],
+        ['email' => 'older@example.com', 'last_delivered_at' => $date],
+        ['email' => 'kept@example.com', 'last_delivered_at' => $date],
+        ['email' => 'member@example.com', 'last_delivered_at' => $date],
+        ['email' => 'new@example.com', 'last_delivered_at' => $date],
+        ['email' => 'future@example.com', 'last_delivered_at' => now()->addDay()->toIso8601String()],
+    ];
+
+    $dry = import($rows, $list, dryRun: true);
+    $result = import($rows, $list);
+    $proof = fn (string $email): array => [Subscriber::findByEmail($email)?->proven_at?->toIso8601String(), Subscriber::findByEmail($email)?->proven_by];
+
+    expect(importCounts($dry))->toBe(importCounts($result))
+        ->and($proof('newer@example.com'))->toBe([now()->subMonth()->toIso8601String(), 'delivered'])
+        ->and($proof('older@example.com'))->toBe([$date, 'import'])
+        ->and($proof('kept@example.com'))->toBe([null, null])
+        ->and([Subscriber::findFor($member)?->proven_at?->toIso8601String(), Subscriber::findFor($member)?->proven_by])->toBe([$date, 'import'])
+        ->and($proof('new@example.com'))->toBe([$date, 'import'])
+        ->and(Subscriber::findByEmail('new@example.com')?->first_mailed_at)->toBeNull()
+        ->and(Subscriber::findByEmail('future@example.com'))->toBeNull()
+        ->and($result->problems)->toContain('Row 6: The contact\'s last_delivered_at can\'t be imported: it is in the future.');
+})->with('databases');
+
+it('leaves an imported delivery out before the 1.1 migration ran', function (): void {
+    withoutAddressStub();
+    $list = CampaignList::factory()->create();
+
+    $result = import([['email' => 'new@example.com', 'last_delivered_at' => now()->subDay()->toIso8601String()]], $list);
+
+    expect($result->problems)->toBe([])
+        ->and(Subscriber::query()->count())->toBe(1);
+});
 
 it('never leaves a person sunset by an imported first email once they confirm or subscribe themselves', function (): void {
     $this->freezeSecond();

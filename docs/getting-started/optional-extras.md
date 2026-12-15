@@ -13,6 +13,7 @@ Everything here is off until you set it up, and skipping any of it breaks nothin
 | [Gmail's spam rate](#gmails-spam-rate) | the sending domain's Gmail spam rate and Google's sender checks, before and after every start | Gmail's spam reports stay unseen, since Gmail sends them to nobody |
 | [The alert address](#the-alert-address) | an email when a campaign pauses itself, gets its first spam report, or its queue stalls | nobody is told; agents still see each in the campaign's status |
 | [A sunset by ignored emails](#a-sunset-by-ignored-emails) | people who never read stop getting campaigns after a few, instead of after a year | only the 12 months stop them |
+| [Proof from your other mail](#proof-from-your-other-mail) | addresses your app's sign-in links and receipts reached count as proven | only campaign mail proves an address |
 | [Faster domain lookups](#faster-domain-lookups) | the address checks' first run on a large list takes minutes instead of an hour | the server's own resolver answers one name at a time |
 | [The spam score check](#the-spam-score-check) | a SpamAssassin score among the pre-send checks | the other checks still run |
 | [Sign-in for chat apps](#sign-in-for-chat-apps) | claude.ai, ChatGPT, Claude's desktop app and Claude Code connect as a signed-in person | only clients that send a token's header connect |
@@ -53,6 +54,10 @@ An agent can set or change it with `update_settings` instead of the env value, a
 ```
 
 A silent person, someone with no open, click or activity in your app for a year, then stops getting campaigns once they've ignored three. It's off by default because turning it on takes people out of your next campaign: run `preview_audience` before and after to see how many. An agent can also set it with `update_settings`, with no deploy. [Engagement and the Sunset](../lists-and-subscribers/engagement.md#counting-ignored-emails) says what counts as ignored.
+
+## Proof from your other mail
+
+Your app's own mail reaches people campaigns haven't yet. Set `CAMPAIGNS_EVIDENCE_DOMAINS` to the domains it goes out through, as your sending service knows them (`mg.example.com`, comma-separated), then on the server run `php artisan campaigns:read-deliveries`, a dry run, and again with `--force` once its numbers look right. From then on it reads each domain daily and [proves the addresses](../lists-and-subscribers/address-checks.md#proof-that-mail-arrived) that mail reached. It needs a driver that reads its service's logs, Mailgun's with its [reading key](#mailguns-reading-key); Amazon SES and SMTP keep no logs it can read. If the app's other mail goes through another region or account than the campaigns, the campaigns' key can't read it.
 
 ## Faster domain lookups
 

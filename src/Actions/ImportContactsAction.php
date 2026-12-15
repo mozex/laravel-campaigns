@@ -14,6 +14,7 @@ use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Enums\ConsentBasis;
 use Mozex\Campaigns\Enums\ImportChange;
 use Mozex\Campaigns\Enums\ListKind;
+use Mozex\Campaigns\Enums\ProofSource;
 use Mozex\Campaigns\Imports\ImportedContact;
 use Mozex\Campaigns\Imports\ImportResult;
 use Mozex\Campaigns\Imports\RolledBackRow;
@@ -24,6 +25,7 @@ use Mozex\Campaigns\Support\DatabaseErrors;
 use Mozex\Campaigns\Support\EmailAddress;
 use Mozex\Campaigns\Support\Engagement;
 use Mozex\Campaigns\Support\Rows;
+use Mozex\Campaigns\Support\Stubs;
 use Mozex\Campaigns\Support\SubscriberDetails;
 use PDOException;
 
@@ -305,6 +307,10 @@ class ImportContactsAction
 
         if ($subscriber->wasRecentlyCreated) {
             $changes[] = ImportChange::Created;
+
+            if ($list !== null) {
+                $this->delivered($subscriber, $address, $dates);
+            }
         } elseif ($keptOnly) {
             $changes[] = ImportChange::KeptSuppressed;
         } elseif ($this->addTo($subscriber, $contact, $dates, withDetails: $list !== null)) {
@@ -438,6 +444,8 @@ class ImportContactsAction
                 ->update([$column => $date, 'updated_at' => now()]) > 0 || $changed;
         }
 
+        $changed = $this->delivered($subscriber, $subscriber->email, $dates) || $changed;
+
         // The other service's first email only moves the date earlier, for a
         // subscriber linked to an app record too: the sunset then counts that
         // history, and the app's own first email, if earlier, stays.
@@ -474,6 +482,29 @@ class ImportContactsAction
     }
 
     /**
+     * The other service's last delivery proves the address, its own update
+     * only ever moving the proof later, and only while the row holds the
+     * address the import read: written once the 1.1 migration ran, and
+     * never as the first email, whose date it isn't.
+     *
+     * @param  array<string, ?CarbonInterface>  $dates
+     */
+    protected function delivered(Subscriber $subscriber, string $address, array $dates): bool
+    {
+        $at = $dates['last_delivered_at'] ?? null;
+
+        if ($at === null || ! Stubs::ran('1.1')) {
+            return false;
+        }
+
+        return Subscriber::query()
+            ->whereKey($subscriber->id)
+            ->where('email', $address)
+            ->where(fn (Builder $query): Builder => $query->whereNull('proven_at')->orWhere('proven_at', '<', $at))
+            ->update(['proven_at' => $at, 'proven_by' => ProofSource::Import->value, 'updated_at' => now()]) > 0;
+    }
+
+    /**
      * The address is kept only so it is never mailed: blocked or opted out,
      * linked to no app record and on no list. A person who left is such a
      * row (ForgetSubscriberAction), and so is a block or opt-out brought in
@@ -492,6 +523,9 @@ class ImportContactsAction
      */
     protected function newDetails(ImportedContact $contact, array $dates): array
     {
+        // The last delivery is proof, written on its own (delivered()).
+        unset($dates['last_delivered_at']);
+
         return [
             ...$this->details($contact),
             ...$dates,
@@ -539,6 +573,7 @@ class ImportContactsAction
             'last_clicked_at' => $contact->lastClickedAt,
             'last_active_at' => $contact->lastActiveAt,
             'first_mailed_at' => $contact->firstMailedAt,
+            'last_delivered_at' => $contact->lastDeliveredAt,
         ];
 
         foreach ($dates as $field => $date) {

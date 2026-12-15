@@ -25,7 +25,7 @@ Each address has a verdict, worked out from what the checks found whenever somet
 
 | Verdict | What it means |
 |---|---|
-| `proven` | mail reached it lately: a delivery, a person's open or click, or a confirmed double opt-in |
+| `proven` | mail reached it lately: a delivery of a campaign or of your app's own mail, a person's open or click, a confirmed double opt-in, or your app's own proof |
 | `likely` | your app knows a real person is behind it |
 | `unknown` | checked, with nothing for or against it |
 | `risky` | something about the address or its domain often goes with bounces, though most such people are real |
@@ -37,6 +37,14 @@ A wrong "undeliverable" would cost you a real reader, so only definite answers c
 ## Proof that mail arrived
 
 Every campaign email adds evidence. A delivery your sending service reports, an open or click by a person, and a confirmed double opt-in each prove the address on the subscriber's own row. Machines prove nothing: a scanner may be opening a returned copy of an email that bounced. The first check also reads the deliveries, opens and clicks already recorded for each address, so with a driver that reads deliveries back, a list that has been mailed starts out mostly proven. With one that reads nothing back (plain SMTP), only opens and clicks prove an address.
+
+Your app adds evidence of its own in three ways:
+
+- **Its other mail.** Sign-in links, receipts and password resets reach far more people than campaigns. Name the domains it goes out through in `CAMPAIGNS_EVIDENCE_DOMAINS` and `campaigns:read-deliveries` reads their deliveries from the sending service's logs every day, once you've run it yourself ([Commands](../reference/commands.md#reading-your-apps-other-mail)). It needs a driver that reads its logs: Mailgun's, with its reading key. Only a hard bounce counts against an address there, since a soft one may be the service refusing the sender.
+- **Its records.** A list source that knows an address was confirmed, or that a real person is behind a record, says so ([What your app knows about an address](./dynamic-lists.md#what-your-app-knows-about-an-address)). The package's `AccountList` gives a confirmed account's confirmation date.
+- **An import's** `last_delivered_at`, when another service last delivered to the address ([Imports](./imports.md#when-the-old-service-last-reached-someone)).
+
+`get_subscriber`'s `proven_by` says which: `delivered`, `opened`, `clicked` or `confirmed` for campaign mail, `app_mail`, `app_record` or `import` for the rest.
 
 Proof lasts as long as the provider keeps a mailbox nobody signs in to: 24 months on Gmail, 12 elsewhere (`campaigns.addresses.proof_months`). It outweighs a spelling rule, so an old Gmail name shorter than today's minimum isn't undeliverable once mail reached it, but never a dead domain. A bounce or a full mailbox after the last proof makes the address `risky` until mail gets through again.
 

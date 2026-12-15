@@ -111,7 +111,7 @@ it('lists only the abilities a driver\'s settings turn on, and says in the overv
 
     config()->set('campaigns.drivers.mailgun.api_key', 'key-reader');
 
-    expect(DriverManager::abilities(app(DriverManager::class)->active()))->toBe(['webhooks', 'events', 'suppressions', 'metrics', 'usage']);
+    expect(DriverManager::abilities(app(DriverManager::class)->active()))->toBe(['webhooks', 'events', 'suppressions', 'metrics', 'usage', 'deliveries']);
 });
 
 it('reads the usage as soon as the key is set, never keeping the answer that it isn\'t', function (): void {

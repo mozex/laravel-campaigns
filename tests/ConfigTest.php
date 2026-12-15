@@ -90,7 +90,7 @@ it('schedules the pump, the reconciler, pruning and the address checks without o
     config()->set('campaigns.cache_store', 'array');
     $events = $scheduled();
 
-    expect($events)->toHaveKeys(['pump', 'reconcile', 'prune', 'check-addresses', 'check-addresses --requested', 'refresh-throwaway-domains'])->toHaveCount(6)
+    expect($events)->toHaveKeys(['pump', 'reconcile', 'prune', 'check-addresses', 'check-addresses --requested', 'refresh-throwaway-domains', 'read-deliveries'])->toHaveCount(7)
         ->and($events['pump'])
         ->expression->toBe('* * * * *')
         ->withoutOverlapping->toBeTrue()
@@ -122,6 +122,13 @@ it('schedules the pump, the reconciler, pruning and the address checks without o
         ->command->toContain('--force')
         ->expression->toBe('0 0 * * 0')
         ->withoutOverlapping->toBeTrue()
+        ->runInBackground->toBeTrue()
+        // Past its own run's time limit, and only for domains a person read.
+        ->and($events['read-deliveries'])
+        ->command->toContain('--force --scheduled')
+        ->expression->toBe('0 0 * * *')
+        ->withoutOverlapping->toBeTrue()
+        ->expiresAt->toBe(30)
         ->runInBackground->toBeTrue();
 
     foreach ($events as $event) {

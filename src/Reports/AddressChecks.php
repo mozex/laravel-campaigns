@@ -5,11 +5,15 @@ declare(strict_types=1);
 namespace Mozex\Campaigns\Reports;
 
 use Illuminate\Database\Eloquent\Builder;
+use Mozex\Campaigns\Actions\ReadDeliveriesAction;
 use Mozex\Campaigns\CampaignsException;
+use Mozex\Campaigns\Contracts\Drivers\ReadsDeliveries;
 use Mozex\Campaigns\Enums\AddressRunStatus;
 use Mozex\Campaigns\Models\AddressRun;
+use Mozex\Campaigns\Models\DeliveryRead;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Subscriber;
+use Mozex\Campaigns\Sending\Drivers\DriverManager;
 use Mozex\Campaigns\Support\Docs;
 use Mozex\Campaigns\Support\ShownText;
 use Mozex\Campaigns\Support\Stubs;
@@ -96,5 +100,57 @@ class AddressChecks
         return $last?->canary_failed === true
             ? 'The last address check stopped looking domains up: the server\'s resolver didn\'t find the mail servers of campaigns.addresses.canary, so it can\'t be trusted. php artisan campaigns:check --network shows what it answers.'.Docs::see(Docs::ADDRESSES)
             : null;
+    }
+
+    /**
+     * What the deliveries read would add, or why it doesn't run, once the
+     * 1.1 migration ran: evidence domains unset while the active driver can
+     * read the app's other mail, set while it can't, or set while a domain
+     * waits for its first run by hand. Null otherwise, a driver that could
+     * never read it included, since then nothing can be added.
+     */
+    public static function evidenceNote(): ?string
+    {
+        if (! Stubs::ran('1.1')) {
+            return null;
+        }
+
+        $drivers = app(DriverManager::class);
+        $name = $drivers->getDefaultDriver();
+
+        // A driver that can't be built has the overview's note already.
+        try {
+            $driver = $drivers->active();
+        } catch (CampaignsException) {
+            return null;
+        }
+
+        try {
+            $domains = ReadDeliveriesAction::domains();
+        } catch (CampaignsException $exception) {
+            return $exception->getMessage();
+        }
+
+        $reads = DriverManager::ability($driver, ReadsDeliveries::class) !== null;
+        $missing = DriverManager::missingSetup($driver, ReadsDeliveries::class);
+
+        if ($domains === []) {
+            return $reads || $missing !== null
+                ? 'Only campaign mail proves addresses: campaigns.addresses.evidence_domains (CAMPAIGNS_EVIDENCE_DOMAINS) names none of the domains the app\'s other mail goes out through. With them, campaigns:read-deliveries proves every address a sign-in link or receipt reached, so fewer people read as unknown.'.Docs::see(Docs::EXTRAS)
+                : null;
+        }
+
+        if ($reads) {
+            $started = DeliveryRead::query()->where('driver', $name)->whereIn('domain', $domains)->count();
+
+            return $started < count($domains)
+                ? 'The daily deliveries read waits for a first run by a person on the server for '.(count($domains) - $started).' of the evidence domains: php artisan campaigns:read-deliveries, a dry run, then again with --force once its numbers look right. It proves the addresses the app\'s other mail reached.'.Docs::see(Docs::ADDRESSES)
+                : null;
+        }
+
+        return CampaignsException::driverLacks($name, ($missing === null
+            ? 'can\'t read the app\'s other mail from its service\'s logs'
+            : 'doesn\'t read the app\'s other mail until '.$missing).', so campaigns.addresses.evidence_domains proves no address')->getMessage()
+            .Docs::see($drivers->page($name) ?? Docs::EXTRAS);
     }
 }

@@ -8,14 +8,14 @@ A check reads each address and looks up in DNS whether its domain takes mail. It
 
 Every address has one, worked out from what the checks found each time it is read:
 
-- `proven`: mail reached it lately (a delivery, a person's open or click, a confirmed sign-up): 24 months on Gmail, 12 elsewhere. It outweighs a spelling rule, never a dead domain.
+- `proven`: mail reached it lately (a campaign's or the app's own delivery, a person's open or click, a confirmed sign-up or address): 24 months on Gmail, 12 elsewhere. It outweighs a spelling rule, never a dead domain.
 - `likely`: the app knows a real person is behind it.
 - `unknown`: checked, with nothing for or against it.
 - `risky`: something about the address or its domain goes with bounces. Most risky addresses are still real people, so never treat one as a reason to remove or block someone.
 - `undeliverable`: no mail can reach it. No mailbox can have the address, or its domain takes no mail. A domain counts only once two lookups at least 20 hours apart agreed, or when nobody can register it.
 - `unchecked`: no check has read it.
 
-`get_subscriber` shows the evidence in `address`: `proven_at` and `proven_by`, the latest bounce about the mailbox (`failed_at`, `failure_status`), and `real_person_at`.
+`get_subscriber` shows the evidence in `address`: `proven_at` and `proven_by` (a campaign's `delivered`, `opened`, `clicked` or `confirmed`; the app's other mail, `app_mail`; the app's own records, `app_record`; an `import`), the latest bounce about the mailbox (`failed_at`, `failure_status`), and `real_person_at`.
 
 A verdict changes nothing about who a campaign mails: `preview_audience` counts these people like any others.
 

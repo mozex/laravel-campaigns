@@ -38,6 +38,9 @@ class Docs
 
     public const ADDRESSES = 'lists-and-subscribers/address-checks.md';
 
+    /** What is off until set up. */
+    public const EXTRAS = 'getting-started/optional-extras.md';
+
     /**
      * A page's address.
      */

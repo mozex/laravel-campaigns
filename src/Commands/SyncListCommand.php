@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Commands;
 
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
@@ -13,15 +16,20 @@ use Mozex\Campaigns\Actions\ForgetSubscriberAction;
 use Mozex\Campaigns\Actions\SyncRecordAction;
 use Mozex\Campaigns\Campaigns;
 use Mozex\Campaigns\CampaignsException;
+use Mozex\Campaigns\Contracts\Lists\KnowsAddressEvidence;
 use Mozex\Campaigns\Contracts\Lists\KnowsLastActivity;
+use Mozex\Campaigns\Contracts\Lists\KnowsRealPeople;
 use Mozex\Campaigns\Contracts\ListSource;
 use Mozex\Campaigns\DatabaseFailedException;
+use Mozex\Campaigns\Enums\ProofSource;
 use Mozex\Campaigns\Enums\SyncChange;
 use Mozex\Campaigns\Lists\SyncResult;
 use Mozex\Campaigns\Models\KeptConsent;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Support\DatabaseErrors;
+use Mozex\Campaigns\Support\EmailAddress;
 use Mozex\Campaigns\Support\MissingRecords;
+use Mozex\Campaigns\Support\Stubs;
 use PDOException;
 use Throwable;
 
@@ -35,9 +43,20 @@ class SyncListCommand extends Command
 
     protected $description = 'Bring a dynamic list in step with the app records behind it';
 
+    /**
+     * Records whose address the app's proof moved, and whose real person it
+     * newly showed, in this run.
+     */
+    protected int $proven = 0;
+
+    protected int $realPeople = 0;
+
     public function handle(Campaigns $campaigns, SyncRecordAction $sync, ForgetSubscriberAction $forget): int
     {
         $key = (string) $this->argument('list');
+        // The command object outlives a run when it is called again in one
+        // process (a test, a scheduler running in place).
+        $this->proven = $this->realPeople = 0;
 
         try {
             $source = $campaigns->listSource($key);
@@ -130,6 +149,8 @@ class SyncListCommand extends Command
             ['Kept sign-ups dropped: their record is gone', $dropped],
             ['Not synced (see below)', count($problems)],
             ['Opted out or blocked, so never mailed', $suppressed],
+            ['Addresses the app proved', $this->proven],
+            ['Shown to be real people', $this->realPeople],
         ]);
 
         foreach ($problems as $problem) {
@@ -206,8 +227,70 @@ class SyncListCommand extends Command
                 $campaigns->recordActivity($record, $at);
             }
 
+            $this->recordEvidence($source, $record);
+
             return $result;
         }, $dryRun);
+    }
+
+    /**
+     * What the app knows about the record's address (KnowsAddressEvidence)
+     * and person (KnowsRealPeople), each written only later than what the
+     * row holds, and only while the record's subscriber holds the address
+     * the source gives now: proof of an address it held before, or of one
+     * the list keeps while a change waits, says nothing about this one.
+     */
+    protected function recordEvidence(ListSource $source, Model $record): void
+    {
+        $provenAt = $source instanceof KnowsAddressEvidence ? static::moment($source->addressProvenAt($record)) : null;
+        $realAt = $source instanceof KnowsRealPeople ? static::moment($source->realPersonAt($record)) : null;
+
+        if (($provenAt === null && $realAt === null) || ! Stubs::ran('1.1')) {
+            return;
+        }
+
+        $email = EmailAddress::normalize($source->fields($record)['email'] ?? null);
+
+        if ($email === null) {
+            return;
+        }
+
+        // Read first: almost every record's evidence is already there, and on
+        // MySQL an update locks the row before its check, which would wait on
+        // a freeze holding it.
+        $held = Subscriber::query()->whereMorphedTo('subscribable', $record)->where('email', $email)->toBase()->first(['proven_at', 'real_person_at']);
+
+        if ($held === null) {
+            return;
+        }
+
+        $later = fn (string $column, CarbonInterface $at): bool => $held->{$column} === null || (string) $held->{$column} < $at->format('Y-m-d H:i:s');
+
+        $row = fn (string $column, CarbonInterface $at): Builder => Subscriber::query()
+            ->whereMorphedTo('subscribable', $record)
+            ->where('email', $email)
+            ->where(fn (Builder $query): Builder => $query->whereNull($column)->orWhere($column, '<', $at));
+
+        if ($provenAt !== null && $later('proven_at', $provenAt) && $row('proven_at', $provenAt)->update(['proven_at' => $provenAt, 'proven_by' => ProofSource::AppRecord->value, 'updated_at' => now()]) > 0) {
+            $this->proven++;
+        }
+
+        if ($realAt !== null && $later('real_person_at', $realAt) && $row('real_person_at', $realAt)->update(['real_person_at' => $realAt, 'updated_at' => now()]) > 0) {
+            $this->realPeople++;
+        }
+    }
+
+    /**
+     * A date a source gave, in the app's timezone as stored timestamps are,
+     * never ahead of now and never before stored dates can be.
+     */
+    protected static function moment(?CarbonInterface $at): ?CarbonInterface
+    {
+        if ($at === null || $at->lessThan(CarbonImmutable::create(1970, 1, 2, 0, 0, 0, 'UTC'))) {
+            return null;
+        }
+
+        return $at->greaterThan(now()) ? now() : $at->toImmutable()->setTimezone((string) config('app.timezone'));
     }
 
     /**

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mozex\Campaigns\Sending\Drivers;
 
 use Carbon\CarbonInterface;
+use Closure;
 use Generator;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Mail\Mailer as MailerContract;
@@ -16,6 +17,7 @@ use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Contracts\CampaignDriver;
 use Mozex\Campaigns\Contracts\Drivers\ChecksMailer;
 use Mozex\Campaigns\Contracts\Drivers\ChecksSetup;
+use Mozex\Campaigns\Contracts\Drivers\ReadsDeliveries;
 use Mozex\Campaigns\Contracts\Drivers\ReadsEvents;
 use Mozex\Campaigns\Contracts\Drivers\ReadsMetrics;
 use Mozex\Campaigns\Contracts\Drivers\ReadsSuppressions;
@@ -27,6 +29,7 @@ use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\SendFailure;
 use Mozex\Campaigns\Enums\SuppressionType;
 use Mozex\Campaigns\Mail\CampaignEmail;
+use Mozex\Campaigns\Sending\Delivery;
 use Mozex\Campaigns\Sending\DomainMetrics;
 use Mozex\Campaigns\Sending\Feedback;
 use Mozex\Campaigns\Sending\OutgoingMessage;
@@ -65,7 +68,7 @@ use Throwable;
  * Webhooks API (SetsUpWebhooks): listed with api_key, added with an Admin
  * or Developer key the person gives, which is never kept.
  */
-class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsEvents, ReadsMetrics, ReadsSuppressions, ReadsUsage, ReceivesWebhooks, SetsUpWebhooks
+class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsDeliveries, ReadsEvents, ReadsMetrics, ReadsSuppressions, ReadsUsage, ReceivesWebhooks, SetsUpWebhooks
 {
     use UsesCampaignsMailer;
 
@@ -157,7 +160,7 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsE
      * path and in a suppression list's next page's address= query, and the
      * API key on every request to either region's API.
      *
-     * @return array{webhook: array{body: list<string>}, outgoing: list<array{host: string, path?: string, query?: list<string>, headers?: list<string>}>}
+     * @return array{webhook: array{body: list<string>}, outgoing: list<array{host: string, path?: string, query?: list<string>, headers?: list<string>, body?: list<string>, response_body?: list<string>}>}
      */
     public static function sensitiveData(): array
     {
@@ -167,6 +170,9 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsE
             'webhook' => ['body' => ['signature', 'event-data']],
             'outgoing' => [
                 ['host' => $api, 'path' => '#^/v3/[^/]+/(?:bounces|complaints|unsubscribes)(?:/(?<secret>[^/]+))?/?$#i', 'query' => ['address']],
+                // The Logs API: one address's read names it in the filter,
+                // and every answer names each email's recipient.
+                ['host' => $api, 'path' => '#^/v1/analytics/logs/?$#i', 'body' => ['filter'], 'response_body' => ['items']],
                 ['host' => $api, 'headers' => ['Authorization']],
             ],
         ];
@@ -450,6 +456,29 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsE
     }
 
     /**
+     * The Logs API's delivered and failed events of every email sent
+     * through the domain, campaigns' or not. One sent in test mode never
+     * left Mailgun, so it proves nothing (a staging app may send through the
+     * same domain so).
+     */
+    public function deliveriesBetween(string $domain, CarbonInterface $from, CarbonInterface $to, #[SensitiveParameter] ?string $recipient = null): iterable
+    {
+        $domain = $this->mailgunDomain($domain);
+        $filter = [['attribute' => 'domain', 'comparator' => '=', 'values' => [['label' => $domain, 'value' => $domain]]]];
+
+        if ($recipient !== null) {
+            $filter[] = ['attribute' => 'recipient', 'comparator' => '=', 'values' => [['label' => $recipient, 'value' => $recipient]]];
+        }
+
+        return $this->logs($filter, $from, $to, types: ['delivered', 'failed'], map: fn (array $item): ?Delivery => $this->delivery($item));
+    }
+
+    public function deliveryDays(): int
+    {
+        return $this->logDays();
+    }
+
+    /**
      * Mailgun's bounce, complaint and unsubscribe lists for the domain, each
      * read in pages of 1,000 to its end (an empty page).
      */
@@ -729,11 +758,17 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsE
      * when it stopped at the page limit with pages left.
      *
      * @param  list<array<string, mixed>>  $filter
+     *
+     * @template TItem of object
+     *
      * @param  ?list<string>  $types  the event types asked for; null for every one the package reads
-     * @return Generator<int, Feedback, mixed, bool>
+     * @param  ?Closure(array<mixed>): ?TItem  $map  what each item is read as; null for a Feedback
+     * @return Generator<int, ($map is null ? Feedback : TItem), mixed, bool>
      */
-    protected function logs(array $filter, CarbonInterface $from, CarbonInterface $to, int $pages = PHP_INT_MAX, ?array $types = null): Generator
+    protected function logs(array $filter, CarbonInterface $from, CarbonInterface $to, int $pages = PHP_INT_MAX, ?array $types = null, ?Closure $map = null): Generator
     {
+        $map ??= fn (array $item): ?Feedback => $this->feedback($item, null);
+
         // A minute inside the retention, so a start at its edge is never
         // refused as too old.
         $oldest = now()->subDays($this->logDays())->addMinute();
@@ -762,10 +797,10 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsE
             $items = is_array($json['items'] ?? null) ? $json['items'] : [];
 
             foreach ($items as $item) {
-                $feedback = is_array($item) ? $this->feedback($item, null) : null;
+                $read = is_array($item) ? $map($item) : null;
 
-                if ($feedback !== null) {
-                    yield $feedback;
+                if ($read !== null) {
+                    yield $read;
                 }
             }
 
@@ -1246,8 +1281,60 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsE
                 'is-routed' => is_bool($flags['is-routed'] ?? null) ? $flags['is-routed'] : null,
             ], fn (mixed $value): bool => $value !== null && $value !== []),
             enhancedStatus: $failure === null ? null : $enhanced,
-            noMail: $failure?->isFinal() === true && ($code === static::NO_MX || in_array($enhanced, Feedback::NO_MAIL_STATUSES, true)),
+            noMail: $failure?->isFinal() === true && static::saysNoMail($code, $enhanced),
         );
+    }
+
+    /**
+     * A Logs API item of the app's other mail as a delivery or a failure:
+     * null for any other event, one without a recipient or time, one sent in
+     * test mode, and the package's own campaign and test emails, which their
+     * own events settle (a domain may send both).
+     *
+     * @param  array<mixed>  $item
+     */
+    protected function delivery(array $item): ?Delivery
+    {
+        $name = $item['event'] ?? null;
+        $recipient = $this->string($item['recipient'] ?? null, 512);
+        $occurredAt = $this->time($item['timestamp'] ?? null, $item['@timestamp'] ?? null);
+        $flags = is_array($item['flags'] ?? null) ? $item['flags'] : [];
+
+        $variables = $item['user-variables'] ?? [];
+        $variables = is_string($variables) ? json_decode($variables, true) : $variables;
+        $ours = is_array($variables) && (isset($variables[OutgoingMessage::MESSAGE_KEY]) || isset($variables[OutgoingMessage::TEST_KEY]));
+
+        if (! in_array($name, ['delivered', 'failed'], true) || $recipient === null || $occurredAt === null || ($flags['is-test-mode'] ?? false) === true || $ours) {
+            return null;
+        }
+
+        if ($name === 'delivered') {
+            return new Delivery($recipient, true, $occurredAt);
+        }
+
+        $status = is_array($item['delivery-status'] ?? null) ? $item['delivery-status'] : [];
+        $code = is_numeric($status['code'] ?? null) ? (int) $status['code'] : null;
+        $failure = $this->deliveryFailure($this->string($item['severity'] ?? null), $this->string($item['reason'] ?? null), $code, $this->string($status['bounce-type'] ?? null));
+        $enhanced = $this->string($status['enhanced-code'] ?? null, 16);
+
+        return new Delivery(
+            recipient: $recipient,
+            delivered: false,
+            occurredAt: $occurredAt,
+            final: $failure->isFinal(),
+            failure: $failure,
+            code: $code,
+            enhancedStatus: $enhanced,
+            noMail: $failure->isFinal() && static::saysNoMail($code, $enhanced),
+        );
+    }
+
+    /**
+     * Whether a failure's code says the recipient's domain takes no mail.
+     */
+    protected static function saysNoMail(?int $code, ?string $enhanced): bool
+    {
+        return $code === static::NO_MX || in_array($enhanced, Feedback::NO_MAIL_STATUSES, true);
     }
 
     /**

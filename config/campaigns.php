@@ -439,6 +439,13 @@ return [
      * an open, a click, a confirmed sign-up) proves it, by the mailbox
      * provider its domain's name says: providers close mailboxes nobody
      * signs in to, Google after two years, the others after one.
+     *
+     * "evidence_domains" are the domains your app's other mail (sign-in
+     * links, receipts, password resets) goes out through, as your sending
+     * service knows them (CAMPAIGNS_EVIDENCE_DOMAINS, comma-separated):
+     * campaigns:read-deliveries reads that mail's deliveries from the
+     * service's logs (daily, once you have run it yourself for each) and
+     * proves the addresses it reached. Empty, only campaign mail does.
      */
     'addresses' => [
         'checks' => [
@@ -473,6 +480,10 @@ return [
             'apple' => 12,
             'other' => 12,
         ],
+        'evidence_domains' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('CAMPAIGNS_EVIDENCE_DOMAINS', '')),
+        ))),
     ],
 
     /*

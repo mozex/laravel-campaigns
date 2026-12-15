@@ -20,6 +20,7 @@ use Mozex\Campaigns\Enums\DeliveryFailure;
 use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\SendFailure;
 use Mozex\Campaigns\Enums\SuppressionType;
+use Mozex\Campaigns\Sending\Delivery;
 use Mozex\Campaigns\Sending\Drivers\MailgunDriver;
 use Mozex\Campaigns\Sending\OutgoingMessage;
 use Mozex\Campaigns\Sending\Suppression;
@@ -415,6 +416,43 @@ describe('reading Mailgun\'s logs and suppressions', function (): void {
         expect(iterator_to_array($provider->eventsBetween('news.example.com', now(), now()->subMinute())))->toBe([])
             ->and($posted)->toHaveCount(2)
             ->and($provider->logDays())->toBe(30);
+    });
+
+    it('reads the app\'s other mail as deliveries with their recipient, one address\'s alone when asked, leaving out test mode and the package\'s own emails', function (): void {
+        $this->freezeTime();
+        $posted = [];
+
+        Http::fake(function (ClientRequest $request) use (&$posted): PromiseInterface {
+            $posted[] = $request->data();
+
+            return Http::response(mailgunLogs([
+                mailgunLogItem('delivered', ['recipient' => 'Reader@Example.org']),
+                mailgunLogItem('permanent-failure', ['recipient' => 'gone@example.org', 'delivery-status' => ['code' => 550, 'bounce-type' => 'hard', 'enhanced-code' => '5.1.1']]),
+                mailgunLogItem('permanent-failure', ['recipient' => 'nomx@example.org', 'delivery-status' => ['code' => 498, 'enhanced-code' => '']]),
+                mailgunLogItem('temporary-failure', ['recipient' => 'later@example.org']),
+                mailgunLogItem('delivered', ['recipient' => 'staging@example.org', 'flags' => ['is-test-mode' => true]]),
+                mailgunLogItem('delivered', ['recipient' => 'campaign@example.org', 'user-variables' => ['campaign-message' => (string) Str::uuid()]]),
+                mailgunLogItem('delivered', ['recipient' => 'test@example.org', 'user-variables' => ['campaign-test' => (string) Str::uuid()]]),
+                mailgunLogItem('delivered', ['recipient' => '']),
+            ]));
+        });
+
+        $provider = app(MailgunDriver::class);
+        $read = iterator_to_array($provider->deliveriesBetween('mg.example.com', now()->subDays(30), now()), false);
+
+        iterator_to_array($provider->deliveriesBetween('mg.example.com', now()->subDay(), now(), 'reader@example.org'), false);
+
+        expect(array_map(fn (Delivery $delivery): array => [$delivery->recipient, $delivery->delivered, $delivery->final, $delivery->failure, $delivery->enhancedStatus, $delivery->noMail], $read))->toBe([
+            ['Reader@Example.org', true, true, null, null, false],
+            ['gone@example.org', false, true, DeliveryFailure::HardBounce, '5.1.1', false],
+            ['nomx@example.org', false, true, DeliveryFailure::HardBounce, null, true],
+            ['later@example.org', false, false, DeliveryFailure::Deferred, null, false],
+        ])
+            ->and($posted[0]['events'])->toBe(['delivered', 'failed'])
+            ->and($posted[0]['start'])->toBe(now()->subDays(5)->addMinute()->utc()->toRfc2822String())
+            ->and($posted[0]['filter'])->toBe(['AND' => [['attribute' => 'domain', 'comparator' => '=', 'values' => [['label' => 'mg.example.com', 'value' => 'mg.example.com']]]]])
+            ->and($posted[1]['filter']['AND'][1])->toBe(['attribute' => 'recipient', 'comparator' => '=', 'values' => [['label' => 'reader@example.org', 'value' => 'reader@example.org']]])
+            ->and($provider->deliveryDays())->toBe(5);
     });
 
     it('reads a log item as the webhook\'s event: its ISO time, its variables as a string, and drops an open or a click', function (): void {

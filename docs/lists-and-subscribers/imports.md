@@ -11,7 +11,7 @@ Moving from another email service means bringing its contacts, opt-outs, blocks 
 php artisan campaigns:import storage/app/old-service.csv --list=newsletter --create-list="Newsletter" --source=old-service
 ```
 
-The file's first line names its columns: `email` (required), `name`, `first_name`, `locale`, `timezone`, `country`, `last_opened_at`, `last_clicked_at`, `last_active_at`, `first_mailed_at`, `opted_out` (`yes`, `no`, `true`, `false`, `1` or `0`), `blocked` (`hard_bounce`, `complaint` or another block reason), `custom_fields.<name>` for a custom field and `meta.<name>` for a value kept on the consent records. Values are separated by commas, semicolons or tabs, and the file is UTF-8. It's the same format agents upload, without their 2,000-row limit: the command reads the file one row at a time.
+The file's first line names its columns: `email` (required), `name`, `first_name`, `locale`, `timezone`, `country`, `last_opened_at`, `last_clicked_at`, `last_active_at`, `first_mailed_at`, `last_delivered_at`, `opted_out` (`yes`, `no`, `true`, `false`, `1` or `0`), `blocked` (`hard_bounce`, `complaint` or another block reason), `custom_fields.<name>` for a custom field and `meta.<name>` for a value kept on the consent records. Values are separated by commas, semicolons or tabs, and the file is UTF-8. It's the same format agents upload, without their 2,000-row limit: the command reads the file one row at a time.
 
 - Without `--force` it's a dry run: each row is imported and rolled back, so the counts are the real run's.
 - The whole file is checked before anything is written. A header it can't read, text that isn't UTF-8, or a row with more values than the header has columns refuses the file, naming rows by number.
@@ -92,13 +92,17 @@ Give `firstMailedAt` (`first_mailed_at` in a row or a CSV) when the export says 
 
 A contact on a static list who's sunset this way gets no more campaigns, so they can't open one to come back: only `Campaigns::recordActivity()`, the person's own sign-up or double opt-in confirmation, or a later import with a newer engagement date brings them back. Your own records come back the next time the app records their activity.
 
+### When the old service last reached someone
+
+Give `lastDeliveredAt` (`last_delivered_at`) when the export says when the old service last delivered to an address. It proves the address takes mail, as a campaign's delivery does, for the [address checks](./address-checks.md#proof-that-mail-arrived): only ever moving later, never onto a row kept only for its opt-out or block, and never as the first email's date. It's written once the `1.1` migration has run, and left out before.
+
 ## What an import never does
 
 An import never undoes what your app knows:
 
 - It never clears an opt-out or a block, and never changes a list subscription that exists. Only the person can opt back in.
 - It gives a subscriber linked to one of your records no details: the list source owns them, and its next sync would put them back. Other subscribers get only the details and custom fields they lack.
-- Engagement dates only move forward, and `first_mailed_at` only earlier.
+- Engagement dates and `last_delivered_at` only move forward, and `first_mailed_at` only earlier.
 - An address kept only so it's never mailed (blocked or opted out, on no list) gains nothing but the import's own block or opt-out.
 
 Each row is its own transaction, unless you run the import inside one of yours (see above). A row that fails is a problem in the result, and the rest go on. A row whose opt-out or block can be read still keeps it when another of its values fails (a date in a format nobody can read, say): the address is recorded with that alone, with no details and on no list. Values are checked before anything is written (an engagement date before 1970 or in the future, text that isn't UTF-8), because a database error's message would carry the row's address.

@@ -10,7 +10,9 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Mozex\Campaigns\Actions\SubscribeAction;
 use Mozex\Campaigns\Concerns\HasCampaignSubscriber;
+use Mozex\Campaigns\Contracts\Lists\KnowsAddressEvidence;
 use Mozex\Campaigns\Contracts\Lists\KnowsLastActivity;
+use Mozex\Campaigns\Contracts\Lists\KnowsRealPeople;
 use Mozex\Campaigns\Contracts\Lists\LeavesStaticLists;
 use Mozex\Campaigns\Enums\ConsentAction;
 use Mozex\Campaigns\Enums\ConsentBasis;
@@ -45,6 +47,33 @@ class MembersWithLastSignIn extends MemberList implements KnowsLastActivity
         $value = $record->getAttribute('country');
 
         return $value === null ? null : Carbon::parse('2026-0'.$value.'-01 12:00:00', 'UTC');
+    }
+}
+
+/**
+ * Members whose app proves their address and knows them as real people by
+ * dates kept in its email_verified_at and banned_at columns, as stand-ins
+ * for a confirmation and an order.
+ */
+class MembersWithEvidence extends MemberList implements KnowsAddressEvidence, KnowsRealPeople
+{
+    public function isEligible(Model $record): bool
+    {
+        return true;
+    }
+
+    public function addressProvenAt(Model $record): ?CarbonInterface
+    {
+        $value = $record->getAttribute('email_verified_at');
+
+        return $value === null ? null : Carbon::parse($value);
+    }
+
+    public function realPersonAt(Model $record): ?CarbonInterface
+    {
+        $value = $record->getAttribute('banned_at');
+
+        return $value === null ? null : Carbon::parse($value);
     }
 }
 
@@ -164,4 +193,47 @@ it('records the last activity a source knows during the sync alone, rolled back 
         ->and($afterDryRun)->toBeNull()
         ->and(Subscriber::findFor($member)?->last_active_at?->toDateTimeString())->toBe('2026-05-01 12:00:00')
         ->and(Subscriber::findFor($silent)?->last_active_at)->toBeNull();
+});
+
+it('records the app\'s proof of an address and its real person on the record\'s row, only ever later, counted in a dry run alike', function (string $driver): void {
+    useDatabase($driver);
+    config()->set('campaigns.list_sources', ['members' => MembersWithEvidence::class]);
+    $this->travelTo(Carbon::parse('2026-03-10 12:00:00', 'UTC'));
+    $member = Member::query()->create(['email' => 'Jane@Example.com', 'email_verified_at' => now()->subDays(3), 'banned_at' => now()->subDays(2)]);
+    $proven = Member::query()->create(['email' => 'proven@example.com', 'email_verified_at' => now()->subDays(3)]);
+    Subscriber::findFor($proven)?->forceFill(['proven_at' => now()->subDay(), 'proven_by' => 'delivered'])->save();
+    // A date ahead of now is now.
+    $ahead = Member::query()->create(['email' => 'ahead@example.com', 'banned_at' => now()->addYear()]);
+
+    Artisan::call('campaigns:sync-list', ['list' => 'members']);
+    $dry = Artisan::output();
+    $untouched = Subscriber::query()->whereNotNull('real_person_at')->count();
+
+    Artisan::call('campaigns:sync-list', ['list' => 'members', '--force' => true]);
+    $run = Artisan::output();
+    $subscriber = Subscriber::findFor($member);
+
+    // Older dates move nothing back.
+    $member->forceFill(['email_verified_at' => now()->subDays(9), 'banned_at' => now()->subDays(9)])->saveQuietly();
+    Artisan::call('campaigns:sync-list', ['list' => 'members', '--force' => true]);
+
+    expect($untouched)->toBe(0)
+        ->and($dry)->toMatch('/Addresses the app proved\s*\|\s*1\s/')
+        ->and($dry)->toMatch('/Shown to be real people\s*\|\s*2\s/')
+        ->and($run)->toMatch('/Addresses the app proved\s*\|\s*1\s/')
+        ->and($run)->toMatch('/Shown to be real people\s*\|\s*2\s/')
+        ->and([$subscriber?->proven_at?->toIso8601String(), $subscriber?->proven_by])->toBe([now()->subDays(3)->toIso8601String(), 'app_record'])
+        ->and($subscriber?->real_person_at?->toIso8601String())->toBe(now()->subDays(2)->toIso8601String())
+        ->and(Subscriber::findFor($member)?->real_person_at?->toIso8601String())->toBe(now()->subDays(2)->toIso8601String())
+        ->and(Subscriber::findFor($proven)?->proven_by)->toBe('delivered')
+        ->and(Subscriber::findFor($ahead)?->real_person_at?->toIso8601String())->toBe(now()->toIso8601String());
+})->with('databases');
+
+it('records no evidence before the 1.1 migration ran', function (): void {
+    config()->set('campaigns.list_sources', ['members' => MembersWithEvidence::class]);
+    withoutAddressStub();
+    Member::query()->create(['email' => 'jane@example.com', 'email_verified_at' => now()->subDay(), 'banned_at' => now()->subDay()]);
+
+    expect(Artisan::call('campaigns:sync-list', ['list' => 'members', '--force' => true]))->toBe(0)
+        ->and(Artisan::output())->toMatch('/Addresses the app proved\s*\|\s*0\s/');
 });

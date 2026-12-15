@@ -20,4 +20,13 @@ enum ProofSource: string
 
     /** The double opt-in email to it was confirmed. */
     case Confirmed = 'confirmed';
+
+    /** The app's other mail (a sign-in link, a receipt) was delivered to it (campaigns:read-deliveries). */
+    case AppMail = 'app_mail';
+
+    /** The app's record showed it (a confirmed address, a used password reset), through its list source. */
+    case AppRecord = 'app_record';
+
+    /** An import said another service delivered to it. */
+    case Import = 'import';
 }

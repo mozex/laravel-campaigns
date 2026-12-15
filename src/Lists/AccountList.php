@@ -4,13 +4,17 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Lists;
 
+use Carbon\CarbonInterface;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Contracts\Translation\HasLocalePreference;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Date;
 use Mozex\Campaigns\CampaignsException;
+use Mozex\Campaigns\Contracts\Lists\KnowsAddressEvidence;
 use Mozex\Campaigns\Contracts\ListSource;
 use Mozex\Campaigns\Models\Subscriber;
+use Throwable;
 
 /**
  * The app's accounts as a dynamic list, ready to register as it is or to
@@ -34,11 +38,14 @@ use Mozex\Campaigns\Models\Subscriber;
  * address) or holds an address. The language is preferredLocale() when the
  * model implements HasLocalePreference.
  *
+ * A confirmed address is proof it takes mail: campaigns:sync-list records
+ * when it was confirmed (email_verified_at, when the row holds it).
+ *
  * Extend it for a rule of the app's own (a ban, a test account) by
  * overriding isEligible() and calling the parent, or fields() for more
  * details.
  */
-class AccountList implements ListSource
+class AccountList implements KnowsAddressEvidence, ListSource
 {
     public function name(): string
     {
@@ -89,6 +96,63 @@ class AccountList implements ListSource
         }
 
         return $fields;
+    }
+
+    /**
+     * When the address was confirmed (email_verified_at, when the row holds
+     * a date there), or the later of that and otherProofAt(). Only while
+     * the record's address is confirmed: while a changed one waits, the list
+     * keeps the old, which no proof of the new one is about.
+     */
+    public function addressProvenAt(Model $record): ?CarbonInterface
+    {
+        try {
+            $confirmed = ! $record instanceof MustVerifyEmail || $record->hasVerifiedEmail();
+        } catch (Throwable) {
+            return null;
+        }
+
+        if (! $confirmed) {
+            return null;
+        }
+
+        $verifiedAt = $record instanceof MustVerifyEmail && array_key_exists('email_verified_at', $record->getAttributes())
+            ? static::date($record->getAttribute('email_verified_at'))
+            : null;
+        $other = $this->otherProofAt($record);
+
+        return $other !== null && ($verifiedAt === null || $other->greaterThan($verifiedAt)) ? $other : $verifiedAt;
+    }
+
+    /**
+     * A date as the model gives it: cast, or as the database stores it, in
+     * the app's timezone, for a model that doesn't cast the column.
+     */
+    protected static function date(mixed $value): ?CarbonInterface
+    {
+        if ($value instanceof CarbonInterface) {
+            return $value;
+        }
+
+        if (! is_string($value) || trim($value) === '') {
+            return null;
+        }
+
+        try {
+            return Date::parse($value, (string) config('app.timezone'));
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * The app's own proof of the record's address besides its confirmation,
+     * such as the last password reset used: override it to add one. Read
+     * only while the address is confirmed.
+     */
+    protected function otherProofAt(Model $record): ?CarbonInterface
+    {
+        return null;
     }
 
     /**

@@ -31,6 +31,7 @@ use Mozex\Campaigns\Commands\ImportCommand;
 use Mozex\Campaigns\Commands\ImportProviderSuppressionsCommand;
 use Mozex\Campaigns\Commands\PruneCommand;
 use Mozex\Campaigns\Commands\PumpCommand;
+use Mozex\Campaigns\Commands\ReadDeliveriesCommand;
 use Mozex\Campaigns\Commands\ReconcileCommand;
 use Mozex\Campaigns\Commands\RefreshThrowawayDomainsCommand;
 use Mozex\Campaigns\Commands\SyncListCommand;
@@ -54,6 +55,7 @@ use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\CampaignPause;
 use Mozex\Campaigns\Models\ConsentRecord;
+use Mozex\Campaigns\Models\DeliveryRead;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\KeptConsent;
 use Mozex\Campaigns\Models\OAuthClient;
@@ -112,6 +114,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
                 ReconcileCommand::class,
                 PruneCommand::class,
                 CheckAddressesCommand::class,
+                ReadDeliveriesCommand::class,
                 RefreshThrowawayDomainsCommand::class,
                 ImportProviderSuppressionsCommand::class,
                 TokenCommand::class,
@@ -175,6 +178,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
             'campaigns.stored_setting' => StoredSetting::class,
             'campaigns.domain' => Domain::class,
             'campaigns.address_run' => AddressRun::class,
+            'campaigns.delivery_read' => DeliveryRead::class,
         ]);
 
         // The config file campaigns:install publishes: the settings apps
@@ -252,9 +256,10 @@ class CampaignsServiceProvider extends PackageServiceProvider
     }
 
     /**
-     * The pump every minute, the reconciler every 15 minutes, pruning and
-     * the address check daily, an address check an agent asked for within 5
-     * minutes and the throwaway domains' list weekly, unless the app
+     * The pump every minute, the reconciler every 15 minutes, pruning, the
+     * address check and the deliveries read daily, an address check an agent
+     * asked for within 5 minutes and the throwaway domains' list weekly,
+     * unless the app
      * schedules them itself. Each overlap lock lives on
      * campaigns.cache_store, a store the app's deploys don't flush, through a
      * mutex of its own so the app's other scheduled commands keep theirs; each
@@ -277,6 +282,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
             $schedule->command(CheckAddressesCommand::class, ['--force', '--scheduled'])->daily()->withoutOverlapping(CheckAddressesAction::minutes() + 10)->runInBackground(),
             $schedule->command(CheckAddressesCommand::class, ['--requested'])->everyFiveMinutes()->withoutOverlapping(CheckAddressesAction::minutes() + 10)->runInBackground(),
             $schedule->command(RefreshThrowawayDomainsCommand::class, ['--force'])->weekly()->withoutOverlapping(10)->runInBackground(),
+            $schedule->command(ReadDeliveriesCommand::class, ['--force', '--scheduled'])->daily()->withoutOverlapping(30)->runInBackground(),
         ];
 
         if (is_string($store) && $store !== '') {

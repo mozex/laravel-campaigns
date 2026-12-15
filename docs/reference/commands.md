@@ -47,6 +47,20 @@ Before each batch of 200 domains it asks for the mail servers of `gmail.com` (`c
 
 An app that schedules the check itself passes `--scheduled` with `--force`, which keeps that rule about the first run, and runs `--requested` every few minutes so a check an agent asked for starts soon. The daily run takes one too.
 
+## Reading your app's other mail
+
+Your app's own mail (sign-in links, receipts, password resets) reaches far more people than campaigns do. With `campaigns.addresses.evidence_domains` naming the domains it goes out through, `campaigns:read-deliveries` reads that mail from the sending service's logs and proves every address it reached:
+
+```bash
+php artisan campaigns:read-deliveries            # a dry run: reads everything, writes nothing
+php artisan campaigns:read-deliveries --force    # the same, kept
+php artisan campaigns:read-deliveries mg.example.com --id=42 --force   # one domain, one subscriber
+```
+
+It needs a driver that reads its service's logs: Mailgun's, with its [reading key](../getting-started/mailgun.md#the-reading-key). A delivery moves the address's proof later, and a hard bounce records the address's latest bounce with its code. Soft bounces, the service's own suppressions and anything about the sender change nothing, the read never blocks an address (`campaigns:import-provider-suppressions` does that), and campaign and test emails sent through the same domain are left to the campaign's own events. A row kept only for an opt-out or block, a person who left, gets nothing.
+
+The first run for a domain reaches as far back as the logs do (Mailgun keeps 5 days on most plans, `campaigns.drivers.mailgun.log_days`) and keeps a bookmark per driver and domain; the daily run reads each domain from its bookmark and leaves a domain nobody has read by hand alone. It prints, per domain, the period read, the deliveries and bounces, the addresses and the subscribers among them, and how many it proved for the first time. A run stops after 20 minutes and the next carries on. `--id` reads one subscriber's address over everything the logs keep and moves no bookmark.
+
 ## Trying a change on one record first
 
-Run a sync, an import or an address check the careful way: a dry run, then `--id`, `--row` or `--email` on one record, then the hardest case you have, then everything, reading the same numbers before and after. `--email` puts the address on the command line, where your shell's history and an error tracker that records commands (Flare does) keep it: redact it in the tracker ([Privacy and Security](./privacy-and-security.md#what-your-error-tracker-should-never-see)).
+Run a sync, an import, an address check or a deliveries read the careful way: a dry run, then `--id`, `--row` or `--email` on one record, then the hardest case you have, then everything, reading the same numbers before and after. `--email` puts the address on the command line, where your shell's history and an error tracker that records commands (Flare does) keep it: redact it in the tracker ([Privacy and Security](./privacy-and-security.md#what-your-error-tracker-should-never-see)).

@@ -190,3 +190,31 @@ Campaigns::recordActivity($user);
 ```
 
 Activity from before you installed the package comes in with the list's sync: implement `Mozex\Campaigns\Contracts\Lists\KnowsLastActivity` on the list source, its `lastActiveAt($record)` giving when the person was last active (load it in `query()`, such as with `withMax('logins', 'created_at')`), and `campaigns:sync-list` records it for each record, the dry run included in its rollback. A model's own saves never read it.
+
+## What your app knows about an address
+
+Your app often knows an address works before any campaign reaches it: the person confirmed it, used a password reset sent to it, or signed in with Google. The [address checks](./address-checks.md) count that as proof, so a confirmed address is never left out for its spelling. Two more contracts on the list source give it, and `campaigns:sync-list` records both for each record, only ever moving a date later:
+
+```php
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Model;
+use Mozex\Campaigns\Contracts\Lists\KnowsAddressEvidence;
+use Mozex\Campaigns\Contracts\Lists\KnowsRealPeople;
+
+class CustomerList implements KnowsAddressEvidence, KnowsRealPeople /* , ListSource */
+{
+    // When the app last had proof the address fields() gives takes mail.
+    public function addressProvenAt(Model $record): ?CarbonInterface
+    {
+        return $record->hasVerifiedEmail() ? $record->email_verified_at : null;
+    }
+
+    // When the app last saw a real person behind the record.
+    public function realPersonAt(Model $record): ?CarbonInterface
+    {
+        return $record->orders_max_created_at;
+    }
+}
+```
+
+Proof is about the address `fields()` gives, so return `null` while a changed address waits for its confirmation: a reset sent to the new address proves nothing about the old one the list keeps. A real person behind an unproven address makes its verdict `likely`. Load what they read in `query()`, as for the last activity. The package's `AccountList` already gives a confirmed `MustVerifyEmail` account's `email_verified_at`; extend it and override `otherProofAt()` to add a later proof, such as the last password reset used. Only the sync reads these, so schedule `campaigns:sync-list <key> --force --keep-orphans` daily if you rely on them.

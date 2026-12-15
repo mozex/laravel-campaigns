@@ -270,8 +270,9 @@ class Overview
                 $notes[] = $nothingBack;
             }
 
+            // The deliveries read has its own note (AddressChecks::evidenceNote()).
             foreach (DriverManager::ABILITIES as $ability => $interface) {
-                if (in_array($ability, $abilities, true) || ($nothingBack !== null && in_array($ability, ['webhooks', 'events'], true))) {
+                if ($ability === 'deliveries' || in_array($ability, $abilities, true) || ($nothingBack !== null && in_array($ability, ['webhooks', 'events'], true))) {
                     continue;
                 }
 
@@ -322,6 +323,10 @@ class Overview
 
         if (($addresses = AddressChecks::note()) !== null) {
             $notes[] = $addresses;
+        }
+
+        if (($evidence = AddressChecks::evidenceNote()) !== null) {
+            $notes[] = $evidence;
         }
 
         if (($queue = CampaignsQueue::note()) !== null) {
