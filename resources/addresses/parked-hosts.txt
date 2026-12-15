@@ -1,0 +1,15 @@
+# Mail servers of domain parking and of the services that buy up misspelled domains, by the end of their name: they take mail for anyone and give it to nobody.
+above.com
+h-email.net
+aftermarket.pl
+mailerhost.net
+yaxmail.net
+hostedmxserver.com
+mb1p.com
+m2bp.com
+in-mx.com
+nickstel.com
+pickelhost.com
+parkingcrew.net
+sedoparking.com
+domainmanager.com

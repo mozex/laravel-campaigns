@@ -1,0 +1,539 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Schema;
+use Mozex\Campaigns\Actions\ChangeEmailAction;
+use Mozex\Campaigns\Actions\CheckAddressesAction;
+use Mozex\Campaigns\Actions\SubscribeAction;
+use Mozex\Campaigns\Addresses\Address;
+use Mozex\Campaigns\Addresses\AddressFinding;
+use Mozex\Campaigns\Addresses\Dns\DnsAnswer;
+use Mozex\Campaigns\Addresses\Dns\Resolver;
+use Mozex\Campaigns\Addresses\Dns\StaticResolver;
+use Mozex\Campaigns\Addresses\ThrowawayList;
+use Mozex\Campaigns\Contracts\AddressCheck;
+use Mozex\Campaigns\DatabaseFailedException;
+use Mozex\Campaigns\Enums\AddressState;
+use Mozex\Campaigns\Enums\ConsentBasis;
+use Mozex\Campaigns\Enums\DomainReason;
+use Mozex\Campaigns\Enums\DomainState;
+use Mozex\Campaigns\Enums\MailboxProvider;
+use Mozex\Campaigns\Enums\SubscriptionStatus;
+use Mozex\Campaigns\Enums\Throwaway;
+use Mozex\Campaigns\Models\AddressRun;
+use Mozex\Campaigns\Models\CampaignList;
+use Mozex\Campaigns\Models\Domain;
+use Mozex\Campaigns\Models\Subscriber;
+use Mozex\Campaigns\Support\ConsentContext;
+use Mozex\Campaigns\Support\Stubs;
+
+/**
+ * Does what a test asks in the middle of a run: between the read of an
+ * address and the write of what was read in it.
+ */
+class MidRunCheck implements AddressCheck
+{
+    public static ?Closure $then = null;
+
+    public function check(Address $address): AddressFinding
+    {
+        if (static::$then !== null) {
+            (static::$then)($address);
+        }
+
+        return AddressFinding::pass();
+    }
+}
+
+/**
+ * Finds every domain's mail servers, and the canary's only the first time
+ * it is asked.
+ */
+class FailingResolver extends StaticResolver
+{
+    public int $canaries = 0;
+
+    public function mx(array $domains): array
+    {
+        if ($domains === ['gmail.com'] && ++$this->canaries > 1) {
+            return ['gmail.com' => DnsAnswer::unknown()];
+        }
+
+        return array_fill_keys($domains, DnsAnswer::records(['93.184.216.34']));
+    }
+}
+
+/**
+ * @param  array<string, mixed>  $options
+ * @return array{0: int, 1: string}
+ */
+function checkAddresses(array $options = []): array
+{
+    $status = Artisan::call('campaigns:check-addresses', $options);
+
+    return [$status, str_replace("\r\n", "\n", Artisan::output())];
+}
+
+/**
+ * A row the 1.1 migration found already there: an address and nothing read
+ * of it.
+ */
+function olderSubscriber(string $email): Subscriber
+{
+    $subscriber = Subscriber::factory()->create(['email' => $email]);
+    Subscriber::query()->whereKey($subscriber->id)->toBase()->update(['domain' => null, 'inbox' => null]);
+
+    return $subscriber;
+}
+
+/**
+ * Everything the check may write, as the database holds it.
+ *
+ * @return array<string, mixed>
+ */
+function addressTables(): array
+{
+    return [
+        'subscribers' => DB::table('campaign_subscribers')->orderBy('id')->get()->toArray(),
+        'domains' => DB::table('campaign_domains')->orderBy('id')->get()->toArray(),
+        'runs' => DB::table('campaign_address_runs')->orderBy('id')->get()->toArray(),
+    ];
+}
+
+/**
+ * Takes the 1.1 migration back out of the test's tables.
+ */
+function withoutStub(): void
+{
+    Schema::drop('campaign_domains');
+    Schema::drop('campaign_address_runs');
+    Schema::table('campaign_subscribers', function (Blueprint $table): void {
+        $table->dropIndex(['domain']);
+        $table->dropIndex(['inbox']);
+    });
+    Schema::table('campaign_subscribers', fn (Blueprint $table) => $table->dropColumn(['domain', 'inbox', 'address_state', 'address_reasons', 'address_rules', 'address_checked_at']));
+    app(Stubs::class)->forget();
+}
+
+/**
+ * A list like a real one, from before the checks: addresses that work,
+ * dead, throwaway, misspelled and impossible ones.
+ */
+function mixedList(): void
+{
+    Cache::forever(ThrowawayList::CACHE_KEY, ['date' => '2999-01-01', 'text' => "throw1.io\nthrow2.io"]);
+
+    foreach ([
+        'jane.doe+shop@gmail.com', 'janedoe@googlemail.com', 'jd@gmail.com', 'mia@company.io', 'info@company.io',
+        'sam@gmial.com', 'lee@gone.io', 'ann@slow.io', 'a@throw1.io', 'b@throw2.io', 'c@fresh.io', 'joe@example.com', 'x@[192.0.2.1]',
+    ] as $email) {
+        olderSubscriber($email);
+    }
+
+    resolveDomains([
+        'googlemail.com' => 'gmail-smtp-in.l.google.com',
+        'company.io' => 'aspmx.l.google.com',
+        'gmial.com' => [''],
+        'gone.io' => [],
+        'slow.io' => null,
+        'throw1.io' => 'mx.bin.io',
+        'throw2.io' => 'mx.bin.io',
+        'fresh.io' => 'mx.bin.io',
+    ], [
+        'aspmx.l.google.com' => '142.250.102.27',
+        'gone.io' => [],
+        'mx.bin.io' => '93.184.216.34',
+    ]);
+}
+
+it('reads every address and domain and writes what it found beside them, once', function (string $driver): void {
+    useDatabase($driver);
+    mixedList();
+
+    [$status, $output] = checkAddresses(['--force' => true]);
+
+    $facts = Subscriber::query()->orderBy('id')->get()->mapWithKeys(fn (Subscriber $subscriber): array => [$subscriber->email => [
+        $subscriber->domain, $subscriber->inbox, $subscriber->address_state?->value, $subscriber->address_reasons,
+    ]])->all();
+    $domains = Domain::query()->get()->sortBy('domain')->keyBy('domain');
+
+    expect($status)->toBe(0)
+        ->and($output)->not->toContain('Dry run')->not->toContain('gone.io')->not->toContain('@')
+        ->and($facts)->toBe([
+            'jane.doe+shop@gmail.com' => ['gmail.com', 'janedoe@gmail.com', 'pass', []],
+            'janedoe@googlemail.com' => ['googlemail.com', 'janedoe@gmail.com', 'pass', []],
+            'jd@gmail.com' => ['gmail.com', 'jd@gmail.com', 'fail', ['gmail_name']],
+            'mia@company.io' => ['company.io', null, 'pass', []],
+            'info@company.io' => ['company.io', null, 'warn', ['role']],
+            'sam@gmial.com' => ['gmial.com', null, 'pass', []],
+            'lee@gone.io' => ['gone.io', null, 'pass', []],
+            'ann@slow.io' => ['slow.io', null, 'pass', []],
+            'a@throw1.io' => ['throw1.io', null, 'pass', []],
+            'b@throw2.io' => ['throw2.io', null, 'pass', []],
+            'c@fresh.io' => ['fresh.io', null, 'pass', []],
+            'joe@example.com' => ['example.com', null, 'pass', []],
+            'x@[192.0.2.1]' => [null, null, 'fail', ['ip_domain']],
+        ])
+        ->and($domains->map(fn (Domain $domain): string => $domain->state->value)->all())->toBe([
+            'company.io' => 'mail', 'example.com' => 'reserved', 'fresh.io' => 'mail', 'gmail.com' => 'mail', 'gmial.com' => 'dead_once',
+            'gone.io' => 'dead_once', 'googlemail.com' => 'mail', 'slow.io' => 'unknown', 'throw1.io' => 'mail', 'throw2.io' => 'mail',
+        ])
+        ->and($domains['company.io'])->provider->toBeNull()->mail_provider->toBe(MailboxProvider::Gmail)->mx_hosts->toBe(['aspmx.l.google.com'])
+        ->and($domains['gmail.com'])->provider->toBe(MailboxProvider::Gmail)
+        ->and($domains['gmial.com']->reason)->toBe(DomainReason::NullMx)
+        ->and($domains['throw1.io']->throwaway)->toBe(Throwaway::Listed)
+        ->and($domains['fresh.io']->throwaway)->toBe(Throwaway::MailServer)
+        ->and(AddressRun::query()->sole())
+        ->by_hand->toBeTrue()->scope->toBe('everyone')->addresses->toBe(13)->domains->toBe(10)->domains_left->toBe(0)->canary_failed->toBeFalse()
+        ->finished_at->not->toBeNull();
+
+    // Again the same day: nothing to read or look up, and no row touched.
+    $before = addressTables();
+    $resolver = resolveDomains();
+    [, $output] = checkAddresses(['--force' => true]);
+    $after = addressTables();
+
+    expect($output)->toContain('Looked up 0 domains now.')
+        ->and($resolver->asked)->toBe([])
+        ->and($after['subscribers'])->toEqual($before['subscribers'])
+        ->and($after['domains'])->toEqual($before['domains']);
+})->with('databases');
+
+it('counts in a dry run what the real run then writes, and changes nothing', function (string $driver): void {
+    useDatabase($driver);
+    mixedList();
+    $before = addressTables();
+
+    [$status, $dry] = checkAddresses();
+    $after = addressTables();
+    [, $real] = checkAddresses(['--force' => true]);
+
+    expect($status)->toBe(0)
+        ->and($dry)->toContain('Dry run: nothing was written.')
+        ->and($after)->toEqual($before)
+        ->and(AddressRun::query()->count())->toBe(1)
+        // Every line but the one saying it was dry.
+        ->and(str_replace("Dry run: nothing was written. Run it again with --force to keep what it found.\n", '', $dry))->toBe($real)
+        ->and(preg_replace('/ +/', ' ', $dry))
+        ->toContain('| Subscribers | 13 |')
+        ->toContain('| Nothing against them | 10 |')
+        ->toContain('| A warning sign | 1 |')
+        ->toContain('| No mailbox can have them | 2 |')
+        ->toContain('| gmail_name | 1 |')
+        ->toContain('| All of theirs | 10 | 12 |')
+        ->toContain('| Take mail | 6 | 8 |')
+        ->toContain('| Take no mail, told once (a second check confirms it) | 2 | 2 |')
+        ->toContain('| Reserved names nobody has | 1 | 1 |')
+        ->toContain('| Throwaway | 3 | 3 |')
+        ->toContain('| Probably misspelled | 0 | 0 |')
+        ->toContain('Looked up 10 domains now.');
+})->with('databases');
+
+it('takes a domain for dead on the next day\'s run, and for living again when it answers', function (string $driver): void {
+    useDatabase($driver);
+    Carbon::setTestNow('2026-01-10 00:00:00');
+    olderSubscriber('sam@gmal.com');
+    resolveDomains(['gmal.com' => []], ['gmal.com' => []]);
+
+    checkAddresses(['--force' => true]);
+    expect(Domain::query()->sole())->state->toBe(DomainState::DeadOnce)->typo_of->toBeNull();
+
+    Carbon::setTestNow('2026-01-11 00:00:00');
+    checkAddresses(['--force' => true, '--scheduled' => true]);
+    expect(Domain::query()->sole())->state->toBe(DomainState::Dead)->typo_of->toBe('gmail.com')
+        ->and(AddressRun::query()->orderByDesc('id')->first()?->by_hand)->toBeFalse();
+
+    resolveDomains(['gmal.com' => 'mx.gmal.com'], ['mx.gmal.com' => '93.184.216.34']);
+    Carbon::setTestNow('2026-01-17 00:00:00');
+    checkAddresses(['--force' => true, '--scheduled' => true]);
+    expect(Domain::query()->sole())->state->toBe(DomainState::Mail)->typo_of->toBeNull()->dead_at->toBeNull();
+})->with('databases');
+
+it('does nothing on the schedule until a person has run it for everyone', function (): void {
+    $list = CampaignList::factory()->create(['key' => 'readers']);
+    $subscriber = subscriberOn([$list], ['email' => 'mia@company.io']);
+    $scheduled = fn (): array => checkAddresses(['--force' => true, '--scheduled' => true]);
+    $resolver = resolveDomains(['company.io' => 'mx.company.io'], ['mx.company.io' => '93.184.216.34']);
+
+    expect($scheduled())->toBe([0, "Nothing checked: run php artisan campaigns:check-addresses yourself first, then again with --force once its numbers look right. The schedule keeps it up from then on.\n"])
+        ->and($resolver->asked)->toBe([]);
+
+    // None of these is a person having judged everyone's numbers: a dry
+    // run, one subscriber, one list, a resolver that can't be trusted, a run
+    // that never finished, the schedule's own.
+    checkAddresses();
+    checkAddresses(['--force' => true, '--id' => (string) $subscriber->id]);
+    checkAddresses(['--force' => true, '--list' => 'readers']);
+    Domain::query()->update(['check_after' => null]);
+    resolveDomains(['gmail.com' => null]);
+    checkAddresses(['--force' => true]);
+    AddressRun::factory()->create(['finished_at' => null]);
+    AddressRun::factory()->create(['by_hand' => false]);
+
+    expect($scheduled()[1])->toStartWith('Nothing checked')
+        ->and(AddressRun::query()->orderBy('id')->pluck('scope')->all())->toBe(['list', 'everyone', 'everyone', 'everyone']);
+
+    resolveDomains(['company.io' => 'mx.company.io'], ['mx.company.io' => '93.184.216.34']);
+    checkAddresses(['--force' => true]);
+
+    expect($scheduled()[1])->toContain('Looked up 0 domains now.');
+});
+
+it('judges no domain while the resolver can\'t find the canary\'s mail servers, and leaves every row as it was', function (): void {
+    olderSubscriber('mia@company.io');
+    olderSubscriber('lee@gone.io');
+    Domain::factory()->dead()->due()->create(['domain' => 'gone.io']);
+    $before = Domain::query()->sole()->getAttributes();
+    $resolver = resolveDomains(['gmail.com' => [], 'company.io' => [], 'gone.io' => []], ['company.io' => [], 'gone.io' => []]);
+
+    [$status, $output] = checkAddresses(['--force' => true]);
+
+    expect($status)->toBe(1)
+        ->and($output)->toContain('The resolver gave no mail servers for gmail.com (campaigns.addresses.canary)')
+        ->toContain('Looked up 0 domains now, and left 2 that are due.')
+        ->and($resolver->asked)->toBe(['mx gmail.com'])
+        ->and(Domain::query()->where('domain', 'gone.io')->sole()->getAttributes())->toBe($before)
+        ->and(Domain::query()->where('domain', 'company.io')->sole())->state->toBe(DomainState::Unknown)->checked_at->toBeNull()
+        ->and(AddressRun::query()->sole())->canary_failed->toBeTrue()->domains_left->toBe(2)
+        // The addresses ask nothing of the network, so they are read.
+        ->and(Subscriber::query()->whereNull('address_state')->count())->toBe(0);
+});
+
+it('asks for the canary again before each batch, keeping the batches before it failed', function (): void {
+    foreach (range(1, 201) as $n) {
+        olderSubscriber("mia@company{$n}.io");
+    }
+
+    app()->instance(Resolver::class, new FailingResolver);
+
+    [$status, $output] = checkAddresses(['--force' => true]);
+
+    expect($status)->toBe(1)
+        ->and($output)->toContain('Looked up 200 of 201 domains.')->toContain('and left 1 that are due')
+        ->and(Domain::query()->where('state', DomainState::Mail)->count())->toBe(200);
+});
+
+it('stops looking up when its time is over, never-checked domains first, and reads every address all the same', function (string $driver): void {
+    useDatabase($driver);
+
+    foreach (['a@old.io', 'b@new.io', 'c@older.io', 'd@fine.io'] as $email) {
+        olderSubscriber($email);
+    }
+
+    Domain::factory()->create(['domain' => 'old.io', 'check_after' => now()->subDay()]);
+    Domain::factory()->create(['domain' => 'older.io', 'check_after' => now()->subWeek()]);
+    Domain::factory()->create(['domain' => 'fine.io', 'check_after' => now()->addDay()]);
+    $resolver = resolveDomains();
+
+    $result = app(CheckAddressesAction::class)->execute(write: true, seconds: 0);
+
+    expect($result)->lookedUp->toBe(0)->left->toBe(3)->read->toBe(4)
+        ->and($resolver->asked)->toBe([])
+        ->and(Subscriber::query()->whereNull('address_state')->count())->toBe(0);
+
+    app(CheckAddressesAction::class)->execute(write: true);
+
+    expect(array_values(array_diff($resolver->asked, ['mx gmail.com'])))->toBe(['mx new.io', 'mx older.io', 'mx old.io']);
+})->with('databases');
+
+it('reads an address again once it changed, whatever changed it', function (string $driver): void {
+    useDatabase($driver);
+    $renamed = olderSubscriber('jd@gmail.com');
+    $behind = olderSubscriber('kd@gmail.com');
+    resolveDomains(['new.io' => 'mx.new.io'], ['mx.new.io' => '93.184.216.34']);
+    checkAddresses(['--force' => true]);
+
+    expect($renamed->refresh()->address_state)->toBe(AddressState::Fail);
+
+    app(ChangeEmailAction::class)->execute($renamed, 'jane@new.io', new ConsentContext(source: 'account'));
+
+    expect($renamed->refresh())
+        ->domain->toBe('new.io')->inbox->toBeNull()
+        ->address_state->toBeNull()->address_reasons->toBeNull()->address_rules->toBeNull()->address_checked_at->toBeNull();
+
+    // By code that doesn't know the columns: a query, or a worker still
+    // running the version before them.
+    Subscriber::query()->whereKey($behind->id)->toBase()->update(['email' => 'janedoe@gmail.com']);
+    checkAddresses(['--force' => true]);
+
+    expect($renamed->refresh()->address_state)->toBe(AddressState::Pass)
+        ->and($behind->refresh())->inbox->toBe('janedoe@gmail.com')->address_state->toBe(AddressState::Pass);
+})->with('databases');
+
+it('never writes one address\'s facts beside another that took its place, nor brings back a person deleted meanwhile', function (string $driver): void {
+    useDatabase($driver);
+    $changed = olderSubscriber('jd@gmail.com');
+    $deleted = olderSubscriber('kd@gmail.com');
+    config()->set('campaigns.addresses.checks.mid_run', MidRunCheck::class);
+    resolveDomains();
+
+    MidRunCheck::$then = function () use ($changed, $deleted): void {
+        MidRunCheck::$then = null;
+        $changed->update(['email' => 'jane@new.io']);
+        $deleted->delete();
+    };
+
+    checkAddresses(['--force' => true]);
+
+    expect(Subscriber::query()->sole())
+        ->email->toBe('jane@new.io')->domain->toBe('new.io')
+        ->address_state->toBeNull()->address_rules->toBeNull();
+
+    checkAddresses(['--force' => true]);
+
+    expect($changed->refresh()->address_state)->toBe(AddressState::Pass);
+})->with('databases');
+
+it('leaves a domain whose row changed while it was looked up', function (string $driver): void {
+    useDatabase($driver);
+    olderSubscriber('lee@gone.io');
+    $domain = Domain::factory()->due()->create(['domain' => 'gone.io', 'state' => DomainState::DeadOnce, 'dead_at' => now()->subDays(2), 'checked_at' => now()->subDays(2)]);
+    resolveDomains(['gone.io' => []], ['gone.io' => []]);
+    $reopened = false;
+
+    // News of a delivery there, once the run has read the row and before
+    // it writes.
+    DB::listen(function (QueryExecuted $query) use ($domain, &$reopened): void {
+        if (! $reopened && str_starts_with($query->sql, 'select *') && str_contains($query->sql, 'campaign_domains')) {
+            $reopened = true;
+            Domain::query()->whereKey($domain->id)->update(['state' => DomainState::Unknown, 'dead_at' => null, 'check_after' => null]);
+        }
+    });
+
+    checkAddresses(['--force' => true]);
+
+    expect($reopened)->toBeTrue()
+        ->and($domain->refresh())->state->toBe(DomainState::Unknown)->dead_at->toBeNull()->check_after->toBeNull();
+})->with('databases');
+
+it('checks one subscriber, or one list\'s, marking their domains by what the whole table taught', function (): void {
+    Cache::forever(ThrowawayList::CACHE_KEY, ['date' => '2999-01-01', 'text' => "throw1.io\nthrow2.io"]);
+    $list = CampaignList::factory()->create(['key' => 'readers']);
+    $one = subscriberOn([$list], ['email' => 'c@fresh.io']);
+    $left = subscriberOn([$list], ['email' => 'mia@left.io'], SubscriptionStatus::Unsubscribed);
+    $elsewhere = olderSubscriber('sam@company.io');
+
+    foreach (['throw1.io', 'throw2.io'] as $domain) {
+        Domain::factory()->create(['domain' => $domain, 'mx_hosts' => ['mx.bin.io'], 'throwaway' => Throwaway::Listed]);
+    }
+
+    $resolver = resolveDomains(['fresh.io' => 'mx.bin.io'], ['mx.bin.io' => '93.184.216.34']);
+    [$status, $output] = checkAddresses(['--list' => 'readers', '--force' => true]);
+
+    expect($status)->toBe(0)
+        ->and(preg_replace('/ +/', ' ', $output))->toContain('| Subscribers | 1 |')
+        ->and($resolver->asked)->toBe(['mx gmail.com', 'mx fresh.io', 'addresses mx.bin.io'])
+        ->and($one->refresh()->address_state)->toBe(AddressState::Pass)
+        ->and($left->refresh()->address_state)->toBeNull()
+        ->and($elsewhere->refresh()->address_state)->toBeNull()
+        ->and(Domain::query()->where('domain', 'fresh.io')->sole()->throwaway)->toBe(Throwaway::MailServer);
+
+    checkAddresses(['--id' => (string) $elsewhere->id, '--force' => true]);
+
+    expect($elsewhere->refresh()->address_state)->toBe(AddressState::Pass)
+        ->and($left->refresh()->address_state)->toBeNull()
+        ->and(AddressRun::query()->count())->toBe(1);
+});
+
+it('refuses a list or a subscriber it can\'t find', function (array $options, string $words): void {
+    resolveDomains();
+
+    [$status, $output] = checkAddresses($options);
+
+    expect($status)->toBe(1)->and($output)->toContain($words);
+})->with([
+    'no such list' => [['--list' => 'nobody'], 'No list has the key "nobody".'],
+    'no such subscriber' => [['--id' => '99999999'], 'No subscriber has the id 99999999.'],
+    'not an id' => [['--id' => 'abc'], 'No subscriber has the id abc.'],
+    'an id past the largest' => [['--id' => '99999999999999999999'], 'No subscriber has the id 99999999999999999999.'],
+    'both' => [['--id' => '1', '--list' => 'readers'], 'Give --list or --id, not both.'],
+]);
+
+it('says what is wrong with its settings, and reports a database error without the address in it', function (): void {
+    Exceptions::fake();
+    olderSubscriber('mia@company.io');
+    config()->set('campaigns.addresses.checks.ours', stdClass::class);
+
+    expect(checkAddresses())->toBe([1, 'The address check "ours" in campaigns.addresses.checks must be a class implementing '.AddressCheck::class.", or null to drop it.\n"]);
+    Exceptions::assertNothingReported();
+
+    config()->set('campaigns.addresses.checks.ours', null);
+    DB::connection()->beforeExecuting(function (string $query, array $bindings): void {
+        if (str_starts_with($query, 'update') && in_array('mia@company.io', $bindings, true)) {
+            throw new PDOException('SQLSTATE[HY000]: General error (SQL: update ... mia@company.io)');
+        }
+    });
+
+    [$status, $output] = checkAddresses(['--force' => true]);
+
+    expect($status)->toBe(1)->and($output)->not->toContain('mia@company.io');
+    Exceptions::assertReported(fn (DatabaseFailedException $exception): bool => ! str_contains($exception->getMessage(), 'mia@company.io') && $exception->getPrevious() === null);
+});
+
+describe('an app that hasn\'t run the 1.1 migration', function (): void {
+    it('signs people up, changes addresses and prunes as before, and the checks say what is missing', function (string $driver): void {
+        useDatabase($driver);
+        withoutStub();
+        $list = CampaignList::factory()->create();
+
+        $subscriber = Subscriber::forEmail(' Mia@Company.io ');
+        app(SubscribeAction::class)->execute($subscriber, $list, new ConsentContext(source: 'form', basis: ConsentBasis::Consent));
+        $moved = app(ChangeEmailAction::class)->execute($subscriber, 'mia@new.io', new ConsentContext(source: 'account'));
+
+        expect($moved->refresh())->email->toBe('mia@new.io')
+            ->and(array_key_exists('domain', $moved->getAttributes()))->toBeFalse();
+
+        [$status, $output] = checkAddresses(['--force' => true]);
+
+        expect($status)->toBe(1)
+            ->and($output)->toBe("The address checks need the 1.1 migration. Run php artisan campaigns:install, then php artisan migrate.\n")
+            ->and(checkAddresses(['--force' => true, '--scheduled' => true]))->toBe([0, $output])
+            ->and(Artisan::call('campaigns:prune'))->toBe(0)
+            ->and(Artisan::call('campaigns:refresh-throwaway-domains', ['--force' => true]))->toBe(0)
+            ->and(Artisan::output())->toContain('Not fetched: the address checks need the 1.1 migration.');
+    })->with('databases');
+
+    it('asks the schema once while the answer is no, and again a minute later', function (): void {
+        withoutStub();
+        $asked = 0;
+        DB::listen(function (QueryExecuted $query) use (&$asked): void {
+            $asked += str_contains($query->sql, 'pragma_table') ? 1 : 0;
+        });
+
+        Subscriber::forEmail('mia@company.io');
+        $once = $asked;
+        Subscriber::forEmail('sam@company.io');
+
+        expect($once)->toBeGreaterThan(0)->and($asked)->toBe($once);
+
+        (require __DIR__.'/../../database/migrations/upgrade_campaigns_tables_to_1_1.php.stub')->up();
+
+        expect(array_key_exists('domain', Subscriber::forEmail('lee@company.io')->getAttributes()))->toBeFalse();
+
+        // The minute is the machine's, so what it holds is made older
+        // instead of waiting it out.
+        (fn () => $this->answers = array_map(fn (float $at): float => $at - 61, $this->answers))->call(app(Stubs::class));
+
+        expect(Subscriber::forEmail('ann@company.io')->domain)->toBe('company.io');
+    });
+});
+
+it('writes the domain and inbox with every address, and keeps what was read of one that didn\'t change', function (string $driver): void {
+    useDatabase($driver);
+    $subscriber = Subscriber::forEmail('Jane.Doe+news@GoogleMail.com');
+
+    expect($subscriber->refresh())->domain->toBe('googlemail.com')->inbox->toBe('janedoe@gmail.com')->address_state->toBeNull();
+
+    Subscriber::query()->whereKey($subscriber->id)->update(['address_state' => AddressState::Pass, 'address_reasons' => '[]', 'address_rules' => 2147483647, 'address_checked_at' => now()]);
+    $subscriber->refresh()->update(['email' => ' JANE.doe+news@googlemail.com', 'name' => 'Jane']);
+
+    expect($subscriber->refresh())->name->toBe('Jane')->address_state->toBe(AddressState::Pass)->address_rules->toBe(2147483647);
+})->with('databases');

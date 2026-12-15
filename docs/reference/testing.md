@@ -66,6 +66,18 @@ use Mozex\Campaigns\Fetching\StaticHostResolver;
 $this->app->instance(HostResolver::class, new StaticHostResolver(['example.com' => ['93.184.215.14']]));
 ```
 
+The [address checks](./configuration.md#address-checks) look domains up through a resolver of their own, which no sign-up or send does, so only a test that runs `campaigns:check-addresses` needs it fixed. Give it each domain's mail servers and their addresses, `[]` for none and `null` for a lookup that couldn't tell, which a name you leave out answers too. The canary has to answer, or no domain is judged:
+
+```php
+use Mozex\Campaigns\Addresses\Dns\Resolver;
+use Mozex\Campaigns\Addresses\Dns\StaticResolver;
+
+$this->app->instance(Resolver::class, new StaticResolver(
+    mx: ['gmail.com' => 'gmail-smtp-in.l.google.com', 'company.example.edu' => 'mx.example.edu', 'gone.example.edu' => []],
+    addresses: ['mx.example.edu' => '93.184.215.14', 'gone.example.edu' => []],
+));
+```
+
 ## Factories
 
 Every model has a factory in `Mozex\Campaigns\Database\Factories`, autoloaded with the package, so your tests can make subscribers, lists and campaigns directly: `Subscriber::factory()->create()`.

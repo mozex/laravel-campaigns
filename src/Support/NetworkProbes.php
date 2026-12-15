@@ -10,6 +10,8 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
+use Mozex\Campaigns\Addresses\Dns\Resolver;
+use Mozex\Campaigns\Addresses\DomainCheck;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Contracts\CampaignDriver;
 use Mozex\Campaigns\Contracts\Drivers\ReceivesWebhooks;
@@ -24,7 +26,8 @@ use Throwable;
 /**
  * What campaigns:check --network asks from outside: the package's routes
  * fetched through campaigns.url, as mail apps, the sending service and chat
- * apps reach them, and the service's webhooks read through the driver. A
+ * apps reach them, the service's webhooks read through the driver, and the
+ * resolver the address checks use. A
  * CDN or firewall in front of the app shows here as an answer that isn't
  * the package's: a challenge (cf-mitigated), a cached copy (cf-cache-status
  * HIT, Age). Only warnings: a network can fail for a moment, and the server
@@ -43,6 +46,11 @@ class NetworkProbes
     public const CONNECT_TIMEOUT = 5;
 
     public const TIMEOUT = 10;
+
+    /**
+     * A domain kept with broken DNSSEC, so resolvers can be tried on it.
+     */
+    protected const BROKEN_DNSSEC = 'dnssec-failed.org';
 
     /**
      * An answer of the package's but for its pages' policy: from outside,
@@ -110,6 +118,47 @@ class NetworkProbes
         return $missing === []
             ? SetupCheck::ok('webhooks', "every event the package needs posts to {$url}.")
             : SetupCheck::warn('webhooks', implode(', ', $missing)." don't post to {$url}: add them with php artisan campaigns:webhooks --create.");
+    }
+
+    /**
+     * Whether the resolver the address checks use
+     * (campaigns.addresses.resolver) can be taken at its word: a domain that
+     * has mail servers answers with them, a name nobody registered with
+     * none, and a lookup that must fail isn't read as none, which would call
+     * domains dead whenever DNS has a bad day. That last one is a domain
+     * whose DNSSEC is broken on purpose: a resolver that doesn't check
+     * DNSSEC answers its address, which proves nothing either way.
+     */
+    public function resolver(): SetupCheck
+    {
+        $item = 'domain lookups';
+        $canary = config('campaigns.addresses.canary');
+        $canary = is_string($canary) && $canary !== '' ? $canary : 'gmail.com';
+        // Another name each time: a resolver remembers the ones it was asked.
+        $missing = 'campaigns-check-'.strtolower(Str::random(20)).'.com';
+
+        try {
+            $resolver = app(Resolver::class);
+
+            if (! app(DomainCheck::class)->canaryAnswers()) {
+                return SetupCheck::warn($item, "no mail servers came back for {$canary}, which has some, so the address checks judge no domain from here: this server's resolver is down, slow or kept from asking.");
+            }
+
+            $unregistered = $resolver->mx([$missing])[$missing];
+            $broken = $resolver->addresses([static::BROKEN_DNSSEC])[static::BROKEN_DNSSEC];
+        } catch (CampaignsException $exception) {
+            return SetupCheck::warn($item, $exception->getMessage());
+        } catch (Throwable $exception) {
+            return SetupCheck::warn($item, 'not checked: asking the resolver threw '.class_basename($exception).'.');
+        }
+
+        return match (true) {
+            $unregistered->records !== null && ! $unregistered->isNone() => SetupCheck::warn($item, 'the resolver gives mail servers for a name nobody registered, so it can\'t tell a domain that is gone: point this server at another resolver, or set campaigns.addresses.resolver to "https".'),
+            $broken->isNone() => SetupCheck::warn($item, 'the resolver answers "no such records" where the lookup failed ('.static::BROKEN_DNSSEC.', whose DNSSEC is broken), so a working domain could look dead on a bad day: point this server at another resolver, or set campaigns.addresses.resolver to "https".'),
+            $unregistered->isUnknown() => SetupCheck::warn($item, 'the resolver couldn\'t tell that a name nobody registered doesn\'t exist, so the address checks will find few dead domains from here.'),
+            $broken->isUnknown() => SetupCheck::ok($item, "{$canary} answers with its mail servers, a name nobody registered with none, and a lookup that fails isn't read as none."),
+            default => SetupCheck::ok($item, "{$canary} answers with its mail servers and a name nobody registered with none. This resolver doesn't check DNSSEC, so how it reports a failed lookup can't be seen here."),
+        };
     }
 
     /**

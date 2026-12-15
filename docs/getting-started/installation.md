@@ -148,25 +148,29 @@ The longest jobs (freezing a large audience, running the checks) may take 300 se
 
 ## Run the scheduler
 
-The package schedules three commands itself:
+The package schedules five commands itself:
 
 | Command | When | What it does |
 |---|---|---|
 | `campaigns:pump` | every minute | starts scheduled campaigns and hands each sending campaign's next emails to the queue |
 | `campaigns:reconcile` | every 15 minutes | settles sends and events that jobs and webhooks left open, from the service's logs when the driver reads them (Mailgun's does) |
 | `campaigns:prune` | daily | deletes old provider events and expired uploads |
+| `campaigns:check-addresses` | daily | reads new and changed addresses and looks up the domains due again, once you've [run it yourself](../reference/commands.md#checking-addresses); until then it does nothing |
+| `campaigns:refresh-throwaway-domains` | weekly | fetches the current list of throwaway domains from GitHub |
 
 They run as long as your server runs Laravel's scheduler (`php artisan schedule:run` from cron, or `schedule:work`). To schedule them yourself, set `campaigns.schedule` to `false`.
 
-If you watch your schedule with `spatie/laravel-schedule-monitor`, its sync takes these three in too, and a pump that runs every minute becomes a monitor of its own at a service such as Oh Dear. Schedule them yourself to leave them out; their locks then sit in your app's default cache store:
+If you watch your schedule with `spatie/laravel-schedule-monitor`, its sync takes these five in too, and a pump that runs every minute becomes a monitor of its own at a service such as Oh Dear. Schedule them yourself to leave them out; their locks then sit in your app's default cache store:
 
 ```php
 Schedule::command('campaigns:pump')->everyMinute()->withoutOverlapping(5)->doNotMonitor();
 Schedule::command('campaigns:reconcile')->everyFifteenMinutes()->withoutOverlapping(20)->runInBackground()->doNotMonitor();
 Schedule::command('campaigns:prune')->daily()->withoutOverlapping(120)->runInBackground()->doNotMonitor();
+Schedule::command('campaigns:check-addresses --force --scheduled')->daily()->withoutOverlapping(70)->runInBackground()->doNotMonitor();
+Schedule::command('campaigns:refresh-throwaway-domains --force')->weekly()->withoutOverlapping(10)->runInBackground()->doNotMonitor();
 ```
 
-Each holds a lock while it runs, and the package keeps its locks, a few marks (the pump's last run, when an alert last went) and its latest Gmail and usage readings in `CAMPAIGNS_CACHE_STORE`, the app's default cache store unless you set it. Use a store that:
+Each holds a lock while it runs, and the package keeps its locks, a few marks (the pump's last run, when an alert last went) its latest Gmail and usage readings and the fetched list of throwaway domains in `CAMPAIGNS_CACHE_STORE`, the app's default cache store unless you set it. Use a store that:
 
 - your deploys don't flush. A flush loses the marks and readings (so an alert can go again within its six hours), and on a store that keeps its locks with its values, such as `file`, frees a lock a running pump still holds. A deploy's `php artisan cache:clear` empties the default store (its whole table for `database`, its whole database on Redis), so if yours runs it, give the package a store of its own in `config/cache.php`, a `database` store with a `table` of its own or Redis on a connection with a database of its own, and name it in `CAMPAIGNS_CACHE_STORE`;
 - lasts between processes: the `array` store forgets everything when each command ends;

@@ -2,6 +2,13 @@
 
 declare(strict_types=1);
 
+use Mozex\Campaigns\Addresses\Checks\Gibberish;
+use Mozex\Campaigns\Addresses\Checks\GmailName;
+use Mozex\Campaigns\Addresses\Checks\ProviderName;
+use Mozex\Campaigns\Addresses\Checks\RoleName;
+use Mozex\Campaigns\Addresses\Checks\Syntax;
+use Mozex\Campaigns\Addresses\Checks\TestName;
+
 return [
     /*
      * The master switch for sending. While it is false nothing is claimed or
@@ -400,6 +407,60 @@ return [
         'active_days' => 365,
         'sunset_months' => 12,
         'sunset_emails' => null,
+    ],
+
+    /*
+     * The checks on subscribers' addresses, which campaigns:check-addresses
+     * runs (daily, once you have run it yourself): whether the address can
+     * exist, and whether its domain takes mail. No sign-up, send or request
+     * waits for them.
+     *
+     * "checks" are the rules an address's own text is read with, by name.
+     * Add one of yours (a class implementing
+     * Mozex\Campaigns\Contracts\AddressCheck) under a name of its own, and
+     * set one of these to null to drop it; either has every address read
+     * again.
+     *
+     * "resolver" looks the domains up: "system", this server's own, so
+     * nobody else learns which domains are on your lists, or "https", the
+     * public resolvers in "https_resolvers" asked in turn, which is much
+     * faster on a large list and shows them the domains, never an address.
+     * Before each batch the resolver is asked for the mail servers of
+     * "canary", a domain that always has some: when it doesn't get them, no
+     * domain is judged.
+     *
+     * "fresh_days" is how long an answer holds, in days, by what it said; a
+     * domain no lookup could tell about waits longer each time. "minutes"
+     * is how long one run may look domains up: what is left waits for the
+     * next. "allow_domains" are never called throwaway, "deny_domains"
+     * always are; each covers the domains below it.
+     */
+    'addresses' => [
+        'checks' => [
+            'syntax' => Syntax::class,
+            'gmail_name' => GmailName::class,
+            'provider_name' => ProviderName::class,
+            'gibberish' => Gibberish::class,
+            'role' => RoleName::class,
+            'test_name' => TestName::class,
+        ],
+        'resolver' => env('CAMPAIGNS_ADDRESSES_RESOLVER', 'system'),
+        'https_resolvers' => [
+            'https://cloudflare-dns.com/dns-query',
+            'https://dns.google/resolve',
+        ],
+        'canary' => 'gmail.com',
+        'fresh_days' => [
+            'mail' => 30,
+            'a_only' => 7,
+            'dead' => 7,
+            'dead_once' => 1,
+            'reserved' => 7,
+            'unknown' => [1, 2, 4, 7],
+        ],
+        'minutes' => 60,
+        'allow_domains' => [],
+        'deny_domains' => [],
     ],
 
     /*

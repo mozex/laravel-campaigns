@@ -1,0 +1,88 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mozex\Campaigns\Support;
+
+use Illuminate\Database\Connection;
+use Mozex\Campaigns\Models\Subscriber;
+use PDOException;
+
+/**
+ * Whether the app has run a version's migration yet. An app updates the
+ * package and migrates in two steps, and for that while (or until somebody
+ * remembers) people still sign up, change their address and are mailed, so
+ * what a migration adds is written and read only once it is there.
+ *
+ * Asked of the schema by the last column the migration adds, so one that
+ * stopped halfway reads as not run. A yes is kept for as long as the
+ * process lives, since a migration never un-runs; a no for a minute, so a
+ * worker that outlives the migration picks it up by itself.
+ */
+class Stubs
+{
+    /**
+     * The last column each version's migration adds.
+     */
+    protected const LAST = [
+        '1.1' => ['campaign_subscribers', 'address_checked_at'],
+    ];
+
+    /**
+     * How long a no holds, in seconds.
+     */
+    protected const ASK_AGAIN = 60;
+
+    /**
+     * Each connection's answers: true, or when it last said no, by the
+     * machine's own clock, which a test's travelling doesn't move.
+     *
+     * @var array<string, true|float>
+     */
+    protected array $answers = [];
+
+    /**
+     * @param  '1.1'  $version
+     */
+    public static function ran(string $version, ?Connection $connection = null): bool
+    {
+        return app(static::class)->has($version, $connection ?? (new Subscriber)->getConnection());
+    }
+
+    /**
+     * @param  '1.1'  $version
+     */
+    public function has(string $version, Connection $connection): bool
+    {
+        // By database too: an app that gives each tenant its own switches it
+        // under one connection name.
+        $key = implode('|', [$version, $connection->getName(), $connection->getDatabaseName()]);
+        $answer = $this->answers[$key] ?? null;
+
+        if ($answer === true || (is_float($answer) && microtime(true) - $answer < static::ASK_AGAIN)) {
+            return $answer === true;
+        }
+
+        [$table, $column] = static::LAST[$version];
+
+        // A model built with no database in reach (an app's own unit test)
+        // asks here too. Not kept, so the next write asks again.
+        try {
+            $ran = $connection->getSchemaBuilder()->hasColumn($table, $column);
+        } catch (PDOException) {
+            return false;
+        }
+
+        $this->answers[$key] = $ran ?: microtime(true);
+
+        return $ran;
+    }
+
+    /**
+     * Forgets every answer, for a test that changes the tables.
+     */
+    public function forget(): void
+    {
+        $this->answers = [];
+    }
+}

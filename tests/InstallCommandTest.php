@@ -89,7 +89,7 @@ it('publishes each migration once, in the order they run', function (): void {
         CampaignsServiceProvider::MIGRATIONS,
     );
 
-    expect(CampaignsServiceProvider::MIGRATIONS)->toBe(['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_2', 'upgrade_campaigns_tables_to_0_3', 'upgrade_campaigns_tables_to_0_4', 'upgrade_campaigns_tables_to_0_6', 'upgrade_campaigns_tables_to_0_7', 'upgrade_campaigns_tables_to_1_0']);
+    expect(CampaignsServiceProvider::MIGRATIONS)->toBe(['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_2', 'upgrade_campaigns_tables_to_0_3', 'upgrade_campaigns_tables_to_0_4', 'upgrade_campaigns_tables_to_0_6', 'upgrade_campaigns_tables_to_0_7', 'upgrade_campaigns_tables_to_1_0', 'upgrade_campaigns_tables_to_1_1']);
 
     foreach (CampaignsServiceProvider::MIGRATIONS as $index => $name) {
         expect($published[$index])->toHaveCount(1)
@@ -136,7 +136,7 @@ it('publishes a new migration beside the first wherever the app keeps it, and no
         ->expectsConfirmation(STAR_QUESTION, 'no')
         ->assertSuccessful();
 
-    expect(campaignMigrationsIn($module))->toBe(['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_3', 'upgrade_campaigns_tables_to_0_4', 'upgrade_campaigns_tables_to_0_6', 'upgrade_campaigns_tables_to_0_7', 'upgrade_campaigns_tables_to_1_0'])
+    expect(campaignMigrationsIn($module))->toBe(['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_3', 'upgrade_campaigns_tables_to_0_4', 'upgrade_campaigns_tables_to_0_6', 'upgrade_campaigns_tables_to_0_7', 'upgrade_campaigns_tables_to_1_0', 'upgrade_campaigns_tables_to_1_1'])
         ->and(campaignMigrationsIn($this->app->databasePath('migrations')))->toBe([]);
 });
 

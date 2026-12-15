@@ -39,6 +39,24 @@ enum MailboxProvider: string
     }
 
     /**
+     * The provider whose servers take a domain's mail, read from the name of
+     * its first mail server: what tells a business domain Google or
+     * Microsoft hosts, and the internet providers on Yahoo's servers.
+     */
+    public static function fromMailServer(string $host): self
+    {
+        $host = '.'.strtolower($host);
+
+        return match (true) {
+            str_ends_with($host, '.google.com'), str_ends_with($host, '.googlemail.com') => self::Gmail,
+            str_ends_with($host, '.outlook.com'), str_ends_with($host, '.mx.microsoft') => self::Microsoft,
+            str_ends_with($host, '.yahoodns.net'), str_ends_with($host, '.mail.yahoo.com') => self::Yahoo,
+            str_ends_with($host, '.mail.icloud.com') => self::Apple,
+            default => self::Other,
+        };
+    }
+
+    /**
      * Its place in the turn order, from 0.
      */
     public function index(): int

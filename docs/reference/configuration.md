@@ -77,13 +77,51 @@ The keys a person changes while campaigns run can also be stored in the database
 | `engagement.sunset_months` | `12` | how long an address may stay silent before it's no longer mailed; `null` never stops one (*stored*) |
 | `engagement.sunset_emails` | `null` | how many campaign emails a silent person may ignore before they're no longer mailed, whichever of the two comes first; a whole number above 0 ([3 is a good start](../lists-and-subscribers/engagement.md#counting-ignored-emails)) (*stored*) |
 
+## Address checks
+
+`campaigns:check-addresses` ([Commands](./commands.md#checking-addresses)) reads with these, all under `addresses`:
+
+| Key | Default | What it does |
+|---|---|---|
+| `addresses.checks` | `syntax`, `gmail_name`, `provider_name`, `gibberish`, `role`, `test_name` | the rules an address's own text is read with, `name => class`. Add your own, a class implementing `Mozex\Campaigns\Contracts\AddressCheck`, under a name of its own, or set one to `null` to drop it; either has every address read again |
+| `addresses.resolver` (`CAMPAIGNS_ADDRESSES_RESOLVER`) | `system` | what looks domains up: `system`, the server's own resolver, one name at a time, or `https`, the public resolvers below, 20 at a time |
+| `addresses.https_resolvers` | Cloudflare's, then Google's | the resolvers `https` asks, the next one where the first couldn't tell. They see your lists' domains, never an address |
+| `addresses.canary` | `gmail.com` | a domain that always has mail servers; while the resolver can't find them, no domain is judged |
+| `addresses.fresh_days` | `mail` 30, `a_only`, `dead` and `reserved` 7, `dead_once` 1, `unknown` `[1, 2, 4, 7]` | how many days an answer holds before the domain is looked up again, by what it said; for a lookup that couldn't tell, longer each time in a row. A day here is 20 hours, so yesterday's check is due by today's run |
+| `addresses.minutes` | `60` | how long one run may look domains up; the rest waits for the next |
+| `addresses.allow_domains`, `deny_domains` | `[]` | domains never called throwaway, and ones always called it, each with the domains below it; a domain on both is allowed |
+
+What a check answers is a finding, `AddressFinding::pass()`, `warn('reason')`, `fail('reason')` or `unknown()`:
+
+```php
+use Mozex\Campaigns\Addresses\Address;
+use Mozex\Campaigns\Addresses\AddressFinding;
+use Mozex\Campaigns\Contracts\AddressCheck;
+
+class StudentNumber implements AddressCheck
+{
+    public function check(Address $address): AddressFinding
+    {
+        if ($address->domain !== 'students.example.edu') {
+            return AddressFinding::pass();
+        }
+
+        return preg_match('/^s\d{7}$/', $address->local) === 1
+            ? AddressFinding::pass()
+            : AddressFinding::fail('student_number');
+    }
+}
+```
+
+It's asked once for each address and its answer kept, so it has to answer from the address alone. Use `fail` only where no mailbox can have the address. The reason is a key of lower-case letters, digits and underscores, at most 32 characters, and never a part of the address. When you change what your check answers, rename its entry in `addresses.checks` so every address is read again.
+
 ## Running
 
 | Key | Env | Default | What it does |
 |---|---|---|---|
 | `queue.connection`, `queue.name` | `CAMPAIGNS_QUEUE_CONNECTION`, `CAMPAIGNS_QUEUE` | the default connection, `campaigns` | where the jobs run |
 | `queue.horizon` | | `true` | with Horizon, adds a supervisor for the queue while none of yours works it ([Run a queue worker](../getting-started/installation.md#run-a-queue-worker)) |
-| `cache_store` | `CAMPAIGNS_CACHE_STORE` | the default store | the scheduled commands' locks, a few marks and the latest Gmail and provider usage readings; use a store your deploys don't flush |
+| `cache_store` | `CAMPAIGNS_CACHE_STORE` | the default store | the scheduled commands' locks, a few marks, the latest Gmail and provider usage readings and the fetched list of throwaway domains; use a store your deploys don't flush |
 | `schedule` | | `true` | whether the package schedules its commands |
 | `event_retention_days` | | `180` | how long provider events are kept, the clicks an audience of [who clicked a link](../campaigns/audiences.md#who-clicked-a-link) reads among them |
 | `testing_defaults` | `CAMPAIGNS_TESTING_DEFAULTS` | `true` | under your test runner, the fake driver and no credential that reads a real account ([Testing Your App](./testing.md)) |

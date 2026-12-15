@@ -10,6 +10,8 @@ use Illuminate\Database\Schema\Builder;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
+use Mozex\Campaigns\Addresses\Dns\Resolver;
+use Mozex\Campaigns\Addresses\Dns\StaticResolver;
 use Mozex\Campaigns\CampaignsServiceProvider;
 use Mozex\Campaigns\Tests\Fixtures\LoadsConfig;
 use Mozex\Campaigns\Tests\Fixtures\Mcp\SchemaCheckedServer;
@@ -112,7 +114,9 @@ class TestCase extends Orchestra
      * own SQLite config turns them on, and the package relies on its
      * cascades and nulled keys. Testbench sets no app key, which every app
      * has and previews make their tokens with. Sending goes to the fake
-     * driver unless a test picks another.
+     * driver unless a test picks another, and no domain is looked up: a
+     * resolver that can't tell about anything answers until a test binds one
+     * of its own.
      *
      * @param  Application  $app
      */
@@ -121,6 +125,7 @@ class TestCase extends Orchestra
         $app['config']->set('database.connections.testing.foreign_key_constraints', true);
         $app['config']->set('app.key', 'base64:'.base64_encode(str_repeat('k', 32)));
         $app['config']->set('campaigns.driver', 'fake');
+        $app->bind(Resolver::class, fn (): Resolver => new StaticResolver);
         $app['config']->set('campaigns.list_sources', ['members' => MemberList::class]);
 
         foreach (static::$bootConfig as $key => $value) {

@@ -72,14 +72,14 @@ it('fills a published nested group in from the defaults', function (): void {
         ->and(config('campaigns.domain_daily_caps'))->toBe(['news.example.com' => 3000]);
 });
 
-it('schedules the pump, the reconciler and pruning without overlapping, each lock its own on the configured store, unless told not to', function (): void {
+it('schedules the pump, the reconciler, pruning and the address checks without overlapping, each lock its own on the configured store, unless told not to', function (): void {
     $scheduled = function (): array {
         app()->forgetInstance(Schedule::class);
 
         $events = [];
 
         foreach (app(Schedule::class)->events() as $event) {
-            if (preg_match('/campaigns:(pump|reconcile|prune)\b/', (string) $event->command, $match) === 1) {
+            if (preg_match('/campaigns:([a-z-]+)/', (string) $event->command, $match) === 1) {
                 $events[$match[1]] = $event;
             }
         }
@@ -90,7 +90,7 @@ it('schedules the pump, the reconciler and pruning without overlapping, each loc
     config()->set('campaigns.cache_store', 'array');
     $events = $scheduled();
 
-    expect($events)->toHaveKeys(['pump', 'reconcile', 'prune'])
+    expect($events)->toHaveKeys(['pump', 'reconcile', 'prune', 'check-addresses', 'refresh-throwaway-domains'])->toHaveCount(5)
         ->and($events['pump'])
         ->expression->toBe('* * * * *')
         ->withoutOverlapping->toBeTrue()
@@ -105,6 +105,18 @@ it('schedules the pump, the reconciler and pruning without overlapping, each loc
         ->expression->toBe('0 0 * * *')
         ->withoutOverlapping->toBeTrue()
         ->expiresAt->toBe(120)
+        ->runInBackground->toBeTrue()
+        // Past its lookups' own time limit, and only once a person ran it.
+        ->and($events['check-addresses'])
+        ->command->toContain('--force --scheduled')
+        ->expression->toBe('0 0 * * *')
+        ->withoutOverlapping->toBeTrue()
+        ->expiresAt->toBe(70)
+        ->runInBackground->toBeTrue()
+        ->and($events['refresh-throwaway-domains'])
+        ->command->toContain('--force')
+        ->expression->toBe('0 0 * * 0')
+        ->withoutOverlapping->toBeTrue()
         ->runInBackground->toBeTrue();
 
     foreach ($events as $event) {

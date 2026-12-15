@@ -19,6 +19,8 @@ use Mozex\Campaigns\Actions\CreateCampaignAction;
 use Mozex\Campaigns\Actions\CreateUploadAction;
 use Mozex\Campaigns\Actions\ReceiveUploadAction;
 use Mozex\Campaigns\Actions\StartCampaignAction;
+use Mozex\Campaigns\Addresses\Dns\Resolver;
+use Mozex\Campaigns\Addresses\Dns\StaticResolver;
 use Mozex\Campaigns\Audiences\CampaignAudience;
 use Mozex\Campaigns\Content\EmailContent;
 use Mozex\Campaigns\Content\EmailSource;
@@ -588,6 +590,26 @@ function fakeGoogle(array|PromiseInterface|Closure $stats = [], array|PromiseInt
 function resolveHosts(array $hosts): void
 {
     app()->instance(HostResolver::class, new StaticHostResolver($hosts));
+}
+
+/**
+ * Answers the address checks' lookups with these mail servers and
+ * addresses, and Gmail's beside them, since the checks trust no resolver
+ * that can't find those. A name left out is one the lookup couldn't tell
+ * about.
+ *
+ * @param  array<string, string|list<string>|null>  $mx
+ * @param  array<string, string|list<string>|null>  $addresses
+ */
+function resolveDomains(array $mx = [], array $addresses = []): StaticResolver
+{
+    $resolver = new StaticResolver(
+        [...['gmail.com' => 'gmail-smtp-in.l.google.com'], ...$mx],
+        [...['gmail-smtp-in.l.google.com' => '142.250.102.27'], ...$addresses],
+    );
+    app()->instance(Resolver::class, $resolver);
+
+    return $resolver;
 }
 
 /**

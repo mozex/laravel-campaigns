@@ -20,6 +20,11 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\RateLimiter;
+use Mozex\Campaigns\Actions\CheckAddressesAction;
+use Mozex\Campaigns\Addresses\Dns\HttpsResolver;
+use Mozex\Campaigns\Addresses\Dns\Resolver;
+use Mozex\Campaigns\Addresses\Dns\SystemResolver;
+use Mozex\Campaigns\Commands\CheckAddressesCommand;
 use Mozex\Campaigns\Commands\CheckCommand;
 use Mozex\Campaigns\Commands\ConnectionsCommand;
 use Mozex\Campaigns\Commands\ImportCommand;
@@ -27,6 +32,7 @@ use Mozex\Campaigns\Commands\ImportProviderSuppressionsCommand;
 use Mozex\Campaigns\Commands\PruneCommand;
 use Mozex\Campaigns\Commands\PumpCommand;
 use Mozex\Campaigns\Commands\ReconcileCommand;
+use Mozex\Campaigns\Commands\RefreshThrowawayDomainsCommand;
 use Mozex\Campaigns\Commands\SyncListCommand;
 use Mozex\Campaigns\Commands\TokenCommand;
 use Mozex\Campaigns\Commands\WebhooksCommand;
@@ -39,6 +45,7 @@ use Mozex\Campaigns\Events\SettingsChangedEvent;
 use Mozex\Campaigns\Listeners\RecordSignInActivity;
 use Mozex\Campaigns\Listeners\RevokeDeletedPersonConnections;
 use Mozex\Campaigns\Listeners\SendCampaignAlert;
+use Mozex\Campaigns\Models\AddressRun;
 use Mozex\Campaigns\Models\ApiToken;
 use Mozex\Campaigns\Models\Asset;
 use Mozex\Campaigns\Models\Campaign;
@@ -47,6 +54,7 @@ use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\CampaignPause;
 use Mozex\Campaigns\Models\ConsentRecord;
+use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\KeptConsent;
 use Mozex\Campaigns\Models\OAuthClient;
 use Mozex\Campaigns\Models\OAuthCode;
@@ -70,6 +78,7 @@ use Mozex\Campaigns\Sending\Drivers\DriverManager;
 use Mozex\Campaigns\Support\HorizonSupervisor;
 use Mozex\Campaigns\Support\Install;
 use Mozex\Campaigns\Support\Settings;
+use Mozex\Campaigns\Support\Stubs;
 use Mozex\Campaigns\Support\Token;
 use Spatie\LaravelPackageTools\Commands\InstallCommand;
 use Spatie\LaravelPackageTools\Package;
@@ -83,7 +92,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
      * The migration stubs, oldest first. A published migration has already
      * run, so a change to the tables after a release is a new stub here.
      */
-    public const MIGRATIONS = ['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_2', 'upgrade_campaigns_tables_to_0_3', 'upgrade_campaigns_tables_to_0_4', 'upgrade_campaigns_tables_to_0_6', 'upgrade_campaigns_tables_to_0_7', 'upgrade_campaigns_tables_to_1_0'];
+    public const MIGRATIONS = ['create_campaigns_tables', 'upgrade_campaigns_tables_to_0_2', 'upgrade_campaigns_tables_to_0_3', 'upgrade_campaigns_tables_to_0_4', 'upgrade_campaigns_tables_to_0_6', 'upgrade_campaigns_tables_to_0_7', 'upgrade_campaigns_tables_to_1_0', 'upgrade_campaigns_tables_to_1_1'];
 
     protected string $repository = 'https://github.com/mozex/laravel-campaigns';
 
@@ -102,6 +111,8 @@ class CampaignsServiceProvider extends PackageServiceProvider
                 PumpCommand::class,
                 ReconcileCommand::class,
                 PruneCommand::class,
+                CheckAddressesCommand::class,
+                RefreshThrowawayDomainsCommand::class,
                 ImportProviderSuppressionsCommand::class,
                 TokenCommand::class,
                 ConnectionsCommand::class,
@@ -162,6 +173,8 @@ class CampaignsServiceProvider extends PackageServiceProvider
             'campaigns.oauth_code' => OAuthCode::class,
             'campaigns.kept_consent' => KeptConsent::class,
             'campaigns.stored_setting' => StoredSetting::class,
+            'campaigns.domain' => Domain::class,
+            'campaigns.address_run' => AddressRun::class,
         ]);
 
         // The config file campaigns:install publishes: the settings apps
@@ -239,12 +252,13 @@ class CampaignsServiceProvider extends PackageServiceProvider
     }
 
     /**
-     * The pump every minute, the reconciler every 15 minutes and pruning
-     * daily, unless the app schedules them itself. Each overlap lock lives on
+     * The pump every minute, the reconciler every 15 minutes, pruning and
+     * the address check daily and the throwaway domains' list weekly,
+     * unless the app schedules them itself. Each overlap lock lives on
      * campaigns.cache_store, a store the app's deploys don't flush, through a
      * mutex of its own so the app's other scheduled commands keep theirs; each
-     * expires a little after the command's longest run. The reconciler and
-     * pruning run in the background, so the app's tasks due in the same
+     * expires a little after the command's longest run. All but the pump
+     * run in the background, so the app's tasks due in the same
      * minute don't wait minutes behind them.
      */
     protected function schedule(Schedule $schedule): void
@@ -259,6 +273,8 @@ class CampaignsServiceProvider extends PackageServiceProvider
             $schedule->command(PumpCommand::class)->everyMinute()->withoutOverlapping(5),
             $schedule->command(ReconcileCommand::class)->everyFifteenMinutes()->withoutOverlapping(20)->runInBackground(),
             $schedule->command(PruneCommand::class)->daily()->withoutOverlapping(120)->runInBackground(),
+            $schedule->command(CheckAddressesCommand::class, ['--force', '--scheduled'])->daily()->withoutOverlapping(CheckAddressesAction::minutes() + 10)->runInBackground(),
+            $schedule->command(RefreshThrowawayDomainsCommand::class, ['--force'])->weekly()->withoutOverlapping(10)->runInBackground(),
         ];
 
         if (is_string($store) && $store !== '') {
@@ -279,6 +295,17 @@ class CampaignsServiceProvider extends PackageServiceProvider
         // register; the active driver resolved afresh each time, so a switch
         // reaches what is resolved after it.
         $this->app->singleton(DriverManager::class);
+
+        // Kept for the process, so a migration that ran is asked for once.
+        $this->app->singleton(Stubs::class);
+
+        // What looks domains up for the address checks, read when asked for.
+        $this->app->bind(Resolver::class, fn (Application $app): Resolver => match ($name = config('campaigns.addresses.resolver')) {
+            'system', null, '' => $app->make(SystemResolver::class),
+            'https' => $app->make(HttpsResolver::class),
+            default => throw CampaignsException::unknownResolver(is_string($name) ? $name : get_debug_type($name)),
+        });
+
         $this->app->bind(CampaignDriver::class, fn (Application $app): CampaignDriver => $app->make(DriverManager::class)->active());
 
         /** @var Repository $config */

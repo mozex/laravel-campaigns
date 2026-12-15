@@ -1,0 +1,80 @@
+# Mail servers that carry mail for many unrelated domains, by the end of their name: mailbox hosts, registrars' mail, forwarders, filters and sending services. Throwaway domains using one say nothing about the others on it.
+# Google
+google.com
+googlemail.com
+# Microsoft
+outlook.com
+mx.microsoft
+# Yahoo, AOL and the internet providers on their servers
+yahoodns.net
+mail.yahoo.com
+# Apple
+icloud.com
+# Zoho
+zoho.com
+zoho.eu
+zoho.in
+zohomail.com
+# Yandex and Mail.ru
+yandex.net
+yandex.ru
+mail.ru
+# Privacy and independent mailbox hosts
+protonmail.ch
+messagingengine.com
+tutanota.de
+mailbox.org
+posteo.de
+runbox.com
+migadu.com
+pobox.com
+# Cloudflare's routing
+cloudflare.net
+cf-emailsecurity.net
+# Registrars and web hosts
+secureserver.net
+registrar-servers.com
+privateemail.com
+jellyfish.systems
+hostinger.com
+titan.email
+ovh.net
+ionos.com
+ionos.de
+ionos.co.uk
+kundenserver.de
+1and1.com
+gandi.net
+rzone.de
+one.com
+dreamhost.com
+emailsrvr.com
+hostedemail.com
+infomaniak.ch
+stackmail.com
+loopia.se
+domeneshop.no
+spamfilter.io
+mailspamprotection.com
+atmailcloud.com
+alibaba.com
+qq.com
+netease.com
+# Forwarders
+improvmx.com
+forwardemail.net
+simplelogin.co
+addy.io
+# Filters in front of a company's own mail
+mimecast.com
+pphosted.com
+barracudanetworks.com
+messagelabs.com
+trendmicro.com
+spamexperts.com
+# Sending services that also take mail
+mailgun.org
+sendgrid.net
+postmarkapp.com
+amazonaws.com
+amazonses.com

@@ -1,0 +1,82 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+/*
+ * What 1.1 adds to the tables the earlier migrations made. Published
+ * migrations already ran, so each version's changes come as a migration of
+ * their own.
+ */
+return new class extends Migration
+{
+    public function up(): void
+    {
+        $binary = in_array(Schema::getConnection()->getDriverName(), ['mysql', 'mariadb'], true) ? 'utf8mb4_bin' : null;
+
+        // One row per domain on a subscriber's address, with what DNS and
+        // the package's lists say about it. state unknown with no checked_at
+        // is a domain nothing has looked up yet; one is due once check_after
+        // is null or past.
+        Schema::create('campaign_domains', function (Blueprint $table) use ($binary): void {
+            $table->id();
+            $table->string('domain', 253)->collation($binary)->unique();
+            // The mailbox provider its name says (gmail.com), and the one its
+            // mail servers say (a business domain hosted by Google).
+            $table->string('provider', 16)->nullable();
+            $table->string('mail_provider', 16)->nullable();
+            $table->string('state', 16)->default('unknown');
+            $table->string('reason', 32)->nullable();
+            // Its mail servers answer with private addresses only.
+            $table->boolean('private_mx')->default(false);
+            // Its mail servers' names by preference, 10 at most.
+            $table->jsonb('mx_hosts')->nullable();
+            $table->string('throwaway', 16)->nullable();
+            $table->boolean('parked')->default(false);
+            $table->string('typo_of', 253)->nullable();
+            // Lookups in a row that couldn't tell.
+            $table->unsignedSmallInteger('unknown_count')->default(0);
+            $table->timestamp('checked_at')->nullable();
+            // The first of the definite answers that say it takes no mail.
+            $table->timestamp('dead_at')->nullable();
+            $table->timestamp('check_after')->nullable()->index();
+            $table->timestamps();
+        });
+
+        // Each run of the address check that wrote, one record's aside: the
+        // schedule does nothing until a person has run it for everyone once,
+        // and a cache would forget that at its next flush.
+        Schema::create('campaign_address_runs', function (Blueprint $table): void {
+            $table->id();
+            $table->boolean('by_hand');
+            // Whom it was about: everyone, or one list.
+            $table->string('scope', 16);
+            $table->unsignedInteger('addresses')->default(0);
+            $table->unsignedInteger('domains')->default(0);
+            // Due, but not looked up before the run's time ran out.
+            $table->unsignedInteger('domains_left')->default(0);
+            // The resolver didn't answer the lookup that proves it works.
+            $table->boolean('canary_failed')->default(false);
+            $table->timestamp('started_at')->useCurrent();
+            $table->timestamp('finished_at')->nullable();
+        });
+
+        Schema::table('campaign_subscribers', function (Blueprint $table) use ($binary): void {
+            // Written with the address: its domain, and for a Gmail address
+            // the one inbox every spelling of it reaches.
+            $table->string('domain', 253)->nullable()->collation($binary)->index();
+            $table->string('inbox', 254)->nullable()->collation($binary)->index();
+            // What the address checks read from the name alone, and the
+            // fingerprint of the rules they read it with.
+            $table->string('address_state', 16)->nullable();
+            $table->jsonb('address_reasons')->nullable();
+            $table->unsignedInteger('address_rules')->nullable();
+            // The last column added, by which the package tells that all of
+            // this ran (Support\Stubs): keep it last.
+            $table->timestamp('address_checked_at')->nullable();
+        });
+    }
+};

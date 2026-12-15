@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns;
 
+use Mozex\Campaigns\Addresses\Dns\Resolver;
+use Mozex\Campaigns\Contracts\AddressCheck;
 use Mozex\Campaigns\Contracts\CampaignDriver;
 use Mozex\Campaigns\Contracts\ListSource;
 use Mozex\Campaigns\Enums\BlockReason;
@@ -11,6 +13,7 @@ use Mozex\Campaigns\Enums\UploadPurpose;
 use Mozex\Campaigns\Imports\ImportedContact;
 use Mozex\Campaigns\Templates\StarterTemplates;
 use RuntimeException;
+use Throwable;
 
 class CampaignsException extends RuntimeException
 {
@@ -589,5 +592,34 @@ class CampaignsException extends RuntimeException
     public static function invalidCsv(array $problems): self
     {
         return new self("The CSV can't be imported:\n- ".implode("\n- ", $problems));
+    }
+
+    public static function invalidAddressCheck(string $name): self
+    {
+        return new self('The address check "'.mb_strimwidth($name, 0, 40, '...').'" in campaigns.addresses.checks must be a class implementing '.AddressCheck::class.', or null to drop it.');
+    }
+
+    /**
+     * Names the two classes only: the check's own message may quote the
+     * address it was reading.
+     */
+    public static function addressCheckFailed(string $check, Throwable $exception): self
+    {
+        return new self("The address check {$check} threw ".$exception::class.', so it counted against nobody: each address it failed on was read by the other checks alone.');
+    }
+
+    public static function domainListUnreadable(string $list): self
+    {
+        return new self("The package's list of domains \"{$list}\" can't be read from its resources folder: install the package again.");
+    }
+
+    public static function throwawayListRefused(string $reason): self
+    {
+        return new self("The fetched list of throwaway domains was not used: {$reason}. The copy in use stays.");
+    }
+
+    public static function unknownResolver(string $name): self
+    {
+        return new self('campaigns.addresses.resolver (CAMPAIGNS_ADDRESSES_RESOLVER) names "'.mb_strimwidth($name, 0, 40, '...').'": it is "system" or "https". To look domains up another way, bind '.Resolver::class.' in a service provider.');
     }
 }

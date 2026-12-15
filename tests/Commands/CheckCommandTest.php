@@ -17,6 +17,8 @@ use Illuminate\Support\Sleep;
 use Laravel\Horizon\HorizonServiceProvider;
 use Laravel\Horizon\ProvisioningPlan;
 use Mozex\Campaigns\Actions\PumpCampaignsAction;
+use Mozex\Campaigns\Addresses\Dns\Resolver;
+use Mozex\Campaigns\Addresses\Dns\StaticResolver;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\CampaignsServiceProvider;
 use Mozex\Campaigns\Contracts\CampaignDriver;
@@ -692,6 +694,63 @@ describe('--network', function (): void {
             ->and($output)->toContain('skip  public routes: can\'t check from here: "https://app.test/" leads into a private or reserved network');
 
         Http::assertNothingSent();
+    });
+
+    it('tries the resolver the address checks use, and only warns', function (array $mx, array $addresses, string $line): void {
+        healthySetup();
+        config(['campaigns.url' => 'https://app.test']);
+        resolveHosts(['app.test' => ['127.0.0.1']]);
+        Http::preventStrayRequests();
+        app()->instance(Resolver::class, new class($mx, $addresses) extends StaticResolver
+        {
+            public function mx(array $domains): array
+            {
+                // The name nobody registered is another one each time.
+                return count($domains) === 1 && str_starts_with($domains[0], 'campaigns-check-')
+                    ? [$domains[0] => parent::mx(['unregistered'])['unregistered']]
+                    : parent::mx($domains);
+            }
+        });
+
+        [$status, $output] = checkSetup(['--network' => true]);
+
+        expect($status)->toBe(0)->and($output)->toContain($line);
+    })->with([
+        'one to be trusted' => [
+            ['gmail.com' => 'mx.google.com', 'unregistered' => []], ['dnssec-failed.org' => null],
+            'ok    domain lookups: gmail.com answers with its mail servers, a name nobody registered with none, and a lookup that fails isn\'t read as none.',
+        ],
+        'one that doesn\'t check DNSSEC' => [
+            ['gmail.com' => 'mx.google.com', 'unregistered' => []], ['dnssec-failed.org' => '96.99.227.255'],
+            'ok    domain lookups: gmail.com answers with its mail servers and a name nobody registered with none. This resolver doesn\'t check DNSSEC',
+        ],
+        'one that calls a failed lookup none' => [
+            ['gmail.com' => 'mx.google.com', 'unregistered' => []], ['dnssec-failed.org' => []],
+            'warn  domain lookups: the resolver answers "no such records" where the lookup failed (dnssec-failed.org',
+        ],
+        'one that answers for names that don\'t exist' => [
+            ['gmail.com' => 'mx.google.com', 'unregistered' => 'mx.isp.net'], ['dnssec-failed.org' => null],
+            'warn  domain lookups: the resolver gives mail servers for a name nobody registered',
+        ],
+        'one that can\'t tell a name is gone' => [
+            ['gmail.com' => 'mx.google.com', 'unregistered' => null], ['dnssec-failed.org' => null],
+            'warn  domain lookups: the resolver couldn\'t tell that a name nobody registered doesn\'t exist',
+        ],
+        'one that is down' => [
+            [], [],
+            'warn  domain lookups: no mail servers came back for gmail.com, which has some, so the address checks judge no domain from here',
+        ],
+    ]);
+
+    it('names a resolver setting it can\'t use', function (): void {
+        healthySetup();
+        config(['campaigns.url' => 'https://app.test', 'campaigns.addresses.resolver' => 'cloudflare']);
+        resolveHosts(['app.test' => ['127.0.0.1']]);
+        (new CampaignsServiceProvider(app()))->packageRegistered();
+
+        [$status, $output] = checkSetup(['--network' => true]);
+
+        expect($status)->toBe(0)->and($output)->toContain('warn  domain lookups: campaigns.addresses.resolver (CAMPAIGNS_ADDRESSES_RESOLVER) names "cloudflare"');
     });
 
     it('names a challenge or a cached answer, and only warns', function (array $answers, string $words): void {

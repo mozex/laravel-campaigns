@@ -18,13 +18,14 @@ use Mozex\Campaigns\Support\SetupChecks;
  * and the package's routes through the app's own kernel. It exits 1 only
  * when a piece a campaign needs fails; an extra left unset or a risk the
  * app may accept warns. With --network it also fetches the routes through
- * campaigns.url from outside and reads the service's webhooks, which only
- * ever warn. It runs in no deploy by itself.
+ * campaigns.url from outside, reads the service's webhooks and tries the
+ * resolver the address checks use, which only ever warn. It runs in no
+ * deploy by itself.
  */
 class CheckCommand extends Command
 {
     protected $signature = 'campaigns:check
-        {--network : Also fetch the package\'s routes through campaigns.url from outside, and read the sending service\'s webhooks}';
+        {--network : Also fetch the package\'s routes through campaigns.url from outside, read the sending service\'s webhooks and try the resolver the address checks use}';
 
     protected $description = 'Check the package\'s setup: the driver and its mailer, the queue, the cache store, the scheduler, the migrations and the routes';
 
@@ -50,7 +51,7 @@ class CheckCommand extends Command
         $lines = [...$lines, ...RouteProbes::server()];
 
         if ($this->option('network')) {
-            $lines = [...$lines, ...$network->run($driver, $name), $network->webhooks($driver, $name)];
+            $lines = [...$lines, ...$network->run($driver, $name), $network->webhooks($driver, $name), $network->resolver()];
         }
 
         foreach ($lines as $line) {
