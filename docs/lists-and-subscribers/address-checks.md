@@ -36,7 +36,7 @@ A wrong "undeliverable" would cost you a real reader, so only definite answers c
 
 ## Proof that mail arrived
 
-Every campaign email adds evidence. A delivery your sending service reports, an open or click by a person, and a confirmed double opt-in each prove the address on the subscriber's own row. Machines prove nothing: a scanner may be opening a returned copy of an email that bounced. The first check also reads the campaigns each address already had, so a list that has been mailed starts out mostly proven.
+Every campaign email adds evidence. A delivery your sending service reports, an open or click by a person, and a confirmed double opt-in each prove the address on the subscriber's own row. Machines prove nothing: a scanner may be opening a returned copy of an email that bounced. The first check also reads the deliveries, opens and clicks already recorded for each address, so with a driver that reads deliveries back, a list that has been mailed starts out mostly proven. With one that reads nothing back (plain SMTP), only opens and clicks prove an address.
 
 Proof lasts as long as the provider keeps a mailbox nobody signs in to: 24 months on Gmail, 12 elsewhere (`campaigns.addresses.proof_months`). It outweighs a spelling rule, so an old Gmail name shorter than today's minimum isn't undeliverable once mail reached it, but never a dead domain. A bounce or a full mailbox after the last proof makes the address `risky` until mail gets through again.
 
