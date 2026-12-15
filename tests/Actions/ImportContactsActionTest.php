@@ -565,7 +565,9 @@ it('proves an address by another service\'s open or click, whatever dates the ro
     Subscriber::factory()->create(['email' => 'tie@example.com']);
     Subscriber::factory()->create(['email' => 'newer@example.com', 'proven_at' => now()->subWeek(), 'proven_by' => 'delivered']);
     Subscriber::factory()->create(['email' => 'years@example.com']);
-    Subscriber::factory()->create(['email' => 'active@example.com']);
+    // Dates the row holds prove nothing: they follow the person across an
+    // address change.
+    Subscriber::factory()->create(['email' => 'active@example.com', 'last_opened_at' => $date(1), 'last_clicked_at' => $date(1)]);
     Subscriber::factory()->blocked()->create(['email' => 'kept@example.com']);
     $member = Member::query()->create(['email' => 'member@example.com']);
 

@@ -8,7 +8,7 @@ A check reads each address and looks up in DNS whether its domain takes mail. It
 
 Every address has one, worked out from what the checks found each time it is read:
 
-- `proven`: mail reached it lately (a campaign's or the app's own delivery, a person's open or click, a confirmed sign-up or address): 24 months on Gmail, 12 elsewhere. It outweighs a spelling rule, never a dead domain.
+- `proven`: mail reached it lately (a campaign's or the app's own delivery, a person's open or click, a confirmed sign-up or address, or an import's delivery, open or click): 24 months on Gmail, 12 elsewhere. It outweighs a spelling rule, never a dead domain.
 - `likely`: the app knows a real person is behind it.
 - `unknown`: checked, with nothing for or against it.
 - `risky`: something about the address or its domain goes with bounces. Most risky addresses are still real people, so never treat one as a reason to remove or block someone.

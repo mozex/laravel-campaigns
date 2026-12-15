@@ -30,7 +30,8 @@ readonly class ImportedContact
 
     /**
      * @param  array<string, mixed>  $customFields  Free-form data, added to what the subscriber lacks.
-     * @param  ?CarbonInterface  $lastOpenedAt  The last open a person made, never a mail app's automatic one.
+     * @param  ?CarbonInterface  $lastOpenedAt  The other system's last open of its email to the address, which proves it takes mail (that system can't tell a machine's open from a person's); it only ever moves later.
+     * @param  ?CarbonInterface  $lastClickedAt  The other system's last click in its email to the address, which proves it takes mail; it only ever moves later.
      * @param  bool  $optOut  The other system had the person opted out of marketing.
      * @param  ?BlockReason  $block  The other system couldn't or mustn't mail the address, and why.
      * @param  array<string, mixed>  $meta  Kept in this contact's consent records, such as its original lists and the date it was added there.
