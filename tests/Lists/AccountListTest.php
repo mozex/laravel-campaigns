@@ -109,6 +109,7 @@ it('keeps the confirmed address while a change waits, never taking another perso
 });
 
 it('proves a confirmed address at its confirmation, or at a later proof the app adds, never while a change waits', function (): void {
+    $this->freezeSecond();
     $account = Account::query()->create(['email' => 'ana@example.com']);
     $account->forceFill(['email_verified_at' => now()->subYear()])->save();
 
