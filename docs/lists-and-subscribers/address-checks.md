@@ -132,9 +132,9 @@ Campaigns skip the undeliverable by themselves. To stop other people too, say th
 {"lists": ["old-shop"], "audience": {"filters": {"verdicts": ["risky"]}}}
 ```
 
-Its dry run, the default, counts the people it would block (those not blocked yet), with their verdicts and how many people outside it share a Gmail inbox with them: a block stops every address of the inbox. The run takes that count back and is refused when the number has changed, as a campaign's start is. It needs lists, a saved audience or filters that narrow, so it never blocks everyone.
+Its dry run, the default, counts the people it would block (those not blocked yet), with their verdicts and how many people outside it share a Gmail inbox with them: a block stops every address of the inbox. The run takes that count back and is refused when the number has changed, as a campaign's start is. It needs lists, a saved audience or filters, and it's refused when they name everyone not blocked yet.
 
-The blocks are made on your campaigns queue, 500 people at a time, with the reason `bulk` and the batch's id. People already blocked keep their first reason, and nobody who subscribes after the approval is caught. A saved audience is copied when you approve, so editing it later changes nothing.
+The blocks are made on your campaigns queue, 500 people at a time, with the reason `bulk` and the batch's id. People already blocked keep their first reason, and nobody who subscribes after the approval is caught. A saved audience is copied when you approve, so editing it later changes nothing. Asking again for the same people before their batch ends (its job still waiting, or stopped) carries on with that batch rather than starting a second one.
 
 `undo_block_batch` lifts the batch: everyone it still blocks gets mail again, with their count of soft bounces as it was. Someone blocked since for another reason (a bounce, a complaint, a block by hand) stays blocked, even if the batch blocked them first, so an undo never sends mail to an address that failed. An undo started while the block still runs stops it, and sees every block it made. The batch id is in `block_by_filter`'s answer and in `get_subscriber`'s `blocked_batch`. Since `bulk` belongs to blocks made here, the contacts import refuses it as a reason.
 

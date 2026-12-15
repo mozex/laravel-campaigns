@@ -19,6 +19,7 @@ use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Mcp\Schemas;
 use Mozex\Campaigns\Models\BlockBatch;
 use Mozex\Campaigns\Reports\BlockBatchSummary;
+use Mozex\Campaigns\Support\Stubs;
 
 #[Name('undo_block_batch')]
 #[Title('Undo a block by filter')]
@@ -43,7 +44,7 @@ class UndoBlockBatchTool extends CampaignsTool
         return [
             'dry_run' => $schema->boolean(),
             'holding' => $schema->integer()->description('People it still blocks.'),
-            'changed' => $schema->boolean()->description('With dry_run false: false when it was undone already.'),
+            'changed' => $schema->boolean()->description('With dry_run false: false when its undo had ended already. An undo still running is queued again.'),
             'batch' => Schemas::blockBatch($schema),
             'notes' => $schema->array()->items($schema->string()),
         ];
@@ -55,6 +56,10 @@ class UndoBlockBatchTool extends CampaignsTool
             'batch' => ['required', 'integer', 'min:1'],
             'dry_run' => ['nullable', 'boolean'],
         ]);
+
+        if (! Stubs::ran('1.1')) {
+            throw CampaignsException::blockNeedsMigration();
+        }
 
         $batch = BlockBatch::query()->find((int) $input['batch']) ?? throw CampaignsException::unknownBlockBatch();
         $dryRun = (bool) ($input['dry_run'] ?? true);

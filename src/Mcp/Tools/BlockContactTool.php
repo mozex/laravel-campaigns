@@ -35,7 +35,7 @@ class BlockContactTool extends CampaignsTool
     protected function output(JsonSchema $schema): array
     {
         return [
-            'changed' => $schema->boolean()->description('False when the address was already blocked; its first reason stands.'),
+            'changed' => $schema->boolean()->description('False when the address was already blocked: its first reason stands, but a block by filter\'s becomes manual, so that batch\'s undo leaves it.'),
             'subscriber' => Schemas::subscriberState($schema),
         ];
     }

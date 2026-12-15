@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Mozex\Campaigns\Actions;
 
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Mozex\Campaigns\Addresses\AddressScope;
+use Mozex\Campaigns\Addresses\BounceRates;
 use Mozex\Campaigns\Addresses\GmailInboxes;
-use Mozex\Campaigns\Addresses\Verdicts;
+use Mozex\Campaigns\Addresses\Risks;
 use Mozex\Campaigns\Audiences\AudienceDefinition;
 use Mozex\Campaigns\Audiences\SubscriberFilters;
 use Mozex\Campaigns\CampaignsException;
@@ -40,6 +43,17 @@ class BlockByFilterAction
      */
     public const CHUNK = 500;
 
+    /**
+     * Rows the dry run reads at a time.
+     */
+    protected const ROW_CHUNK = 5000;
+
+    /**
+     * The lock in campaigns.cache_store a run holds while it looks for an
+     * open batch of the same people and makes one.
+     */
+    protected const LOCK = 'campaigns:block-by-filter';
+
     public function __construct(protected BlockAction $block) {}
 
     /**
@@ -55,42 +69,70 @@ class BlockByFilterAction
     {
         $stored = static::usable($scope);
         $max = (int) Subscriber::query()->max('id');
-        $people = BlockBatch::unblockedIn($stored, $max)->count();
+        $risks = new Risks(BounceRates::current());
         $verdicts = array_fill_keys(array_column(AddressVerdict::cases(), 'value'), 0);
 
-        foreach (AddressVerdict::cases() as $verdict) {
-            $verdicts[$verdict->value] = $people === 0 ? 0 : Verdicts::where(BlockBatch::unblockedIn($stored, $max), $verdict)->count();
-        }
+        // One pass over plain rows, the verdicts worked out as the preview
+        // works them out: every pass works the audience's filters out again.
+        BlockBatch::unblockedIn($stored, $max)->toBase()->select(['id', 'email', ...$risks->columns()])->chunkById(static::ROW_CHUNK, function (Collection $rows) use ($risks, &$verdicts): void {
+            $risks->load($rows);
+
+            foreach ($rows as $row) {
+                $verdicts[$risks->of($row)->verdict->value]++;
+            }
+        }, 'id');
+
+        $people = array_sum($verdicts);
+        static::refuseEveryone($people, $max);
 
         return ['people' => $people, 'by_verdict' => $verdicts, 'shared_inbox' => $people === 0 ? 0 : static::sharedInbox($stored, $max)];
     }
 
     /**
      * Starts the batch once the people not blocked yet are the number
-     * approved, and queues its job.
+     * approved, and queues its job. The same people asked for again while
+     * a batch of theirs hasn't ended (its job still waiting, stopped, or
+     * lost) queue that batch's job again rather than a second batch, whose
+     * undo would lift only the half it blocked; it blocks nobody that
+     * batch's approval didn't cover.
      *
      * @throws CampaignsException when it narrows nothing, names nobody to block, or the count differs
      */
     public function execute(AddressScope $scope, int $approved, ConsentContext $context): BlockBatch
     {
         $stored = static::usable($scope);
-        $max = (int) Subscriber::query()->max('id');
-        $people = BlockBatch::unblockedIn($stored, $max)->count();
 
-        if ($people === 0) {
-            throw CampaignsException::nobodyToBlock();
-        }
+        // So two runs asked for at once can't both find no batch.
+        $batch = Cache::store(config('campaigns.cache_store'))->lock(static::LOCK, 30)->block(10, function () use ($stored, $approved, $context): BlockBatch {
+            $open = BlockBatch::query()->whereNull('finished_at')->whereNull('undone_at')->orderBy('id')->get()
+                ->first(fn (BlockBatch $batch): bool => $batch->audience == $stored);
 
-        if ($people !== $approved) {
-            throw CampaignsException::blockCountChanged($approved, $people);
-        }
+            if ($open !== null) {
+                $open->update(['error' => null]);
 
-        $batch = BlockBatch::query()->create([
-            'by' => static::by($context),
-            'audience' => $stored,
-            'people' => $people,
-            'max_id' => $max,
-        ]);
+                return $open;
+            }
+
+            $max = (int) Subscriber::query()->max('id');
+            $people = BlockBatch::unblockedIn($stored, $max)->count();
+
+            if ($people === 0) {
+                throw CampaignsException::nobodyToBlock();
+            }
+
+            static::refuseEveryone($people, $max);
+
+            if ($people !== $approved) {
+                throw CampaignsException::blockCountChanged($approved, $people);
+            }
+
+            return BlockBatch::query()->create([
+                'by' => static::by($context),
+                'audience' => $stored,
+                'people' => $people,
+                'max_id' => $max,
+            ]);
+        });
 
         BlockBatchJob::dispatch($batch->id, false, $context)->afterCommit();
 
@@ -160,8 +202,23 @@ class BlockByFilterAction
     }
 
     /**
-     * People outside the block, not blocked yet, on a Gmail inbox one it
-     * blocks reaches.
+     * Refuses a block of everyone not blocked yet, however its filters put
+     * it ("blocked": false, every verdict).
+     *
+     * @throws CampaignsException
+     */
+    protected static function refuseEveryone(int $people, int $max): void
+    {
+        if ($people > 0 && $people === Subscriber::query()->whereNull('blocked_at')->where('id', '<=', $max)->count()) {
+            throw CampaignsException::blockNarrowsNothing();
+        }
+    }
+
+    /**
+     * People outside the block whom it stops through their Gmail inbox: not
+     * opted out or blocked, on an inbox nothing stops yet that someone it
+     * blocks reaches. Everyone mailable on those inboxes, less those in the
+     * block.
      *
      * @param  array{lists: list<int>, audience: ?array<string, mixed>, saved_filters?: ?array<string, mixed>}  $stored
      */
@@ -171,10 +228,10 @@ class BlockByFilterAction
             return 0;
         }
 
-        $inboxes = fn (): Builder => BlockBatch::unblockedIn($stored, $max)->whereNotNull('inbox');
-        $onThem = Subscriber::query()->whereNull('blocked_at')->whereIn('inbox', $inboxes()->select('inbox'))->count();
+        $mailable = fn (Builder $query): Builder => GmailInboxes::whereNotStopped($query->whereNotNull('inbox')->whereNull('blocked_at')->whereNull('opted_out_at'));
+        $onThem = $mailable(Subscriber::query())->whereIn('inbox', BlockBatch::unblockedIn($stored, $max)->whereNotNull('inbox')->select('inbox'))->count();
 
-        return max(0, $onThem - $inboxes()->count());
+        return max(0, $onThem - $mailable(BlockBatch::unblockedIn($stored, $max))->count());
     }
 
     /**

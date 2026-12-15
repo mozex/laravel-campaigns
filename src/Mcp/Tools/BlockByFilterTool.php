@@ -21,7 +21,7 @@ use Mozex\Campaigns\Reports\BlockBatchSummary;
 
 #[Name('block_by_filter')]
 #[Title('Block people by filter')]
-#[Description('Blocks many people at once as one batch, which undo_block_batch lifts: those subscribed on lists, in an audience (a saved audience, filters such as verdicts), or both; never everyone. A dry run (the default) answers how many it would block, people not blocked yet, with their verdicts and how many others share a Gmail inbox with them: a block stops every address of its inbox. Tell the person, then run it with dry_run false and people set to that number once they approve; it is refused when the number has changed. It answers at once and blocks on the queue; undo_block_batch\'s dry run shows how far it got. One address: block_contact.')]
+#[Description('Blocks many people at once as one batch, which undo_block_batch lifts: those subscribed on lists, in an audience (a saved audience, filters such as verdicts), or both; never everyone. A dry run (the default) answers how many it would block, people not blocked yet, with their verdicts and how many others share a Gmail inbox with them: a block stops every address of its inbox. Tell the person, then run it with dry_run false and people set to that number once they approve; it is refused when the number has changed. The same people asked for again while their batch hasn\'t ended carry on with that batch. It answers at once and blocks on the queue; undo_block_batch\'s dry run shows how far it got. One address: block_contact.')]
 #[IsOpenWorld(false)]
 #[IsDestructive]
 class BlockByFilterTool extends CampaignsTool
@@ -51,7 +51,7 @@ class BlockByFilterTool extends CampaignsTool
                 array_column(AddressVerdict::cases(), 'value'),
                 array_map(fn (): mixed => $schema->integer()->required(), AddressVerdict::cases()),
             ))->description('Those people by the verdict on their address.'),
-            'shared_inbox' => $schema->integer()->description('People outside it, not blocked yet, who share a Gmail inbox with someone it blocks: the block stops them too.'),
+            'shared_inbox' => $schema->integer()->description('People outside it who are mailable on a Gmail inbox someone it blocks reaches: the block stops them too.'),
             'batch' => Schemas::blockBatch($schema)->description('The batch, once it runs.'),
             'notes' => $schema->array()->items($schema->string()),
         ];

@@ -11,7 +11,7 @@ Moving from another email service means bringing its contacts, opt-outs, blocks 
 php artisan campaigns:import storage/app/old-service.csv --list=newsletter --create-list="Newsletter" --source=old-service
 ```
 
-The file's first line names its columns: `email` (required), `name`, `first_name`, `locale`, `timezone`, `country`, `last_opened_at`, `last_clicked_at`, `last_active_at`, `first_mailed_at`, `last_delivered_at`, `opted_out` (`yes`, `no`, `true`, `false`, `1` or `0`), `blocked` (`hard_bounce`, `complaint` or another block reason), `custom_fields.<name>` for a custom field and `meta.<name>` for a value kept on the consent records. Values are separated by commas, semicolons or tabs, and the file is UTF-8. It's the same format agents upload, without their 2,000-row limit: the command reads the file one row at a time.
+The file's first line names its columns: `email` (required), `name`, `first_name`, `locale`, `timezone`, `country`, `last_opened_at`, `last_clicked_at`, `last_active_at`, `first_mailed_at`, `last_delivered_at`, `opted_out` (`yes`, `no`, `true`, `false`, `1` or `0`), `blocked` (`hard_bounce`, `complaint` or another block reason, `bulk` aside), `custom_fields.<name>` for a custom field and `meta.<name>` for a value kept on the consent records. Values are separated by commas, semicolons or tabs, and the file is UTF-8. It's the same format agents upload, without their 2,000-row limit: the command reads the file one row at a time.
 
 - Without `--force` it's a dry run: each row is imported and rolled back, so the counts are the real run's.
 - The whole file is checked before anything is written. A header it can't read, text that isn't UTF-8, or a row with more values than the header has columns refuses the file, naming rows by number.

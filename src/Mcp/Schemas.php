@@ -202,7 +202,7 @@ class Schemas
     {
         return $schema->object([
             'id' => $schema->integer()->required()->description('Its batch id, which undo_block_batch takes.'),
-            'status' => $schema->string()->enum(array_column(BlockBatchStatus::cases(), 'value'))->required()->description('blocking: its job is still blocking; blocked: done; stopped: its job stopped with an error (error says why), which asking undo_block_batch again, or block_by_filter again for the people it left, gets past; undoing; undone.'),
+            'status' => $schema->string()->enum(array_column(BlockBatchStatus::cases(), 'value'))->required()->description('blocking: its job is still blocking; blocked: done; stopped: its job stopped with an error (error says why), which the same block_by_filter asked for again, or its undo, carries on from; undoing; undone.'),
             'people' => $schema->integer()->required()->description('The people not blocked yet it was approved for.'),
             'blocked' => $schema->integer()->required()->description('How many it has blocked so far.'),
             'unblocked' => $schema->integer()->required()->description('How many its undo has unblocked so far.'),

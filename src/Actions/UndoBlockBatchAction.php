@@ -23,7 +23,7 @@ use Mozex\Campaigns\Support\DatabaseErrors;
  */
 class UndoBlockBatchAction
 {
-    public function __construct(protected UnblockAction $unblock) {}
+    public function __construct(protected UnblockAction $unblock, protected ForgetSubscriberAction $forget) {}
 
     /**
      * How many people the batch still holds.
@@ -35,7 +35,8 @@ class UndoBlockBatchAction
 
     /**
      * Marks the batch undone and queues its undo, or queues again an undo
-     * whose job stopped. Returns false when it was undone already.
+     * that hasn't ended (its job stopped, or was lost). Returns false when
+     * its undo had ended already.
      */
     public function execute(BlockBatch $batch, ConsentContext $context): bool
     {
@@ -43,7 +44,7 @@ class UndoBlockBatchAction
             $locked = BlockBatch::query()->lockForUpdate()->findOrFail($batch->id);
 
             if ($locked->undone_at !== null) {
-                if ($locked->undo_finished_at !== null || $locked->error === null) {
+                if ($locked->undo_finished_at !== null) {
                     return false;
                 }
 
@@ -92,7 +93,17 @@ class UndoBlockBatchAction
                 $batchContext = $context->withMeta(['batch' => $locked->id]);
 
                 foreach (Subscriber::query()->whereKey($ids)->orderBy('id')->get() as $subscriber) {
-                    $unblocked += (int) $this->unblock->execute($subscriber, $batchContext, $locked);
+                    if (! $this->unblock->execute($subscriber, $batchContext, $locked)) {
+                        continue;
+                    }
+
+                    $unblocked++;
+
+                    // Kept for its block alone (the person left, or moved to
+                    // another address), so nothing keeps the address now.
+                    if (ForgetSubscriberAction::isKeptOnly($subscriber)) {
+                        $this->forget->execute($subscriber);
+                    }
                 }
 
                 $locked->update(['undo_last_id' => max($ids), 'unblocked' => $locked->unblocked + $unblocked, 'error' => null]);

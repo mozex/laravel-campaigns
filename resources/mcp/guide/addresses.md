@@ -19,13 +19,13 @@ Every address has one, worked out from what the checks found each time it is rea
 
 Campaigns leave out the `undeliverable`, unless the app turned that off (`addresses.leave_out_undeliverable` in `get_settings`; change it only when the person asks). No other verdict stops anyone. `preview_audience` counts them in `dropped.undeliverable`.
 
-To leave people out of one campaign by verdict or mailbox provider, as the person chooses (from a forecast's `advice`, say), its audience's filters take `verdicts` and `providers`: `{"filters": {"verdicts": ["proven", "likely", "unknown"]}}`. `providers` is refused until the first check has read the addresses the app had before 1.1.
+To leave people out of one campaign by verdict or mailbox provider, as the person chooses, its audience's filters take `verdicts` and `providers`: `{"filters": {"verdicts": ["proven", "likely", "unknown"]}}`. They combine with AND, so they can leave out a verdict or a provider, never one verdict at one provider: for such a choice of a forecast's `advice`, preview the audience and give the person its count beside the advice's. `providers` is refused until the first check has read the addresses the app had before 1.1.
 
 ## One Gmail inbox
 
 Gmail ignores the dots in a name and anything after a `+`, so `jane.doe@gmail.com` and `janedoe+shop@gmail.com` reach one person. A campaign mails one address of such an inbox, and none once any of them opted out or was blocked. `dropped.shared_inbox` counts the rest.
 
-`get_subscriber` shows `inbox_stopped` for someone another address of their inbox stops: their own row has nothing against it, and they are still never mailed. Say so when the person asks why someone gets nothing. Only that person's own new consent lifts an opt-out, and only `unblock_contact` on the blocked address lifts a block.
+`get_subscriber` shows `inbox_stopped` for someone another address of their inbox stops: their own row has nothing against it, and they are still never mailed. Say so when the person asks why someone gets nothing. Only that person's own new consent lifts an opt-out, and only `unblock_contact` on the blocked address, or `undo_block_batch` for a block by filter, lifts a block.
 
 ## Reasons
 
@@ -62,7 +62,7 @@ The report's `bounces_by_group` shows afterwards what was expected of each group
 
 ## Blocking many at once
 
-`block_by_filter` blocks the people on lists or in an audience as one batch, only when the person asks for it (fake sign-ups, a bought list), never to lower a forecast. Its dry run, the default, counts the people it would block with their verdicts, and `shared_inbox`: those outside it whose Gmail inbox it stops too. Tell the person both, then run it with `dry_run` false and `people` set to that count. It blocks on the queue.
+`block_by_filter` blocks the people on lists or in an audience as one batch, only when the person asks for it (fake sign-ups, a bought list), never to lower a forecast. Its dry run, the default, counts the people it would block with their verdicts, and `shared_inbox`: those outside it whose Gmail inbox it stops too. Tell the person both, then run it with `dry_run` false and `people` set to that count. It blocks on the queue; asked for again before its batch ends, it carries on with that batch.
 
 `undo_block_batch` lifts a batch: its id is in that answer and in `get_subscriber`'s `blocked_batch`. Its dry run shows how far the batch got and how many it still blocks. Someone blocked since for another reason stays blocked.
 

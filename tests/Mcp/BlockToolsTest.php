@@ -52,3 +52,11 @@ it('blocks by filter after a dry run of the approved count, and undoes it as one
         ->and(structuredContent(agent()->tool(UndoBlockBatchTool::class, ['batch' => $run['batch']['id'], 'dry_run' => false]))['changed'])->toBeFalse()
         ->and(BlockBatch::query()->count())->toBe(1);
 });
+
+it('refuses both before the 1.1 migration', function (): void {
+    CampaignList::factory()->create(['key' => 'old-shop']);
+    withoutAddressStub();
+
+    agent()->tool(BlockByFilterTool::class, ['lists' => ['old-shop']])->assertHasErrors(['needs the 1.1 migration']);
+    agent()->tool(UndoBlockBatchTool::class, ['batch' => 1])->assertHasErrors(['needs the 1.1 migration']);
+});
