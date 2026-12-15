@@ -5,6 +5,8 @@ declare(strict_types=1);
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Queue;
 use Mozex\Campaigns\Actions\ChangeEmailAction;
 use Mozex\Campaigns\Actions\ConfirmSubscriptionAction;
@@ -14,11 +16,14 @@ use Mozex\Campaigns\Actions\PumpCampaignsAction;
 use Mozex\Campaigns\Actions\SendConfirmationAction;
 use Mozex\Campaigns\Actions\SubscribeAction;
 use Mozex\Campaigns\Addresses\GmailInboxes;
+use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\DatabaseFailedException;
 use Mozex\Campaigns\Enums\BlockReason;
 use Mozex\Campaigns\Enums\ConsentAction;
 use Mozex\Campaigns\Enums\ConsentBasis;
 use Mozex\Campaigns\Enums\MessageStatus;
+use Mozex\Campaigns\Enums\SubscriptionStatus;
+use Mozex\Campaigns\Events\SubscriberUnsubscribedEvent;
 use Mozex\Campaigns\Jobs\SendConfirmationJob;
 use Mozex\Campaigns\Jobs\SendMessageJob;
 use Mozex\Campaigns\Models\CampaignList;
@@ -232,6 +237,28 @@ describe('a sign-up whose address nobody has proved', function (): void {
             ->meta->toBe(['through' => Subscriber::findFor($member)?->id]);
     })->with('databases');
 
+    it('keeps the choice through a change of address before it is proved, but not an opt-out from after it', function (string $driver) use ($signUp): void {
+        useDatabase($driver);
+        CampaignList::query()->delete();
+        CampaignList::factory()->dynamic()->create(['key' => 'members']);
+        $this->travelTo(now()->startOfSecond());
+        Subscriber::factory()->create(['email' => 'ann.lee@gmail.com', 'opted_out_at' => now()->subYear()]);
+        Subscriber::factory()->create(['email' => 'bob.lee@gmail.com', 'opted_out_at' => now()->subYear()]);
+        $ann = $signUp('annlee@gmail.com');
+        $bob = $signUp('boblee@gmail.com');
+
+        $this->travel(1)->hour();
+        app(OptOutAction::class)->execute(Subscriber::forEmail('bob.lee+2@gmail.com'), new ConsentContext('unsubscribe_page'));
+        $this->travel(1)->hour();
+        $ann->update(['email' => 'ann@company.io']);
+        $bob->update(['email' => 'bob@company.io']);
+        $ann->update(['email_verified_at' => now()]);
+        $bob->update(['email_verified_at' => now()]);
+
+        expect(Subscriber::findFor($ann))->email->toBe('ann@company.io')->isMailable()->toBeTrue()
+            ->and(Subscriber::findFor($bob))->email->toBe('bob@company.io')->isMailable()->toBeFalse();
+    })->with('databases');
+
     it('lifts nothing once the person opted out again, or for a box left unticked', function () use ($signUp): void {
         $optedOut = Subscriber::factory()->optedOut()->create(['email' => 'ann.lee@gmail.com']);
         $member = $signUp('annlee+1@gmail.com');
@@ -263,7 +290,14 @@ describe('a change of address', function (): void {
         Subscriber::factory()->optedOut()->create(['email' => 'ann.lee@gmail.com']);
         $existing === null || Subscriber::factory()->create(['email' => $existing, 'name' => null]);
 
+        $told = [];
+        Event::listen(SubscriberUnsubscribedEvent::class, function (SubscriberUnsubscribedEvent $event) use (&$told): void {
+            $told[] = [$event->subscriber->id, $event->subscriber->email];
+        });
         $moved = app(ChangeEmailAction::class)->execute($person, 'ann@company.io', new ConsentContext('settings'));
+
+        // The row that holds them now, which a queued listener finds later.
+        expect($told)->toBe([[$moved->id, 'ann@company.io']]);
 
         expect($moved->refresh())->email->toBe('ann@company.io')->name->toBe('Ann')->opted_out_at->not->toBeNull()
             ->and($moved->isMailable())->toBeFalse()
@@ -295,6 +329,27 @@ describe('a change of address', function (): void {
 
         expect(app(ChangeEmailAction::class)->execute($person->refresh(), 'ann@company.io', new ConsentContext('settings'))->refresh()->opted_out_at)->toBeNull();
     });
+});
+
+it('never takes a database error for a reason an address can\'t change', function (): void {
+    CampaignList::factory()->dynamic()->create(['key' => 'members']);
+    $member = Member::query()->create(['email' => 'annlee@gmail.com']);
+    Exceptions::fake();
+    $failed = false;
+    DB::beforeExecuting(function (string $query, array $bindings) use (&$failed): void {
+        if (! $failed && str_contains($query, '"inbox" = ?') && str_contains($query, 'exists')) {
+            $failed = true;
+
+            throw new QueryException('testing', $query, $bindings, new PDOException('Query execution was interrupted'));
+        }
+    });
+
+    $member->update(['email' => 'ann@company.io']);
+
+    // Reported, and the person left as they were for the next sync.
+    Exceptions::assertReported(fn (CampaignsException $exception): bool => str_contains($exception->getMessage(), 'couldn\'t be synced') && ! str_contains($exception->getMessage(), 'annlee'));
+    expect($failed)->toBeTrue()
+        ->and(Subscriber::findFor($member)?->subscriptions()->sole()->status)->toBe(SubscriptionStatus::Subscribed);
 });
 
 it('names nobody in an error while it reads who shares an inbox', function (): void {

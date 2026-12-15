@@ -78,20 +78,32 @@ class OptInAction
             return;
         }
 
-        $choice = ConsentRecord::query()
-            ->where('subscriber_id', $subscriber->id)
-            ->where('list_id', $list->id)
-            ->where('action', ConsentAction::Subscribe)
-            ->orderByDesc('id')
-            ->first();
+        $choice = static::unproven($subscriber, $list);
 
-        if (($choice?->meta[static::UNPROVEN] ?? false) !== true) {
+        if ($choice === null) {
             return;
         }
 
         $context = new ConsentContext($choice->source ?? 'sync', noticeVersion: $choice->notice_version);
 
         $subscriber->getConnection()->transaction(fn (): bool => $this->clearInbox($subscriber, $context, $choice->basis ?? ConsentBasis::Consent, $choice->occurred_at));
+    }
+
+    /**
+     * The record of the person's latest choice made with an address nobody
+     * had proved, for the list given or any, or null when they made none.
+     */
+    public static function unproven(Subscriber $subscriber, ?CampaignList $list = null): ?ConsentRecord
+    {
+        // Read in PHP: a person has a handful, and their meta is the app's
+        // JSON too.
+        return ConsentRecord::query()
+            ->where('subscriber_id', $subscriber->id)
+            ->where('action', ConsentAction::Subscribe)
+            ->when($list !== null, fn (Builder $query): Builder => $query->where('list_id', $list?->id))
+            ->orderByDesc('id')
+            ->get()
+            ->first(fn (ConsentRecord $record): bool => ($record->meta[static::UNPROVEN] ?? false) === true);
     }
 
     protected function clear(Subscriber $subscriber, ConsentContext $context, ConsentBasis $basis, ?CarbonInterface $before = null): bool

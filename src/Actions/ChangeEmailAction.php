@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Actions;
 
+use Illuminate\Database\Eloquent\Builder;
 use Mozex\Campaigns\Addresses\Address;
 use Mozex\Campaigns\Addresses\GmailInboxes;
 use Mozex\Campaigns\CampaignsException;
@@ -26,7 +27,7 @@ use Mozex\Campaigns\Support\Rows;
  * running campaign is skipped.
  *
  * An opt-out that stops them through another spelling of their Gmail inbox
- * is theirs as well, so it is written on their own row first: the new
+ * is theirs as well, so the row they end up on is opted out too: the new
  * address would otherwise be mailed with no consent since.
  *
  * When the old row holds nothing that must stay with the old address, the
@@ -83,7 +84,7 @@ class ChangeEmailAction
                 ->where('status', MessageStatus::Pending)
                 ->update(['status' => MessageStatus::Skipped, 'updated_at' => now()]);
 
-            $this->takeInboxOptOut($subscriber, $address, $context);
+            $optedOut = $this->leavesInboxOptedOut($subscriber, $address);
 
             if ($existing === null && ! $subscriber->isSuppressed()) {
                 // Soft bounces are the old address's, like a block: the new
@@ -93,7 +94,7 @@ class ChangeEmailAction
                 $subscriber->update(['email' => $address, 'soft_bounces' => 0, 'confirmation_sent_at' => null]);
                 $this->voidConfirmations($subscriber);
 
-                return $subscriber;
+                return $optedOut ? $this->optedOut($subscriber, $context) : $subscriber;
             }
 
             $target = $existing ?? Rows::firstOrCreate(Subscriber::query(), ['email' => $address]);
@@ -126,23 +127,44 @@ class ChangeEmailAction
 
             $this->forget->execute($subscriber);
 
-            return $target;
+            return $optedOut ? $this->optedOut($target, $context) : $target;
         });
     }
 
     /**
-     * Opts the person's own row out when another of their inbox is and the
-     * new address leaves that inbox. A block stays behind with its address.
+     * Whether the new address takes the person out of a Gmail inbox another
+     * row of it opted out of, their own not being opted out, which would go
+     * with them anyway. A block stays behind with its address. One from
+     * before a sign-up's choice that still waits for its address to be
+     * proved stays behind too: that choice was to lift it
+     * (OptInAction::joined()).
      */
-    protected function takeInboxOptOut(Subscriber $subscriber, string $address, ConsentContext $context): void
+    protected function leavesInboxOptedOut(Subscriber $subscriber, string $address): bool
     {
-        if ($subscriber->opted_out_at !== null
-            || GmailInboxes::known() && Address::parse($address)->inbox() === $subscriber->inbox
-            || ! GmailInboxes::suppression($subscriber)['opted_out']) {
-            return;
+        if ($subscriber->opted_out_at !== null || ! GmailInboxes::known()
+            || $subscriber->inbox === null || Address::parse($address)->inbox() === $subscriber->inbox) {
+            return false;
         }
 
+        $choice = OptInAction::unproven($subscriber);
+
+        return Subscriber::query()
+            ->where('inbox', $subscriber->inbox)
+            ->whereKeyNot($subscriber->id)
+            ->whereNotNull('opted_out_at')
+            ->when($choice !== null, fn (Builder $query): Builder => $query->where('opted_out_at', '>', $choice?->occurred_at))
+            ->exists();
+    }
+
+    /**
+     * Opts the person out on the row that holds them now, so its record and
+     * its event name that one.
+     */
+    protected function optedOut(Subscriber $subscriber, ConsentContext $context): Subscriber
+    {
         $this->optOut->execute($subscriber, new ConsentContext($context->source, meta: ['shared_inbox' => true]));
+
+        return $subscriber;
     }
 
     /**
