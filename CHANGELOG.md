@@ -2,6 +2,19 @@
 
 All notable changes to `laravel-campaigns` will be documented in this file.
 
+## 1.1.1 - 2026-12-15
+
+### What's Changed
+
+* An import's `last_opened_at` and `last_clicked_at` prove the address they came with, as its `last_delivered_at` already did, so the address checks read it as `proven` within `campaigns.addresses.proof_months`. The latest of the three dates becomes the proof, and `get_subscriber`'s `proven_by` reads `import_engaged` for an open or click. Only the import's own dates count, written on the subscriber holding that exact address and only ever moving later; dates a subscriber already holds prove nothing, since they follow the person across an address change. [Imports](https://github.com/mozex/laravel-campaigns/blob/1.1.1/docs/lists-and-subscribers/imports.md#when-the-old-service-last-reached-someone) has the rules.
+* `campaigns:import`'s `updated` line reads "Details, engagement or proof updated": a row whose only change is its proof counts there.
+
+### Upgrading
+
+Run `composer update mozex/laravel-campaigns`; there's no migration. To prove the addresses your old service saw opened or clicked, export them as a CSV with `email`, `last_opened_at` and `last_clicked_at`, and run `php artisan campaigns:import <file>` without `--list`: a dry run, then `--row=1 --force`, then `--force`. It proves the subscribers you already have and adds nobody.
+
+**Full Changelog**: https://github.com/mozex/laravel-campaigns/compare/1.1.0...1.1.1
+
 ## 1.1.0 - 2026-12-15
 
 ### What's Changed
