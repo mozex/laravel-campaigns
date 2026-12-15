@@ -51,6 +51,26 @@ it('previews an uploaded CSV, then imports it with the same numbers', function (
     agent()->tool(RunContactsImportTool::class, $arguments)->assertHasErrors(['it was already used']);
 })->with('databases');
 
+it('previews and runs a CSV of opens and clicks with no list, proving the addresses that exist', function (): void {
+    $this->freezeSecond();
+    Subscriber::factory()->create(['email' => 'ann@example.com', 'last_opened_at' => now()->subMonth()]);
+    $opened = now()->subMonth()->toIso8601String();
+    $upload = contactsUpload("email,last_opened_at,last_clicked_at\nann@example.com,{$opened},\ncarol@example.com,,{$opened}\n");
+    $arguments = ['upload_id' => $upload->uuid, 'source' => 'old-service'];
+
+    $preview = structuredContent(agent()->tool(PreviewContactsImportTool::class, $arguments)->assertOk());
+    $proofAfterPreview = Subscriber::findByEmail('ann@example.com')?->proven_by;
+    $run = structuredContent(agent()->tool(RunContactsImportTool::class, $arguments)->assertOk());
+
+    expect($preview)->toBe([...$run, 'dry_run' => true])
+        ->and(array_filter($run['counts']))->toBe(['updated' => 1, 'not_found' => 1])
+        ->and($proofAfterPreview)->toBeNull()
+        ->and(Subscriber::findByEmail('ann@example.com'))
+        ->proven_at->toIso8601String()->toBe($opened)
+        ->proven_by->toBe('import_engaged')
+        ->and(Subscriber::findByEmail('carol@example.com'))->toBeNull();
+});
+
 it('refuses a file it can\'t read, leaving the upload for a fixed one', function (): void {
     $upload = contactsUpload("email,segment\nann@example.com,vip\n");
 

@@ -553,14 +553,84 @@ it('proves an address by another service\'s last delivery, only ever later, neve
         ->and($result->problems)->toContain('Row 6: The contact\'s last_delivered_at can\'t be imported: it is in the future.');
 })->with('databases');
 
-it('leaves an imported delivery out before the 1.1 migration ran', function (): void {
-    withoutAddressStub();
+it('proves an address by another service\'s open or click, whatever dates the row holds, on rows that exist only, the latest date naming the proof', function (string $driver): void {
+    useDatabase($driver);
+    $this->freezeSecond();
+    $date = fn (int $months): string => now()->subMonths($months)->toIso8601String();
+
+    // Engagement the row holds already: only the proof changes.
+    Subscriber::factory()->create(['email' => 'engaged@example.com', 'last_opened_at' => $date(2)]);
+    Subscriber::factory()->create(['email' => 'clicked@example.com']);
+    Subscriber::factory()->create(['email' => 'delivered@example.com']);
+    Subscriber::factory()->create(['email' => 'tie@example.com']);
+    Subscriber::factory()->create(['email' => 'newer@example.com', 'proven_at' => now()->subWeek(), 'proven_by' => 'delivered']);
+    Subscriber::factory()->create(['email' => 'years@example.com']);
+    Subscriber::factory()->create(['email' => 'active@example.com']);
+    Subscriber::factory()->blocked()->create(['email' => 'kept@example.com']);
+    $member = Member::query()->create(['email' => 'member@example.com']);
+
+    $rows = [
+        ['email' => 'engaged@example.com', 'last_opened_at' => $date(2)],
+        ['email' => 'clicked@example.com', 'last_delivered_at' => $date(3), 'last_opened_at' => $date(2), 'last_clicked_at' => $date(1)],
+        ['email' => 'delivered@example.com', 'last_delivered_at' => $date(1), 'last_opened_at' => $date(3)],
+        ['email' => 'tie@example.com', 'last_delivered_at' => $date(2), 'last_opened_at' => $date(2)],
+        ['email' => 'newer@example.com', 'last_clicked_at' => $date(1)],
+        ['email' => 'years@example.com', 'last_opened_at' => now()->subYears(6)->toIso8601String()],
+        ['email' => 'active@example.com', 'last_active_at' => $date(1)],
+        ['email' => 'kept@example.com', 'last_opened_at' => $date(1)],
+        ['email' => 'member@example.com', 'last_clicked_at' => $date(1)],
+        ['email' => 'stranger@example.com', 'last_opened_at' => $date(1)],
+    ];
+
+    $dry = import($rows, null, dryRun: true);
+    $afterDry = Subscriber::query()->whereNotNull('proven_at')->pluck('email')->all();
+    $result = import($rows, null);
+    $proof = fn (string $email): array => [Subscriber::findByEmail($email)?->proven_at?->toIso8601String(), Subscriber::findByEmail($email)?->proven_by];
+
+    expect(importCounts($dry))->toBe(importCounts($result))
+        ->and(importCounts($result))->toBe(['updated' => 8, 'kept_suppressed' => 1, 'not_found' => 1])
+        ->and($afterDry)->toBe(['newer@example.com'])
+        ->and($result->problems)->toBe([])
+        ->and($proof('engaged@example.com'))->toBe([$date(2), 'import_engaged'])
+        ->and($proof('clicked@example.com'))->toBe([$date(1), 'import_engaged'])
+        ->and($proof('delivered@example.com'))->toBe([$date(1), 'import'])
+        ->and($proof('tie@example.com'))->toBe([$date(2), 'import'])
+        ->and($proof('newer@example.com'))->toBe([now()->subWeek()->toIso8601String(), 'delivered'])
+        ->and($proof('years@example.com'))->toBe([now()->subYears(6)->toIso8601String(), 'import_engaged'])
+        ->and($proof('active@example.com'))->toBe([null, null])
+        ->and($proof('kept@example.com'))->toBe([null, null])
+        ->and([Subscriber::findFor($member)?->proven_at?->toIso8601String(), Subscriber::findFor($member)?->proven_by])->toBe([$date(1), 'import_engaged'])
+        // No row is made for proof alone.
+        ->and(Subscriber::findByEmail('stranger@example.com'))->toBeNull();
+})->with('databases');
+
+it('proves a new contact\'s address by another service\'s open or click when it joins a list', function (): void {
+    $this->freezeSecond();
     $list = CampaignList::factory()->create();
 
-    $result = import([['email' => 'new@example.com', 'last_delivered_at' => now()->subDay()->toIso8601String()]], $list);
+    import([['email' => 'new@example.com', 'last_clicked_at' => now()->subDay()->toIso8601String()]], $list);
+
+    expect(Subscriber::findByEmail('new@example.com'))
+        ->proven_at->toIso8601String()->toBe(now()->subDay()->toIso8601String())
+        ->proven_by->toBe('import_engaged')
+        ->last_clicked_at->toIso8601String()->toBe(now()->subDay()->toIso8601String());
+});
+
+it('leaves an imported delivery, open or click out before the 1.1 migration ran', function (): void {
+    withoutAddressStub();
+    $list = CampaignList::factory()->create();
+    Subscriber::factory()->create(['email' => 'old@example.com']);
+
+    $result = import([
+        ['email' => 'new@example.com', 'last_delivered_at' => now()->subDay()->toIso8601String()],
+        ['email' => 'opened@example.com', 'last_opened_at' => now()->subDay()->toIso8601String(), 'last_clicked_at' => now()->subDay()->toIso8601String()],
+    ], $list);
+    $existing = import([['email' => 'old@example.com', 'last_opened_at' => now()->subDay()->toIso8601String()]], null);
 
     expect($result->problems)->toBe([])
-        ->and(Subscriber::query()->count())->toBe(1);
+        ->and($existing->problems)->toBe([])
+        ->and(importCounts($existing))->toBe(['updated' => 1])
+        ->and(Subscriber::query()->count())->toBe(3);
 });
 
 it('never leaves a person sunset by an imported first email once they confirm or subscribe themselves', function (): void {

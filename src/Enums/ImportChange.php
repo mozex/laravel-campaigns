@@ -12,7 +12,7 @@ enum ImportChange: string
     /** A subscriber was made for the address. */
     case Created = 'created';
 
-    /** An existing subscriber gained details it lacked, or a later engagement date. */
+    /** An existing subscriber gained details it lacked, a later engagement date, or later proof that mail reached it. */
     case Updated = 'updated';
 
     /** The subscriber joined the import's list. */
@@ -42,7 +42,7 @@ enum ImportChange: string
     {
         return match ($this) {
             self::Created => 'New subscribers',
-            self::Updated => 'Details or engagement updated',
+            self::Updated => 'Details, engagement or proof updated',
             self::Joined => 'Added to the list',
             self::AlreadyOnList => 'Already on the list',
             self::Blocked => 'Blocked',

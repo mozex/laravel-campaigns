@@ -310,9 +310,11 @@ it('answers every tool within its output schema, through a template\'s checks an
     answered(UpdateListTool::class, ['key' => 'events', 'name' => 'Events and talks', 'description' => 'Talks we give']);
     answered(SaveAudienceTool::class, ['key' => 'english', 'name' => 'English readers', 'description' => 'Read in English', 'filters' => ['lists' => ['readers'], 'locales' => ['en']]]);
 
-    $contacts = contactsUpload("email,first_name,opted_out\nann@example.com,Ann,\nbob@example.com,Bob,yes\nnot-an-address,Nobody,\n");
+    // Another service's open proves Ann's address.
+    $contacts = contactsUpload("email,first_name,opted_out,last_opened_at\nann@example.com,Ann,,".now()->subMonth()->toIso8601String()."\nbob@example.com,Bob,yes,\nnot-an-address,Nobody,,\n");
     answered(PreviewContactsImportTool::class, ['upload_id' => $contacts->uuid, 'source' => 'expo-2026', 'list' => 'readers', 'basis' => 'soft_opt_in']);
     answered(RunContactsImportTool::class, ['upload_id' => $contacts->uuid, 'source' => 'expo-2026', 'list' => 'readers', 'basis' => 'soft_opt_in']);
+    expect(answered(GetSubscriberTool::class, ['email' => 'ann@example.com'])['address']['proven_by'])->toBe('import_engaged');
 
     answered(CreateUploadLinkTool::class, ['purpose' => UploadPurpose::Image->value, 'file_name' => 'logo.png']);
     answered(AddImageTool::class, ['data' => base64_encode(testImage()), 'name' => 'Logo']);

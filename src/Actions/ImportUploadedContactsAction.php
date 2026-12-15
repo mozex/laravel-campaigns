@@ -26,7 +26,7 @@ class ImportUploadedContactsAction
     ) {}
 
     /**
-     * @param  ?CampaignList  $list  The static list the contacts join; null to record only opt-outs, blocks and engagement.
+     * @param  ?CampaignList  $list  The static list the contacts join; null to record only opt-outs, blocks, engagement and proof.
      * @param  ConsentContext  $context  The import's source (its name); its basis defaults to imported.
      *
      * @throws CampaignsException for an upload that can't be used, a file that can't be read, or an archived or dynamic list

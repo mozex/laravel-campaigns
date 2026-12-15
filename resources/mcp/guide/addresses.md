@@ -15,7 +15,7 @@ Every address has one, worked out from what the checks found each time it is rea
 - `undeliverable`: no mail can reach it. No mailbox can have the address, or its domain takes no mail. A domain counts only once two lookups at least 20 hours apart agreed, or when nobody can register it.
 - `unchecked`: no check has read it.
 
-`get_subscriber` shows the evidence in `address`: `proven_at` and `proven_by` (a campaign's `delivered`, `opened`, `clicked` or `confirmed`; the app's other mail, `app_mail`; the app's own records, `app_record`; an `import`), the latest bounce about the mailbox (`failed_at`, `failure_status`), and `real_person_at`.
+`get_subscriber` shows the evidence in `address`: `proven_at` and `proven_by` (a campaign's `delivered`, `opened`, `clicked` or `confirmed`; the app's other mail, `app_mail`; the app's own records, `app_record`; an import's delivery, `import`, or open or click, `import_engaged`), the latest bounce about the mailbox (`failed_at`, `failure_status`), and `real_person_at`.
 
 Campaigns leave out the `undeliverable`, unless the app turned that off (`addresses.leave_out_undeliverable` in `get_settings`; change it only when the person asks). No other verdict stops anyone. `preview_audience` counts them in `dropped.undeliverable`.
 

@@ -25,7 +25,7 @@ Each address has a verdict, worked out from what the checks found whenever somet
 
 | Verdict | What it means |
 |---|---|
-| `proven` | mail reached it lately: a delivery of a campaign or of your app's own mail, a person's open or click, a confirmed double opt-in, or your app's own proof |
+| `proven` | mail reached it lately: a delivery of a campaign or of your app's own mail, a person's open or click, a confirmed double opt-in, your app's own proof, or an imported delivery, open or click |
 | `likely` | your app knows a real person is behind it |
 | `unknown` | checked, with nothing for or against it |
 | `risky` | something about the address or its domain often goes with bounces, though most such people are real |
@@ -42,9 +42,9 @@ Your app adds evidence of its own in three ways:
 
 - **Its other mail.** Sign-in links, receipts and password resets reach far more people than campaigns. Name the domains it goes out through in `CAMPAIGNS_EVIDENCE_DOMAINS` and `campaigns:read-deliveries` reads their deliveries from the sending service's logs every day, once you've run it yourself ([Commands](../reference/commands.md#reading-your-apps-other-mail)). It needs a driver that reads its logs: Mailgun's, with its reading key. Only a hard bounce counts against an address there, since a soft one may be the service refusing the sender.
 - **Its records.** A list source that knows an address was confirmed, or that a real person is behind a record, says so ([What your app knows about an address](./dynamic-lists.md#what-your-app-knows-about-an-address)). The package's `AccountList` gives a confirmed account's confirmation date.
-- **An import's** `last_delivered_at`, when another service last delivered to the address ([Imports](./imports.md#when-the-old-service-last-reached-someone)).
+- **An import's** `last_delivered_at`, `last_opened_at` or `last_clicked_at`, when another service last delivered an email to the address or saw one opened or clicked ([Imports](./imports.md#when-the-old-service-last-reached-someone)). That service can't tell a scanner's open from a person's, so an imported open counts either way.
 
-`get_subscriber`'s `proven_by` says which: `delivered`, `opened`, `clicked` or `confirmed` for campaign mail, `app_mail`, `app_record` or `import` for the rest.
+`get_subscriber`'s `proven_by` says which: `delivered`, `opened`, `clicked` or `confirmed` for campaign mail, and `app_mail`, `app_record`, `import` (a delivery) or `import_engaged` (an open or click) for the rest.
 
 Proof lasts as long as the provider keeps a mailbox nobody signs in to: 24 months on Gmail, 12 elsewhere (`campaigns.addresses.proof_months`). It outweighs a spelling rule, so an old Gmail name shorter than today's minimum isn't undeliverable once mail reached it, but never a dead domain. A bounce or a full mailbox after the last proof makes the address `risky` until mail gets through again.
 

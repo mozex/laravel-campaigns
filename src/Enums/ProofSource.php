@@ -29,4 +29,10 @@ enum ProofSource: string
 
     /** An import said another service delivered to it. */
     case Import = 'import';
+
+    /**
+     * An import said an email to it was opened or clicked at another
+     * service, which can't tell a machine's open from a person's.
+     */
+    case ImportEngaged = 'import_engaged';
 }

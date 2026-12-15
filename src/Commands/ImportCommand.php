@@ -53,7 +53,7 @@ class ImportCommand extends Command
 {
     protected $signature = 'campaigns:import
         {file : The CSV of contacts, its first line naming the columns}
-        {--list= : The key of the static list the contacts join; without it, only opt-outs, blocks and engagement are recorded}
+        {--list= : The key of the static list the contacts join; without it, only opt-outs, blocks, engagement and proof are recorded}
         {--create-list= : The name to create the list --list names under, when no list has that key}
         {--source=import : A name for this import, kept in each contact\'s consent records}
         {--notice= : The version of the notice the contacts were shown, kept in their consent records}
@@ -165,7 +165,7 @@ class ImportCommand extends Command
     protected function list(CreateListAction $create, ?string $key, ?string $name, bool $dryRun): CampaignList|Closure|null
     {
         if ($key === null) {
-            $this->warn('No --list: only opt-outs and blocks, and engagement for subscribers that exist, are recorded.');
+            $this->warn('No --list: only opt-outs and blocks, and engagement and proof for subscribers that exist, are recorded.');
 
             return null;
         }

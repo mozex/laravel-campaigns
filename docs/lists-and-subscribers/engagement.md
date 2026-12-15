@@ -60,6 +60,6 @@ A person who reads with images off shows no open, and counts as ignoring until t
 
 ## Imported engagement
 
-An import can carry `last_opened_at`, `last_clicked_at` and `last_active_at` from another system, so moving from another email service doesn't make every reader look silent. Imported dates only ever move a person's engagement forward.
+An import can carry `last_opened_at`, `last_clicked_at` and `last_active_at` from another system, so moving from another email service doesn't make every reader look silent. Imported dates only ever move a person's engagement forward. An imported open or click also proves the address it came with for the [address checks](./imports.md#when-the-old-service-last-reached-someone).
 
 It can also carry `first_mailed_at`, when the other service first mailed the address, so the sunset counts that service's history too: someone it mailed for a year without a sign of reading is sunset from your first campaign instead of a year later. That date only ever moves earlier ([Imports](./imports.md#when-the-old-service-first-mailed-someone)).

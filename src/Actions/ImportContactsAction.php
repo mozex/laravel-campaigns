@@ -32,8 +32,9 @@ use PDOException;
 /**
  * Brings contacts in from another system: onto a static list with their
  * details and engagement, and with the opt-outs and blocks that system had.
- * Without a list it only records opt-outs and blocks, and adds engagement to
- * subscribers that exist, such as the app's own accounts.
+ * Without a list it only records opt-outs and blocks, and adds engagement and
+ * proof that mail reached the address to subscribers that exist, such as the
+ * app's own accounts.
  *
  * An import never clears an opt-out or a block and never changes a list
  * subscription that exists: it never speaks for the person, so it joins
@@ -79,7 +80,7 @@ class ImportContactsAction
 
     /**
      * @param  iterable<ImportedContact|array<array-key, mixed>>  $contacts  Read one at a time, so a generator or a lazy collection streams a large source.
-     * @param  CampaignList|(Closure(): CampaignList)|null  $list  The static list the contacts join; null to record only opt-outs, blocks and engagement. A closure gives the list inside each row's transaction, run again for every row that joins it, after the row's locking read: a dry run into a list that doesn't exist yet makes it there and rolls it back with the row, so its counts are the real run's and no lock outlives a row. Each such row spends a list id on MySQL and PostgreSQL, whose sequences don't roll back.
+     * @param  CampaignList|(Closure(): CampaignList)|null  $list  The static list the contacts join; null to record only opt-outs, blocks, engagement and proof. A closure gives the list inside each row's transaction, run again for every row that joins it, after the row's locking read: a dry run into a list that doesn't exist yet makes it there and rolls it back with the row, so its counts are the real run's and no lock outlives a row. Each such row spends a list id on MySQL and PostgreSQL, whose sequences don't roll back.
      * @param  ConsentContext  $context  The import's source (its name), notice and meta (which wins over a contact's own); its basis defaults to imported, and its accepted is ignored.
      * @param  bool  $dryRun  Roll every change back and only count it.
      * @param  ?string  $only  Import only the row with this address, to try an import on one contact first.
@@ -309,7 +310,7 @@ class ImportContactsAction
             $changes[] = ImportChange::Created;
 
             if ($list !== null) {
-                $this->delivered($subscriber, $address, $dates);
+                $this->proved($subscriber, $address, $dates);
             }
         } elseif ($keptOnly) {
             $changes[] = ImportChange::KeptSuppressed;
@@ -417,11 +418,11 @@ class ImportContactsAction
     }
 
     /**
-     * Adds what an existing subscriber lacks: later engagement dates, and,
-     * when the import has a list and no app record stands behind the
-     * subscriber, empty details and missing custom fields. The app's record
-     * owns a linked subscriber's details, and its next sync would put them
-     * back.
+     * Adds what an existing subscriber lacks: later engagement dates and
+     * proof, and, when the import has a list and no app record stands behind
+     * the subscriber, empty details and missing custom fields. The app's
+     * record owns a linked subscriber's details, and its next sync would put
+     * them back.
      *
      * @param  array<string, ?CarbonInterface>  $dates
      */
@@ -444,7 +445,7 @@ class ImportContactsAction
                 ->update([$column => $date, 'updated_at' => now()]) > 0 || $changed;
         }
 
-        $changed = $this->delivered($subscriber, $subscriber->email, $dates) || $changed;
+        $changed = $this->proved($subscriber, $subscriber->email, $dates) || $changed;
 
         // The other service's first email only moves the date earlier, for a
         // subscriber linked to an app record too: the sunset then counts that
@@ -482,18 +483,30 @@ class ImportContactsAction
     }
 
     /**
-     * The other service's last delivery proves the address, its own update
-     * only ever moving the proof later, and only while the row holds the
-     * address the import read: written once the 1.1 migration ran, and
-     * never as the first email, whose date it isn't.
+     * The other service's last delivery, open or click proves the address,
+     * the latest of them naming the proof (a delivery on a tie, as a check
+     * run reads campaign mail), its own update only ever moving the proof
+     * later, and only while the row holds the address the import read:
+     * written once the 1.1 migration ran, and never as the first email,
+     * whose date it isn't. Only the import's own dates count, whatever the
+     * row's engagement already says: those move with the person across an
+     * address change, so an open of an old address would prove the new one.
      *
      * @param  array<string, ?CarbonInterface>  $dates
      */
-    protected function delivered(Subscriber $subscriber, string $address, array $dates): bool
+    protected function proved(Subscriber $subscriber, string $address, array $dates): bool
     {
-        $at = $dates['last_delivered_at'] ?? null;
+        $at = $by = null;
 
-        if ($at === null || ! Stubs::ran('1.1')) {
+        foreach (['last_delivered_at' => ProofSource::Import, 'last_opened_at' => ProofSource::ImportEngaged, 'last_clicked_at' => ProofSource::ImportEngaged] as $field => $source) {
+            $date = $dates[$field] ?? null;
+
+            if ($date !== null && ($at === null || $date->gt($at))) {
+                [$at, $by] = [$date, $source];
+            }
+        }
+
+        if ($at === null || $by === null || ! Stubs::ran('1.1')) {
             return false;
         }
 
@@ -501,7 +514,7 @@ class ImportContactsAction
             ->whereKey($subscriber->id)
             ->where('email', $address)
             ->where(fn (Builder $query): Builder => $query->whereNull('proven_at')->orWhere('proven_at', '<', $at))
-            ->update(['proven_at' => $at, 'proven_by' => ProofSource::Import->value, 'updated_at' => now()]) > 0;
+            ->update(['proven_at' => $at, 'proven_by' => $by->value, 'updated_at' => now()]) > 0;
     }
 
     /**
@@ -523,7 +536,7 @@ class ImportContactsAction
      */
     protected function newDetails(ImportedContact $contact, array $dates): array
     {
-        // The last delivery is proof, written on its own (delivered()).
+        // The last delivery is proof, written on its own (proved()).
         unset($dates['last_delivered_at']);
 
         return [

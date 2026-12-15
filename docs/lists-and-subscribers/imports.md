@@ -15,7 +15,7 @@ The file's first line names its columns: `email` (required), `name`, `first_name
 
 - Without `--force` it's a dry run: each row is imported and rolled back, so the counts are the real run's.
 - The whole file is checked before anything is written. A header it can't read, text that isn't UTF-8, or a row with more values than the header has columns refuses the file, naming rows by number.
-- `--list` is the key of the static list the contacts join. A dynamic or archived list is refused. Leave it out to record only opt-outs and blocks, and engagement for subscribers that already exist.
+- `--list` is the key of the static list the contacts join. A dynamic or archived list is refused. Leave it out to record only opt-outs and blocks, and engagement and [proof](#when-the-old-service-last-reached-someone) for subscribers that already exist.
 - `--create-list=<name>` creates the list when no list has that key: a static list with single opt-in and `consent` as its default basis, made before the first row. The dry run tells you it would, and counts as if the list were there. When the list exists, the contacts join it and the command says so, so the same command line works for every run below.
 - `--source` names the import in each consent record (`import` by default), and `--notice` records the version of the notice the contacts were shown. The basis is always `imported`.
 - `--row=<n>` imports one row alone, as if it were the file's only row. Row 1 is the first after the header, and its problem keeps its number in the file.
@@ -64,7 +64,7 @@ $this->line(json_encode($result->toArray(), JSON_PRETTY_PRINT));
 ```
 
 - `contacts` is read one row at a time, so a generator or a lazy collection streams a source of any size. A row can be an `ImportedContact` or an array keyed by `ImportedContact::FIELDS`.
-- `list` is the static list they join, or `null` to bring in only opt-outs, blocks and engagement. A dynamic list is refused: your records decide who's on it.
+- `list` is the static list they join, or `null` to bring in only opt-outs, blocks, engagement and proof. A dynamic list is refused: your records decide who's on it.
 - `context` names the import (its `source`) and its basis, `imported` unless you give another. Its `meta` is kept on every consent record and wins over a row's own, so a row can't rewrite who made the change.
 - `dryRun` is the real import inside rolled-back transactions, so its counts are the real run's.
 - `only` imports one address, to try the run on one contact first.
@@ -94,7 +94,11 @@ A contact on a static list who's sunset this way gets no more campaigns, so they
 
 ### When the old service last reached someone
 
-Give `lastDeliveredAt` (`last_delivered_at`) when the export says when the old service last delivered to an address. It proves the address takes mail, as a campaign's delivery does, for the [address checks](./address-checks.md#proof-that-mail-arrived): only ever moving later, never onto a row kept only for its opt-out or block, and never as the first email's date. It's written once the `1.1` migration has run, and left out before.
+Give `lastDeliveredAt` (`last_delivered_at`) when the export says when the old service last delivered to an address. It proves the address takes mail, as a campaign's delivery does, for the [address checks](./address-checks.md#proof-that-mail-arrived). An open or click date (`last_opened_at`, `last_clicked_at`) proves it too: the old service's mail reached that address, whoever opened it. The latest of the three dates becomes the proof, and `get_subscriber` names it `import` for a delivery and `import_engaged` for an open or click.
+
+Proof only ever moves later, never lands on a row kept only for its opt-out or block, and is never the first email's date. It's about the address the row names: a run without a list proves the subscribers that already have that address and makes no row for proof alone. Dates the subscriber already holds prove nothing, since engagement moves with a person to a new address. Proof is written once the `1.1` migration has run, and left out before.
+
+The old service can't tell a mail scanner's open from a person's, so an imported open counts either way. The package's own tracking can, and a machine's open or click on a campaign email proves nothing.
 
 ## What an import never does
 
@@ -102,7 +106,7 @@ An import never undoes what your app knows:
 
 - It never clears an opt-out or a block, and never changes a list subscription that exists. Only the person can opt back in.
 - It gives a subscriber linked to one of your records no details: the list source owns them, and its next sync would put them back. Other subscribers get only the details and custom fields they lack.
-- Engagement dates and `last_delivered_at` only move forward, and `first_mailed_at` only earlier.
+- Engagement dates and proof only move forward, and `first_mailed_at` only earlier.
 - An address kept only so it's never mailed (blocked or opted out, on no list) gains nothing but the import's own block or opt-out.
 
 Each row is its own transaction, unless you run the import inside one of yours (see above). A row that fails is a problem in the result, and the rest go on. A row whose opt-out or block can be read still keeps it when another of its values fails (a date in a format nobody can read, say): the address is recorded with that alone, with no details and on no list. Values are checked before anything is written (an engagement date before 1970 or in the future, text that isn't UTF-8), because a database error's message would carry the row's address.

@@ -129,6 +129,38 @@ it('writes nothing without --force, and imports one row with --row, named by its
         ->and(Subscription::query()->sole()->list_id)->toBe($list->id);
 });
 
+it('proves the addresses that exist by a file of opens and clicks with no list, a dry run, one row, then the rest', function (): void {
+    $this->freezeSecond();
+    Subscriber::factory()->create(['email' => 'ann@example.com']);
+    Subscriber::factory()->create(['email' => 'bob@example.com']);
+    $opened = now()->subMonths(3)->toIso8601String();
+    $clicked = now()->subMonth()->toIso8601String();
+    $path = csvOnDisk("email,last_opened_at,last_clicked_at\n"
+        ."ann@example.com,{$opened},\n"
+        ."bob@example.com,{$opened},{$clicked}\n"
+        ."carol@example.com,{$opened},\n");
+    $proof = fn (): array => Subscriber::query()->orderBy('email')->get()->map(fn (Subscriber $subscriber): array => [$subscriber->email, $subscriber->proven_at?->toIso8601String(), $subscriber->proven_by])->all();
+
+    [$dryStatus, $dryRun] = importCommand($path);
+    $afterDry = $proof();
+    [$oneStatus, $one] = importCommand($path, ['--row' => '1', '--force' => true]);
+    $afterOne = $proof();
+    [$forcedStatus, $forced] = importCommand($path, ['--force' => true]);
+
+    expect([$dryStatus, $oneStatus, $forcedStatus])->toBe([0, 0, 0])
+        ->and($dryRun)
+        ->toContain('No --list')
+        ->toMatch('/Details, engagement or proof updated\s*\|\s*2\s/')
+        ->toMatch('/Not found, and no list to add it to\s*\|\s*1\s/')
+        ->and($afterDry)->toBe([['ann@example.com', null, null], ['bob@example.com', null, null]])
+        ->and($one)->toMatch('/Details, engagement or proof updated\s*\|\s*1\s/')
+        ->and($afterOne)->toBe([['ann@example.com', $opened, 'import_engaged'], ['bob@example.com', null, null]])
+        // Ann's row only repeats what she has, so it changes nothing.
+        ->and($forced)->toMatch('/Details, engagement or proof updated\s*\|\s*1\s/')
+        ->and($proof())->toBe([['ann@example.com', $opened, 'import_engaged'], ['bob@example.com', $clicked, 'import_engaged']])
+        ->and(Subscriber::findByEmail('carol@example.com'))->toBeNull();
+});
+
 it('refuses options it can\'t use, and a row the file doesn\'t have, before reading a contact', function (array $options, string $refusal): void {
     CampaignList::factory()->create(['key' => 'readers']);
     $path = csvOnDisk("email\nann@example.com\n");
@@ -215,7 +247,7 @@ it('imports a file past the 2,000 contacts an upload holds', function (): void {
 
     expect($status)->toBe(0)
         ->and($output)
-        ->toContain('No --list: only opt-outs and blocks, and engagement for subscribers that exist, are recorded.')
+        ->toContain('No --list: only opt-outs and blocks, and engagement and proof for subscribers that exist, are recorded.')
         ->toMatch('/Read\s*\|\s*2050\s/')
         ->toMatch('/Opted out\s*\|\s*2050\s/')
         ->and(Subscriber::query()->whereNotNull('opted_out_at')->count())->toBe(2050);

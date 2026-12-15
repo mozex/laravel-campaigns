@@ -28,7 +28,7 @@ trait ImportsUploadedContacts
         return [
             'upload_id' => $schema->string()->required()->description('The id of the upload the CSV was sent through, for a list of contacts.'),
             'source' => $schema->string()->required()->description('A name for this import, kept in each contact\'s consent records, such as where the list came from: conference-2026.'),
-            'list' => $schema->string()->description('The static list\'s key; leave it out to record only opt-outs, blocks and engagement.'),
+            'list' => $schema->string()->description('The static list\'s key; leave it out to record only opt-outs, blocks, engagement and proof.'),
             'basis' => $schema->string()->enum(array_column(CreateListTool::BASES, 'value'))->description('Why the app may email them; imported by default.'),
         ];
     }
