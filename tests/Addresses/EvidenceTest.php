@@ -105,6 +105,35 @@ it('fills what an address\'s past mail proved, the same in a dry run, and never 
         ->and($real->newlyUndeliverable)->toBe(0);
 })->with('databases');
 
+it('keeps proof from outside campaigns through the first check, the same in a dry run', function (string $driver): void {
+    useDatabase($driver);
+    resolveDomains(['company.io' => 'mx.company.io'], ['mx.company.io' => '93.184.216.34']);
+
+    // Proven by the app's record a month ago, mailed by a campaign before.
+    $ana = unreadSubscriber('ana@company.io');
+    Subscriber::query()->whereKey($ana->id)->toBase()->update(['proven_at' => now()->subMonth(), 'proven_by' => 'app_record']);
+    mailedTo($ana, ['delivered_at' => now()->subMonths(3)]);
+    // A Gmail name Google gives nobody, which the app's own mail reached.
+    $jd = unreadSubscriber('jd@gmail.com');
+    Subscriber::query()->whereKey($jd->id)->toBase()->update(['proven_at' => now()->subWeek(), 'proven_by' => 'app_mail']);
+    // Unproven, with a real person behind it.
+    $bo = unreadSubscriber('bo@company.io');
+    Subscriber::query()->whereKey($bo->id)->toBase()->update(['real_person_at' => now()->subDay()]);
+
+    $dry = app(CheckAddressesAction::class)->execute(write: false);
+    $real = app(CheckAddressesAction::class)->execute(write: true);
+
+    expect($dry)->toEqual($real)
+        ->and([$ana->refresh()->proven_at?->toIso8601String(), $ana->proven_by])->toBe([now()->subMonth()->toIso8601String(), 'app_record'])
+        ->and([$jd->refresh()->proven_at?->toIso8601String(), $jd->proven_by])->toBe([now()->subWeek()->toIso8601String(), 'app_mail'])
+        ->and($bo->refresh()->real_person_at?->toIso8601String())->toBe(now()->subDay()->toIso8601String())
+        ->and(verdictsByEmail())->toBe([
+            'ana@company.io' => 'proven',
+            'bo@company.io' => 'likely',
+            'jd@gmail.com' => 'proven',
+        ]);
+})->with('databases');
+
 it('clears what proved an address that a query changed, then fills what proves the new one', function (string $driver): void {
     useDatabase($driver);
     resolveDomains(['company.io' => 'mx.company.io'], ['mx.company.io' => '93.184.216.34']);

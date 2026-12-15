@@ -46,6 +46,7 @@ Error trackers record request paths, bodies, headers, outgoing requests and comm
 | the `X-Campaigns-Webhook-Key` header of `POST /campaigns/webhooks/ses` | the secret that proves an event is Amazon SES's |
 | the arguments of MCP tool calls (`POST /mcp/campaigns`) | addresses an agent adds, blocks or looks up |
 | outgoing requests to `api.*.mailgun.net/v3/<domain>/bounces`, `/complaints` and `/unsubscribes`, path and query | one address's lookup puts the address in the path, and the lists' next pages carry one in the query |
+| the `filter` field of outgoing requests to `api.*.mailgun.net/v1/analytics/logs`, and their answers' `items` field | `campaigns:read-deliveries --id` filters by one address, and every answer names each email's recipient |
 | outgoing requests to `email.<region>.amazonaws.com/v2/email/suppression/addresses/...`, path and query | Amazon SES's lookup of one address puts the address in the path |
 | the body of `POST /mcp/campaigns/oauth/token` and of its answer, and of `POST /mcp/campaigns/oauth/revoke` | a sign-in's code and verifier, and the connection's access and refresh tokens |
 | the `approval` field of `POST /mcp/campaigns/oauth/authorize` | a person's approval of a chat app, good once |
@@ -189,7 +190,7 @@ The pre-send checks fetch every link in an email, and an agent can add an image 
 
 The Gmail reading calls only Google's own two hosts, `oauth2.googleapis.com` and `gmailpostmastertools.googleapis.com`, whatever the key file names, and follows no redirect.
 
-The address checks look up the domains on your lists, never an address, through your server's own resolver. With `addresses.resolver` set to `https` they ask the public resolvers you list instead, Cloudflare's and Google's by default, which then see those domains. Neither way contacts a subscriber's mail server. Once a week the package fetches the list of throwaway domains from GitHub, which sends nothing about your lists.
+The address checks look up the domains on your lists, never an address, through your server's own resolver. With `addresses.resolver` set to `https` they ask the public resolvers you list instead, Cloudflare's and Google's by default, which then see those domains. Neither way contacts a subscriber's mail server. Once a week the package fetches the list of throwaway domains from GitHub, which sends nothing about your lists. `campaigns:read-deliveries` asks your sending service for the logs of the evidence domains' mail, which it already holds, and with `--id` names one subscriber's address in the request.
 
 ## Pages and links
 

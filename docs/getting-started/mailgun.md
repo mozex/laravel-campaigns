@@ -86,7 +86,7 @@ One Mailgun account signs every domain's webhooks with the same key. If several 
 
 ## The reading key
 
-An optional extra. The reconciler reads Mailgun's logs (events a webhook missed, sends that ended unclear), an unblock checks whether Mailgun still holds an address, the overview reads the domain's daily counts from the Metrics API, and the suppressions import reads the bounce, complaint and unsubscribe lists. All of that needs an account API key, since a domain's sending key can only send:
+An optional extra. The reconciler reads Mailgun's logs (events a webhook missed, sends that ended unclear), an unblock checks whether Mailgun still holds an address, the overview reads the domain's daily counts from the Metrics API, the suppressions import reads the bounce, complaint and unsubscribe lists, and [`campaigns:read-deliveries`](./optional-extras.md#proof-from-your-other-mail) reads the deliveries of your app's other mail. All of that needs an account API key, since a domain's sending key can only send:
 
 ```dotenv
 CAMPAIGNS_MAILGUN_API_KEY=your-api-key

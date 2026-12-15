@@ -27,7 +27,7 @@ The keys a person changes while campaigns run can also be stored in the database
 | `drivers.mailgun.domain` | `CAMPAIGNS_MAILGUN_DOMAIN` | `mail.domain` | the domain at Mailgun the mailer the package writes sends through |
 | `drivers.mailgun.secret` | `CAMPAIGNS_MAILGUN_SECRET` | none | that domain's sending key, for the mailer the package writes |
 | `drivers.mailgun.webhook_signing_key` | `MAILGUN_WEBHOOK_SIGNING_KEY` | none | verifies Mailgun's webhooks, whichever driver sends |
-| `drivers.mailgun.api_key` | `CAMPAIGNS_MAILGUN_API_KEY` | none | reads Mailgun's logs, metrics, usage and suppression lists |
+| `drivers.mailgun.api_key` | `CAMPAIGNS_MAILGUN_API_KEY` | none | reads Mailgun's logs, metrics, usage and suppression lists, and the deliveries of your app's other mail |
 | `drivers.mailgun.endpoint` | `CAMPAIGNS_MAILGUN_ENDPOINT` | a mailer of your own's endpoint, else `api.mailgun.net` | the region's API host, for sending through the mailer the package writes and for every read |
 | `drivers.mailgun.log_days` | `CAMPAIGNS_MAILGUN_LOG_DAYS` | `5` | how many days back Mailgun keeps logs on your plan |
 | `drivers.mailgun.monthly_included` | `CAMPAIGNS_MAILGUN_MONTHLY_INCLUDED` | none | the emails your Mailgun plan includes each month; set, the start, resume and speed-up answers warn when a campaign would pass it |
