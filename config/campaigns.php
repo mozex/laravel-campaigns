@@ -561,9 +561,9 @@ return [
     /*
      * Whether the package registers its scheduled commands: the pump every
      * minute, an address check an agent asked for every 5 minutes,
-     * reconciliation every 15 minutes, pruning and the address check daily,
-     * and the list of throwaway domains weekly. Turn it off to schedule
-     * them yourself. Default: true.
+     * reconciliation every 15 minutes, pruning, the address check and the
+     * read of your other mail's deliveries daily, and the list of throwaway
+     * domains weekly. Turn it off to schedule them yourself. Default: true.
      */
     'schedule' => true,
 
