@@ -8,7 +8,6 @@ use Illuminate\Support\Str;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Content\Locales;
 use Mozex\Campaigns\Jobs\RunChecksJob;
-use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\Revision;
 
 /**
@@ -23,11 +22,10 @@ class QueueChecksAction
     /**
      * @param  ?list<string>  $locales  the languages the recipients speak, when known
      * @param  bool  $clickTracking  whether the links will be wrapped for click tracking (a campaign's setting; on for a template)
-     * @param  ?Campaign  $campaign  whose recipients to judge too
      *
      * @throws CampaignsException for a locale that isn't one
      */
-    public function execute(Revision $revision, ?array $locales = null, bool $clickTracking = true, ?Campaign $campaign = null): string
+    public function execute(Revision $revision, ?array $locales = null, bool $clickTracking = true): string
     {
         foreach ($locales ?? [] as $locale) {
             if (! Locales::isValid($locale)) {
@@ -45,7 +43,7 @@ class QueueChecksAction
             ],
         ])->save();
 
-        RunChecksJob::dispatch($revision->id, $run, $locales, $clickTracking, $campaign?->id)->afterCommit();
+        RunChecksJob::dispatch($revision->id, $run, $locales, $clickTracking)->afterCommit();
 
         return $run;
     }

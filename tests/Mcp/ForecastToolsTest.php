@@ -209,7 +209,7 @@ describe('the list_health check', function (): void {
         $revision = Campaign::forKey('dropped')->currentRevision()->firstOrFail();
         $revision->forceFill(['check_results' => ['status' => 'queued', 'run' => 'r', 'queued_at' => now()->toIso8601String()]])->save();
         Http::fake();
-        app()->call([new RunChecksJob($revision->id, 'r', null, true, Campaign::forKey('dropped')->id), 'handle']);
+        app()->call([new RunChecksJob($revision->id, 'r'), 'handle']);
         expect(collect($revision->refresh()->check_results['checks'])->firstWhere('check', 'list_health'))->status->toBe('skipped')->message->toContain('gone');
 
         app(DriverManager::class)->swap('fake', new FakeSendOnlyDriver);
@@ -220,24 +220,6 @@ describe('the list_health check', function (): void {
         Schema::drop('campaign_domains');
         expect($skipped('broken'))->toBe(['skipped', 'Its recipients couldn\'t be read.']);
         Exceptions::assertReported(fn (DatabaseFailedException $exception): bool => ! str_contains($exception->getMessage(), 'company.io'));
-    });
-
-    it('is left out of a template\'s checks, and of a job queued before the check was there', function (): void {
-        $campaign = forecastDraft('march', proven: 1, others: 0);
-        $revision = $campaign->currentRevision()->firstOrFail();
-        $revision->forceFill(['check_results' => ['status' => 'queued', 'run' => 'r', 'queued_at' => now()->toIso8601String()]])->save();
-
-        // As an earlier version left it on the queue, without the property.
-        $job = (new ReflectionClass(RunChecksJob::class))->newInstanceWithoutConstructor();
-
-        foreach (['revisionId' => $revision->id, 'run' => 'r', 'locales' => null, 'clickTracking' => true] as $property => $value) {
-            $job->{$property} = $value;
-        }
-
-        Http::fake();
-        app()->call([$job, 'handle']);
-
-        expect(array_column((array) ($revision->refresh()->check_results['checks'] ?? []), 'check'))->toContain('links')->not->toContain('list_health');
     });
 });
 

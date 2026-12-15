@@ -26,6 +26,6 @@ class QueueCampaignChecksAction
         $revision = $campaign->currentRevision()->first() ?? throw CampaignsException::noRevision();
         $locales = $campaign->target_lists ? CampaignAudience::for($campaign)->locales() : null;
 
-        return $this->queueChecks->execute($revision, $locales, $campaign->track_clicks, $campaign);
+        return $this->queueChecks->execute($revision, $locales, $campaign->track_clicks);
     }
 }

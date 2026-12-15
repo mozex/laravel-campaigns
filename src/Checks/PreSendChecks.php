@@ -77,10 +77,9 @@ class PreSendChecks
     /**
      * @param  ?list<string>  $locales  the languages the recipients speak, when known
      * @param  bool  $clickTracking  whether the links will be wrapped for click tracking (a campaign's setting; on for a template)
-     * @param  ?Campaign  $campaign  whose recipients to judge
      * @return list<array<string, mixed>> one result per check (and per locale where it applies)
      */
-    public function run(Revision $revision, ?array $locales = null, bool $clickTracking = true, ?Campaign $campaign = null): array
+    public function run(Revision $revision, ?array $locales = null, bool $clickTracking = true): array
     {
         $started = microtime(true);
         $contents = $revision->contents()->orderBy('id')->get();
@@ -99,6 +98,8 @@ class PreSendChecks
         }
 
         $results[] = $this->links($rendered, $this->untrackedLabels($contents->all(), $clickTracking), $started + static::LINK_SECONDS);
+
+        $campaign = $this->campaignOf($revision);
 
         if ($campaign !== null) {
             $results[] = $this->listHealth($campaign, $started + static::RUN_SECONDS);
@@ -435,10 +436,7 @@ class PreSendChecks
      */
     protected function message(Revision $revision, RenderedEmail $email, Personalization $person): string
     {
-        $campaign = $revision->revisable_type === (new Campaign)->getMorphClass()
-            ? Campaign::query()->find($revision->revisable_id)
-            : null;
-
+        $campaign = $this->campaignOf($revision);
         $fromEmail = $campaign === null ? (Sender::address() ?? throw CampaignsException::noSendingDomain()) : $campaign->from_email;
 
         return (new OutgoingMessage(
@@ -456,6 +454,16 @@ class PreSendChecks
             trackClicks: false,
             listId: OutgoingMessage::listIdFor($fromEmail),
         ))->toEmail()->toString();
+    }
+
+    /**
+     * The campaign the email is written for, or null for a template's.
+     */
+    protected function campaignOf(Revision $revision): ?Campaign
+    {
+        return $revision->revisable_type === (new Campaign)->getMorphClass()
+            ? Campaign::query()->find($revision->revisable_id)
+            : null;
     }
 
     /**

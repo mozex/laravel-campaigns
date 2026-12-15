@@ -287,6 +287,7 @@ it('shows a report\'s largest parts with their totals, under the answer limit', 
         $report['timeline'][now()->subDays(400 - $day)->toDateString()] = array_fill_keys(['sent', 'delivered', 'failed', 'hard_bounces', 'opened', 'clicked', 'complaints', 'unsubscribes'], 1_000_000);
     }
 
+    $report['bounces_by_group'] = array_map(fn (int $n): array => ['provider' => null, 'verdict' => 'undeliverable', 'reason' => str_pad("r{$n}_", 32, 'r'), 'sends' => 1_000_000, 'expected_hard_bounces' => 999_999.9, 'hard_bounces' => 1_000_000], range(1, 60));
     $report['failures'] = ['hard_bounce' => 1_000_000, 'not_accepted' => 1_000_000];
     $campaign->forceFill(['status' => CampaignStatus::Completed, 'report' => $report])->save();
 
@@ -305,6 +306,8 @@ it('shows a report\'s largest parts with their totals, under the answer limit', 
         ->and(array_slice(array_keys($answer['by_list']), 0, 2))->toBe([2024, str_pad('60', 125, 'k', STR_PAD_LEFT)])
         ->and($answer['by_locale'])->toHaveCount(ReportSummary::BREAKDOWN)
         ->and($answer['locales_total'])->toBe(60)
+        ->and($answer['bounces_by_group'])->toHaveCount(ReportSummary::BREAKDOWN)
+        ->and($answer['bounce_groups_total'])->toBe(60)
         ->and($answer['timeline'])->toHaveCount(ReportSummary::DAYS)
         ->and(array_key_last($answer['timeline']))->toBe(now()->toDateString())
         ->and($answer['days_total'])->toBe(400)
