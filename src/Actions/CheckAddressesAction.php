@@ -357,6 +357,16 @@ class CheckAddressesAction
     }
 
     /**
+     * Counts out again, once, the people counted through a domain found
+     * dead that takes mail after all.
+     */
+    protected function takeBack(string $domain, CheckResult $result, ?AddressRun $run): void
+    {
+        $this->leftOut(-($this->through[$domain] ?? 0), $result, $run);
+        unset($this->through[$domain]);
+    }
+
+    /**
      * Keeps what onDeadDomain(), which reads the rows, can't see in them: a
      * person undeliverable before for another reason, and in a run that
      * writes nothing, those its writes would have put on the domain or
@@ -424,6 +434,8 @@ class CheckAddressesAction
 
                 if ($after === AddressVerdict::Undeliverable && $before !== $after) {
                     $this->leftOut($this->onDeadDomain((string) $name), $result, $run);
+                } elseif ($after !== AddressVerdict::Undeliverable) {
+                    $this->takeBack((string) $name, $result, $run);
                 }
             }
 
@@ -525,10 +537,9 @@ class CheckAddressesAction
             $row = (object) $domain->getAttributes();
             $tally->settle($domain->domain, $row, $result);
 
-            // Counted through a domain found dead that takes mail after all,
-            // whichever run told.
-            if (isset($this->through[$domain->domain]) && Verdicts::ofDomain($row) !== AddressVerdict::Undeliverable) {
-                $this->leftOut(-$this->through[$domain->domain], $result, $run);
+            // Another run may have found it alive before this one looked.
+            if (Verdicts::ofDomain($row) !== AddressVerdict::Undeliverable) {
+                $this->takeBack($domain->domain, $result, $run);
             }
         }
     }

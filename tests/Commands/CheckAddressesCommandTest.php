@@ -25,6 +25,7 @@ use Mozex\Campaigns\Addresses\AddressScope;
 use Mozex\Campaigns\Addresses\Dns\DnsAnswer;
 use Mozex\Campaigns\Addresses\Dns\Resolver;
 use Mozex\Campaigns\Addresses\Dns\StaticResolver;
+use Mozex\Campaigns\Addresses\DomainCheck;
 use Mozex\Campaigns\Addresses\ThrowawayList;
 use Mozex\Campaigns\Addresses\Verdicts;
 use Mozex\Campaigns\CampaignsException;
@@ -405,6 +406,34 @@ it('counts nobody as made undeliverable whose dead domain the same run finds ali
         ->and($real)->toContain('Undeliverable by this run, on any list: 1.')
         ->and(AddressRun::query()->sole()->newly_undeliverable)->toBe(1);
 })->with('databases');
+
+it('takes back people counted through a dead domain as soon as it is found alive, so a run killed later keeps no one too many', function (): void {
+    olderSubscriber('ann@back.io');
+    Domain::factory()->dead()->due()->create(['domain' => 'back.io', 'check_after' => now()->subYear()]);
+
+    foreach (range(1, DomainCheck::BATCH) as $n) {
+        olderSubscriber("mia@company{$n}.io");
+        Domain::factory()->due()->create(['domain' => "company{$n}.io"]);
+    }
+
+    app()->instance(Resolver::class, new class extends StaticResolver
+    {
+        protected int $canaries = 0;
+
+        public function mx(array $domains): array
+        {
+            if ($domains === ['gmail.com'] && ++$this->canaries > 1) {
+                throw new RuntimeException('killed');
+            }
+
+            return array_fill_keys($domains, DnsAnswer::records(['93.184.216.34']));
+        }
+    });
+
+    expect(fn () => checkAddresses(['--force' => true]))->toThrow(RuntimeException::class)
+        ->and(Domain::query()->where('domain', 'back.io')->sole()->state)->toBe(DomainState::Mail)
+        ->and(AddressRun::query()->sole()->newly_undeliverable)->toBe(0);
+});
 
 it('takes back people counted through a dead domain that another run finds alive first', function (string $driver): void {
     useDatabase($driver);
