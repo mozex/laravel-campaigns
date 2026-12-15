@@ -143,8 +143,9 @@ class AddressChecks
         }
 
         if ($readers !== []) {
-            $started = DeliveryRead::query()->whereIn('driver', array_keys($readers))->whereIn('domain', $domains)->count();
-            $waiting = count($readers) * count($domains) - $started;
+            // A domain waits while a driver that reads it has no bookmark.
+            $started = DeliveryRead::query()->whereIn('driver', array_keys($readers))->whereIn('domain', $domains)->toBase()->get(['domain'])->countBy('domain');
+            $waiting = count(array_filter($domains, fn (string $domain): bool => ($started[$domain] ?? 0) < count($readers)));
 
             return $waiting > 0
                 ? 'The daily deliveries read waits for a first run by a person on the server for '.$waiting.' of the evidence domains: php artisan campaigns:read-deliveries, a dry run, then again with --force once its numbers look right. It proves the addresses the app\'s other mail reached.'.Docs::see(Docs::ADDRESSES)

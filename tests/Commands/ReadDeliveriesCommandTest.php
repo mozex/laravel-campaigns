@@ -2,10 +2,12 @@
 
 declare(strict_types=1);
 
+use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
+use Mozex\Campaigns\Contracts\Drivers\ReadsDeliveries;
 use Mozex\Campaigns\Enums\DeliveryFailure;
 use Mozex\Campaigns\Enums\DomainState;
 use Mozex\Campaigns\Models\CampaignList;
@@ -14,7 +16,9 @@ use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Sending\Delivery;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
+use Mozex\Campaigns\Sending\Drivers\FakeSendOnlyDriver;
 use Mozex\Campaigns\Tests\Fixtures\Member;
+use SensitiveParameter;
 
 beforeEach(function (): void {
     $this->travelTo(Carbon::parse('2026-03-10 12:00:00', 'UTC'));
@@ -276,7 +280,32 @@ describe('running it', function (): void {
             ->and(Domain::query()->where('domain', 'older.example')->value('state'))->toBe(DomainState::DeadOnce);
     });
 
-    it('moves on through mail it leaves out, and bookmarks each batch it handled', function (): void {
+    it('bookmarks each batch it handled, so a run killed part way starts after the last one', function (): void {
+        listed('reader@example.org');
+        $failsAfterOneBatch = new class extends FakeSendOnlyDriver implements ReadsDeliveries
+        {
+            public function deliveriesBetween(string $domain, CarbonInterface $from, CarbonInterface $to, #[SensitiveParameter] ?string $recipient = null): iterable
+            {
+                foreach (range(1, 500) as $i) {
+                    yield new Delivery('reader@example.org', true, now()->subHours(20)->addSeconds($i));
+                }
+
+                // As a killed worker's run ends: nothing after this runs.
+                throw new RuntimeException('killed');
+            }
+
+            public function deliveryDays(): int
+            {
+                return 5;
+            }
+        };
+        app(DriverManager::class)->swap('fake', $failsAfterOneBatch);
+
+        expect(fn () => Artisan::call('campaigns:read-deliveries', ['--force' => true]))->toThrow(RuntimeException::class, 'killed')
+            ->and(DeliveryRead::query()->sole()->read_until?->toIso8601String())->toBe(now()->subHours(20)->addSeconds(500)->toIso8601String());
+    });
+
+    it('moves on through mail it leaves out', function (): void {
         $reader = listed('reader@example.org');
         $ignored = array_map(fn (int $i): Delivery => new Delivery("campaign-{$i}@example.org", true, now()->subHours(20), ignored: true), range(1, 500));
 
