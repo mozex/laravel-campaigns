@@ -19,6 +19,7 @@ use Mozex\Campaigns\Mcp\Tools\AddRevisionTool;
 use Mozex\Campaigns\Mcp\Tools\AddTestAddressTool;
 use Mozex\Campaigns\Mcp\Tools\ArchiveListTool;
 use Mozex\Campaigns\Mcp\Tools\ArchiveTemplateTool;
+use Mozex\Campaigns\Mcp\Tools\BlockByFilterTool;
 use Mozex\Campaigns\Mcp\Tools\BlockContactTool;
 use Mozex\Campaigns\Mcp\Tools\CancelCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\CheckAddressesTool;
@@ -64,6 +65,7 @@ use Mozex\Campaigns\Mcp\Tools\SlowDownCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\SpeedUpCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\StartCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\UnblockContactTool;
+use Mozex\Campaigns\Mcp\Tools\UndoBlockBatchTool;
 use Mozex\Campaigns\Mcp\Tools\UnsubscribeContactTool;
 use Mozex\Campaigns\Mcp\Tools\UpdateCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\UpdateListTool;
@@ -117,6 +119,8 @@ class CampaignsServer extends Server
         UnsubscribeContactTool::class,
         BlockContactTool::class,
         UnblockContactTool::class,
+        BlockByFilterTool::class,
+        UndoBlockBatchTool::class,
         PreviewContactsImportTool::class,
         RunContactsImportTool::class,
         CreateUploadLinkTool::class,

@@ -633,6 +633,31 @@ class CampaignsException extends RuntimeException
         return new self("An address check is already {$status} (since {$since}). get_list_health's last_request shows when it ends.");
     }
 
+    public static function blockNeedsMigration(): self
+    {
+        return new self('Blocking by filter needs the 1.1 migration. Run php artisan campaigns:install, then php artisan migrate.');
+    }
+
+    public static function blockNarrowsNothing(): self
+    {
+        return new self('Blocking by filter takes lists, a saved audience or filters that narrow who is blocked; it never blocks everyone.');
+    }
+
+    public static function nobodyToBlock(): self
+    {
+        return new self('Nobody it names is left to block: everyone there is blocked already.');
+    }
+
+    public static function blockCountChanged(int $expected, int $actual): self
+    {
+        return new self("It now names {$actual} people not blocked yet, not the {$expected} approved. Run it again as a dry run, and block with the new number if it is still right.");
+    }
+
+    public static function unknownBlockBatch(): self
+    {
+        return new self('No block by filter has that batch id.');
+    }
+
     public static function unknownResolver(string $name): self
     {
         return new self('campaigns.addresses.resolver (CAMPAIGNS_ADDRESSES_RESOLVER) names "'.mb_strimwidth($name, 0, 40, '...').'": it is "system" or "https". To look domains up another way, bind '.Resolver::class.' in a service provider.');

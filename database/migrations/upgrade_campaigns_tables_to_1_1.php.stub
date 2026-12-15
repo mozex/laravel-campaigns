@@ -98,7 +98,37 @@ return new class extends Migration
             $table->unsignedSmallInteger('bounce_risk')->nullable();
         });
 
+        // Each block of many people at once by filter (block_by_filter), run
+        // on the queue a chunk at a time, and its undo. Whom it is about is
+        // kept as list ids and a stored audience, never an address.
+        Schema::create('campaign_block_batches', function (Blueprint $table): void {
+            $table->id();
+            // Who asked for it, and for its undo.
+            $table->string('by', 125)->nullable();
+            $table->string('undone_by', 125)->nullable();
+            $table->jsonb('audience');
+            // The people it was approved for, and the highest subscriber id
+            // then, past which it blocks nobody.
+            $table->unsignedInteger('people');
+            $table->unsignedBigInteger('max_id');
+            // How far the block and its undo have read, by subscriber id.
+            $table->unsignedBigInteger('last_id')->default(0);
+            $table->unsignedBigInteger('undo_last_id')->default(0);
+            $table->unsignedInteger('blocked')->default(0);
+            $table->unsignedInteger('unblocked')->default(0);
+            $table->timestamp('finished_at')->nullable();
+            $table->timestamp('undone_at')->nullable();
+            $table->timestamp('undo_finished_at')->nullable();
+            // Why its job stopped, in the package's words.
+            $table->string('error', 500)->nullable();
+            $table->timestamps();
+        });
+
         Schema::table('campaign_subscribers', function (Blueprint $table) use ($binary): void {
+            // The bulk block that blocked the address, while it stands. No
+            // constraint: batches are never deleted, and SQLite would build
+            // the whole table again to add one.
+            $table->unsignedBigInteger('blocked_batch_id')->nullable()->index();
             // Written with the address: its domain, and for a Gmail address
             // the one inbox every spelling of it reaches.
             $table->string('domain', 253)->nullable()->collation($binary)->index();

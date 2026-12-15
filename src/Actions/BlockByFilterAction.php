@@ -1,0 +1,189 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mozex\Campaigns\Actions;
+
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
+use Mozex\Campaigns\Addresses\AddressScope;
+use Mozex\Campaigns\Addresses\GmailInboxes;
+use Mozex\Campaigns\Addresses\Verdicts;
+use Mozex\Campaigns\Audiences\AudienceDefinition;
+use Mozex\Campaigns\Audiences\SubscriberFilters;
+use Mozex\Campaigns\CampaignsException;
+use Mozex\Campaigns\Enums\AddressVerdict;
+use Mozex\Campaigns\Enums\BlockReason;
+use Mozex\Campaigns\Jobs\BlockBatchJob;
+use Mozex\Campaigns\Models\BlockBatch;
+use Mozex\Campaigns\Models\Subscriber;
+use Mozex\Campaigns\Support\ConsentContext;
+use Mozex\Campaigns\Support\DatabaseErrors;
+use Mozex\Campaigns\Support\Stubs;
+
+/**
+ * Blocks many people at once by lists, a saved audience or filters, as one
+ * batch its undo lifts (UndoBlockBatchAction): people a wrong filter caught
+ * get their mail back, while a block made since for another reason stays.
+ *
+ * The count is approved first, of the people not blocked yet, and the run
+ * is refused when it reads another number, as a campaign's start is. The
+ * blocks are made on the queue a chunk at a time, by subscriber id, never
+ * past the highest id at the approval, under the batch's row lock, so an
+ * undo started meanwhile stops it and sees every block it made. People
+ * blocked already keep their first reason.
+ */
+class BlockByFilterAction
+{
+    /**
+     * Subscribers blocked at a time, in one transaction.
+     */
+    public const CHUNK = 500;
+
+    public function __construct(protected BlockAction $block) {}
+
+    /**
+     * What a block of the people would do: how many it blocks, their
+     * verdicts, and how many people outside it share a Gmail inbox with
+     * someone it blocks, whom it stops too.
+     *
+     * @return array{people: int, by_verdict: array<value-of<AddressVerdict>, int>, shared_inbox: int}
+     *
+     * @throws CampaignsException when it narrows nothing, or a part of it can't be read
+     */
+    public function preview(AddressScope $scope): array
+    {
+        $stored = static::usable($scope);
+        $max = (int) Subscriber::query()->max('id');
+        $people = BlockBatch::unblockedIn($stored, $max)->count();
+        $verdicts = array_fill_keys(array_column(AddressVerdict::cases(), 'value'), 0);
+
+        foreach (AddressVerdict::cases() as $verdict) {
+            $verdicts[$verdict->value] = $people === 0 ? 0 : Verdicts::where(BlockBatch::unblockedIn($stored, $max), $verdict)->count();
+        }
+
+        return ['people' => $people, 'by_verdict' => $verdicts, 'shared_inbox' => $people === 0 ? 0 : static::sharedInbox($stored, $max)];
+    }
+
+    /**
+     * Starts the batch once the people not blocked yet are the number
+     * approved, and queues its job.
+     *
+     * @throws CampaignsException when it narrows nothing, names nobody to block, or the count differs
+     */
+    public function execute(AddressScope $scope, int $approved, ConsentContext $context): BlockBatch
+    {
+        $stored = static::usable($scope);
+        $max = (int) Subscriber::query()->max('id');
+        $people = BlockBatch::unblockedIn($stored, $max)->count();
+
+        if ($people === 0) {
+            throw CampaignsException::nobodyToBlock();
+        }
+
+        if ($people !== $approved) {
+            throw CampaignsException::blockCountChanged($approved, $people);
+        }
+
+        $batch = BlockBatch::query()->create([
+            'by' => static::by($context),
+            'audience' => $stored,
+            'people' => $people,
+            'max_id' => $max,
+        ]);
+
+        BlockBatchJob::dispatch($batch->id, false, $context)->afterCommit();
+
+        // As it stands once queued, which a sync queue has already run.
+        return $batch->refresh();
+    }
+
+    /**
+     * Blocks a chunk at a time until everyone is blocked, an undo has
+     * started, or the time given (microtime) has passed. Returns whether
+     * any is left.
+     */
+    public function run(BlockBatch $batch, ConsentContext $context, float $until): bool
+    {
+        do {
+            $more = DatabaseErrors::scrubbed('blocking by filter', fn (): bool => DB::connection((new BlockBatch)->getConnectionName())->transaction(function () use ($batch, $context): bool {
+                $locked = BlockBatch::query()->lockForUpdate()->find($batch->id);
+
+                if ($locked === null || $locked->undone_at !== null || $locked->finished_at !== null) {
+                    return false;
+                }
+
+                $ids = $locked->targets()->where('id', '>', $locked->last_id)->orderBy('id')->limit(static::CHUNK)->pluck('id')->map(intval(...))->all();
+
+                if ($ids === []) {
+                    $locked->update(['finished_at' => now(), 'error' => null]);
+
+                    return false;
+                }
+
+                $blocked = 0;
+                $batchContext = $context->withMeta(['batch' => $locked->id]);
+
+                foreach (Subscriber::query()->whereKey($ids)->orderBy('id')->get() as $subscriber) {
+                    $blocked += (int) $this->block->execute($subscriber, BlockReason::Bulk, $batchContext, $locked);
+                }
+
+                $locked->update(['last_id' => max($ids), 'blocked' => $locked->blocked + $blocked, 'error' => null]);
+
+                return true;
+            }));
+        } while ($more && microtime(true) < $until);
+
+        return $more;
+    }
+
+    /**
+     * The scope as the batch keeps it, once it narrows who is blocked: no
+     * lists, and no part of an audience that narrows, would be everyone.
+     *
+     * @return array{lists: list<int>, audience: ?array<string, mixed>, saved_filters: ?array<string, mixed>}
+     *
+     * @throws CampaignsException
+     */
+    protected static function usable(AddressScope $scope): array
+    {
+        if (! Stubs::ran('1.1', (new Subscriber)->getConnection())) {
+            throw CampaignsException::blockNeedsMigration();
+        }
+
+        $stored = BlockBatch::storedScope($scope);
+        $narrows = $stored['lists'] !== []
+            || AudienceDefinition::fromStored($stored['audience'])->toArray() !== []
+            || SubscriberFilters::fromArray($stored['saved_filters'] ?? [])->toArray() !== [];
+
+        return $narrows ? $stored : throw CampaignsException::blockNarrowsNothing();
+    }
+
+    /**
+     * People outside the block, not blocked yet, on a Gmail inbox one it
+     * blocks reaches.
+     *
+     * @param  array{lists: list<int>, audience: ?array<string, mixed>, saved_filters?: ?array<string, mixed>}  $stored
+     */
+    protected static function sharedInbox(array $stored, int $max): int
+    {
+        if (! GmailInboxes::known()) {
+            return 0;
+        }
+
+        $inboxes = fn (): Builder => BlockBatch::unblockedIn($stored, $max)->whereNotNull('inbox');
+        $onThem = Subscriber::query()->whereNull('blocked_at')->whereIn('inbox', $inboxes()->select('inbox'))->count();
+
+        return max(0, $onThem - $inboxes()->count());
+    }
+
+    /**
+     * Who asked, as the consent records name them.
+     */
+    public static function by(ConsentContext $context): ?string
+    {
+        $by = $context->meta['by'] ?? null;
+
+        return is_string($by) ? mb_substr($by, 0, 125) : null;
+    }
+}

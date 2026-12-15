@@ -34,11 +34,13 @@ An agent with full rights marks the static list it makes with `create_list`, and
 | `locales`, `countries` | by language or country |
 | `tiers` | by engagement tier: `engaged`, `active`, `silent` |
 | `opted_out`, `blocked`, `sunset` | by those states, to count or find them |
+| `verdicts` | by the [verdict](../lists-and-subscribers/address-checks.md#verdicts) on the address: `proven`, `likely`, `unknown`, `risky`, `undeliverable`, `unchecked` |
+| `providers` | by mailbox provider, read from the address's domain name as `preview_audience` counts them: `gmail`, `microsoft`, `yahoo`, `apple`, `other` |
 | `custom_fields` | by a custom field's value, `null` matching people without the field |
 | `dates` | `created`, `last_opened`, `last_clicked`, `last_active`, `first_mailed` (your app's first campaign email, or another service's when an import gave it), `opted_out` or `blocked`, after or before a time |
-| `campaigns` | what someone did with an earlier campaign: `received`, `not_received`, `opened`, `not_opened`, `clicked`, `not_clicked`, the last two for [certain links](#who-clicked-a-link) when you name them |
+| `campaigns` | what someone did with an earlier campaign: `received`, `not_received`, `opened`, `not_opened`, `clicked`, `not_clicked`, the last two for [certain links](#who-clicked-a-link) when you name them. `not_received` also leaves out someone whose Gmail inbox got the campaign through another of its addresses |
 
-No filter matches by what a value isn't (every country but one, say, or a custom field other than a value). For that, use a [named audience](../agents/your-data.md#named-audiences), whose query is yours. An unknown filter, list or campaign is refused rather than matching nobody, so a typo never quietly empties a campaign. Each filter takes at most 100 values, and a blank date is refused rather than read as now.
+No filter matches by what a value isn't (every country but one, say, or a custom field other than a value). For that, use a [named audience](../agents/your-data.md#named-audiences), whose query is yours. An unknown filter, list or campaign is refused rather than matching nobody, so a typo never quietly empties a campaign. Each filter takes at most 100 values, and a blank date is refused rather than read as now. `providers` reads the domain kept beside each address, which addresses you had before 1.1 get from the [first address check](../lists-and-subscribers/address-checks.md#the-first-run): until then it's refused, naming the command.
 
 A saved audience is read when the campaign starts, so replacing it changes every campaign that names it and hasn't started yet.
 

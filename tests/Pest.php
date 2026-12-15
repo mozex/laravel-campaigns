@@ -916,13 +916,15 @@ function withoutAddressStub(): void
     Schema::drop('campaign_domains');
     Schema::drop('campaign_address_runs');
     Schema::drop('campaign_delivery_reads');
+    Schema::drop('campaign_block_batches');
     Schema::table('campaign_messages', fn (Blueprint $table) => $table->dropColumn(['failure_status', 'failure_no_mail', 'risk_group', 'bounce_risk']));
     Schema::table('campaign_subscribers', function (Blueprint $table): void {
+        $table->dropIndex(['blocked_batch_id']);
         $table->dropIndex(['domain']);
         $table->dropIndex(['inbox']);
     });
     Schema::table('campaign_subscribers', fn (Blueprint $table) => $table->dropColumn([
-        'domain', 'inbox', 'address_state', 'address_reasons', 'address_rules', 'address_checksum',
+        'blocked_batch_id', 'domain', 'inbox', 'address_state', 'address_reasons', 'address_rules', 'address_checksum',
         'proven_at', 'proven_by', 'failed_at', 'failure_status', 'real_person_at', 'address_checked_at',
     ]));
     app(Stubs::class)->forget();

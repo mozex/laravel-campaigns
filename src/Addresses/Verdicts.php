@@ -287,49 +287,130 @@ class Verdicts
      */
     public static function where(Builder $query, AddressVerdict $verdict): Builder
     {
-        $checked = $query->qualifyColumn('address_checked_at');
+        return static::whereAny($query, [$verdict]);
+    }
+
+    /**
+     * Keeps the subscribers with any of these verdicts. The verdicts follow
+     * one another down a tree (unchecked, then undeliverable, then proven,
+     * then risky, then the rest), so what several share is asked once: a
+     * query with each one's where() put side by side asks the domain's row
+     * over and over, and on MySQL took longer than a request.
+     *
+     * @template TBuilder of Builder<Subscriber>
+     *
+     * @param  TBuilder  $query
+     * @param  list<AddressVerdict>  $verdicts
+     * @return TBuilder
+     */
+    public static function whereAny(Builder $query, array $verdicts): Builder
+    {
+        $has = fn (AddressVerdict ...$any): bool => array_intersect(array_column($any, 'value'), array_column($verdicts, 'value')) !== [];
 
         if (! Stubs::ran('1.1', $query->getModel()->getConnection())) {
-            return $verdict === AddressVerdict::Unchecked ? $query : $query->whereRaw('1 = 0');
+            return $has(AddressVerdict::Unchecked) ? $query : $query->whereRaw('1 = 0');
         }
 
-        if ($verdict === AddressVerdict::Unchecked) {
-            return $query->whereNull($checked);
+        $checked = $query->qualifyColumn('address_checked_at');
+
+        /** @var list<Closure(Builder<Subscriber>): Builder<Subscriber>> $branches */
+        $branches = [];
+
+        if ($has(AddressVerdict::Unchecked)) {
+            $branches[] = fn (Builder $query): Builder => $query->whereNull($checked);
         }
 
-        $query->whereNotNull($checked);
-
-        if ($verdict === AddressVerdict::Undeliverable) {
-            return $query->where(fn (Builder $query): Builder => static::failsByItself($query)->orWhereExists(static::onDomain(static::DEAD)));
+        if ($has(AddressVerdict::Undeliverable)) {
+            $branches[] = fn (Builder $query): Builder => $query->whereNotNull($checked)
+                ->where(fn (Builder $query): Builder => static::failsByItself($query)->orWhereExists(static::onDomain(static::DEAD)));
         }
 
+        if ($has(AddressVerdict::Proven, AddressVerdict::Risky, AddressVerdict::Likely, AddressVerdict::Unknown)) {
+            $branches[] = fn (Builder $query): Builder => static::deliverable($query->whereNotNull($checked), $has);
+        }
+
+        if ($branches === []) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        // One alone stays at the top, as each verdict's own query has it.
+        if (count($branches) === 1) {
+            return $branches[0]($query);
+        }
+
+        return $query->where(function (Builder $query) use ($branches): void {
+            foreach ($branches as $branch) {
+                $query->orWhere($branch);
+            }
+        });
+    }
+
+    /**
+     * A checked address no mail is known not to reach, with the verdicts
+     * asked among proven, risky, likely and unknown.
+     *
+     * @param  Builder<Subscriber>  $query
+     * @param  Closure(AddressVerdict...): bool  $has
+     * @return Builder<Subscriber>
+     */
+    protected static function deliverable(Builder $query, Closure $has): Builder
+    {
         Subqueries::none($query, static::onDomain(static::DEAD))->where(fn (Builder $query): Builder => static::notFailingByItself($query));
 
-        if ($verdict === AddressVerdict::Proven) {
+        $proven = $has(AddressVerdict::Proven);
+        $rest = $has(AddressVerdict::Risky, AddressVerdict::Likely, AddressVerdict::Unknown);
+
+        if (! $rest) {
             return static::proven($query);
         }
 
-        $query->where(fn (Builder $query): Builder => static::notProven($query));
+        $unproven = fn (Builder $query): Builder => static::unproven($query->where(fn (Builder $query): Builder => static::notProven($query)), $has);
+
+        return $proven
+            ? $query->where(fn (Builder $query): Builder => $query->where(fn (Builder $query): Builder => static::proven($query))->orWhere($unproven))
+            : $unproven($query);
+    }
+
+    /**
+     * An address mail hasn't proven, with the verdicts asked among risky,
+     * likely and unknown.
+     *
+     * @param  Builder<Subscriber>  $query
+     * @param  Closure(AddressVerdict...): bool  $has
+     * @return Builder<Subscriber>
+     */
+    protected static function unproven(Builder $query, Closure $has): Builder
+    {
         $state = $query->qualifyColumn('address_state');
+        $risky = $has(AddressVerdict::Risky);
+        $likely = $has(AddressVerdict::Likely);
+        $unknown = $has(AddressVerdict::Unknown);
+
         $against = fn (Builder $query): Builder => $query
             ->whereIn($state, [AddressState::Warn, AddressState::Fail])
             ->orWhere(fn (Builder $query): Builder => static::failedSince($query))
             ->orWhereExists(static::onDomain(static::DOUBTFUL, marked: true));
 
-        if ($verdict === AddressVerdict::Risky) {
-            return $query->where($against);
-        }
-
         // Nothing against it: its state passed, or no check said anything.
         // A state is compared with its absence said apart, since NULL is
         // neither equal nor unequal to anything.
-        $query->where(fn (Builder $query): Builder => $query->whereNull($state)->orWhere($state, AddressState::Pass))
-            ->where(fn (Builder $query): Builder => static::notFailedSince($query));
-        Subqueries::none($query, static::onDomain([...static::DEAD, ...static::DOUBTFUL], marked: true));
+        $clear = function (Builder $query) use ($state, $likely, $unknown): Builder {
+            $query->where(fn (Builder $query): Builder => $query->whereNull($state)->orWhere($state, AddressState::Pass))
+                ->where(fn (Builder $query): Builder => static::notFailedSince($query));
+            Subqueries::none($query, static::onDomain([...static::DEAD, ...static::DOUBTFUL], marked: true));
 
-        return $verdict === AddressVerdict::Likely
-            ? $query->whereNotNull($query->qualifyColumn('real_person_at'))
-            : $query->whereNull($query->qualifyColumn('real_person_at'));
+            return match (true) {
+                $likely && $unknown => $query,
+                $likely => $query->whereNotNull($query->qualifyColumn('real_person_at')),
+                default => $query->whereNull($query->qualifyColumn('real_person_at')),
+            };
+        };
+
+        return match (true) {
+            ! $likely && ! $unknown => $query->where($against),
+            ! $risky => $clear($query),
+            default => $query->where(fn (Builder $query): Builder => $query->where($against)->orWhere($clear)),
+        };
     }
 
     /**

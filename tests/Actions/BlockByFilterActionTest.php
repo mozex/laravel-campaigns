@@ -1,0 +1,217 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Queue;
+use Mozex\Campaigns\Actions\BlockAction;
+use Mozex\Campaigns\Actions\BlockByFilterAction;
+use Mozex\Campaigns\Actions\UnblockAction;
+use Mozex\Campaigns\Actions\UndoBlockBatchAction;
+use Mozex\Campaigns\Addresses\AddressScope;
+use Mozex\Campaigns\CampaignsException;
+use Mozex\Campaigns\Enums\BlockBatchStatus;
+use Mozex\Campaigns\Enums\BlockReason;
+use Mozex\Campaigns\Enums\ConsentAction;
+use Mozex\Campaigns\Events\SubscriberBlockedEvent;
+use Mozex\Campaigns\Imports\ImportedContact;
+use Mozex\Campaigns\Jobs\BlockBatchJob;
+use Mozex\Campaigns\Models\BlockBatch;
+use Mozex\Campaigns\Models\CampaignList;
+use Mozex\Campaigns\Models\ConsentRecord;
+use Mozex\Campaigns\Models\SavedAudience;
+use Mozex\Campaigns\Models\Subscriber;
+use Mozex\Campaigns\Support\ConsentContext;
+
+function bulkContext(): ConsentContext
+{
+    return new ConsentContext('agent', meta: ['by' => 'laptop']);
+}
+
+/**
+ * @param  array<string, mixed>  $filters
+ */
+function byFilters(array $filters): AddressScope
+{
+    return AddressScope::audience([], ['filters' => $filters]);
+}
+
+it('blocks everyone the filters name as one batch, keeping the first reason of those blocked already', function (): void {
+    Event::fake([SubscriberBlockedEvent::class]);
+    $list = CampaignList::factory()->create();
+    $traps = collect(range(1, 3))->map(fn (int $i): Subscriber => subscriberOn([$list], ['email' => "trap{$i}@example.org", 'locale' => 'xx']));
+    $bounced = subscriberOn([$list], ['email' => 'gone@example.org', 'locale' => 'xx', 'blocked_at' => now()->subDay(), 'blocked_reason' => BlockReason::HardBounce]);
+    $reader = subscriberOn([$list], ['email' => 'reader@example.org', 'locale' => 'en']);
+    $block = app(BlockByFilterAction::class);
+    $scope = byFilters(['locales' => ['xx']]);
+
+    expect($block->preview($scope))->toMatchArray(['people' => 3, 'shared_inbox' => 0])
+        ->and($block->preview($scope)['by_verdict'])->toMatchArray(['unchecked' => 3]);
+
+    $batch = $block->execute($scope, 3, bulkContext());
+
+    expect($batch->refresh())
+        ->status()->toBe(BlockBatchStatus::Blocked)
+        ->people->toBe(3)->blocked->toBe(3)->by->toBe('laptop')
+        ->and(Subscriber::query()->whereKey($traps->pluck('id'))->get())
+        ->each(fn ($person) => $person->blocked_reason->toBe(BlockReason::Bulk)->blocked_batch_id->toBe($batch->id))
+        ->and($bounced->refresh())->blocked_reason->toBe(BlockReason::HardBounce)->blocked_batch_id->toBeNull()
+        ->and($reader->refresh()->blocked_at)->toBeNull()
+        ->and(ConsentRecord::query()->where('action', ConsentAction::Block)->pluck('meta')->all())
+        ->each->toBe(['by' => 'laptop', 'batch' => $batch->id, 'reason' => 'bulk']);
+
+    Event::assertDispatchedTimes(SubscriberBlockedEvent::class, 3);
+});
+
+it('refuses a block that narrows nothing, names nobody left, reads another number, or comes before the 1.1 migration', function (): void {
+    $list = CampaignList::factory()->create();
+    subscriberOn([$list], ['locale' => 'xx']);
+    $block = app(BlockByFilterAction::class);
+
+    expect(fn () => $block->execute(AddressScope::everyone(), 1, bulkContext()))->toThrow(CampaignsException::class, 'never blocks everyone')
+        ->and(fn () => $block->preview(AddressScope::audience([], ['filters' => []])))->toThrow(CampaignsException::class, 'never blocks everyone')
+        ->and(fn () => $block->execute(byFilters(['locales' => ['xx']]), 2, bulkContext()))->toThrow(CampaignsException::class, 'now names 1 people not blocked yet, not the 2 approved')
+        ->and(fn () => $block->execute(byFilters(['locales' => ['zz']]), 1, bulkContext()))->toThrow(CampaignsException::class, 'Nobody it names is left to block')
+        ->and(BlockBatch::query()->count())->toBe(0);
+
+    withoutAddressStub();
+
+    expect(fn () => $block->preview(byFilters(['locales' => ['xx']])))->toThrow(CampaignsException::class, 'needs the 1.1 migration');
+});
+
+it('blocks nobody who joined after the approval', function (): void {
+    Queue::fake([BlockBatchJob::class]);
+    subscriberOn([], ['locale' => 'xx']);
+    $batch = app(BlockByFilterAction::class)->execute(byFilters(['locales' => ['xx']]), 1, bulkContext());
+    $late = subscriberOn([], ['locale' => 'xx']);
+
+    Queue::assertPushed(BlockBatchJob::class, fn (BlockBatchJob $job): bool => $job->batchId === $batch->id && ! $job->undo);
+
+    app()->call([new BlockBatchJob($batch->id, false, bulkContext()), 'handle']);
+
+    expect($late->refresh()->blocked_at)->toBeNull()
+        ->and($batch->refresh()->blocked)->toBe(1);
+});
+
+it('reads a saved audience as it was approved', function (): void {
+    Queue::fake([BlockBatchJob::class]);
+    $saved = SavedAudience::factory()->create(['key' => 'traps', 'filters' => ['locales' => ['xx']]]);
+    $trap = subscriberOn([], ['locale' => 'xx']);
+    $other = subscriberOn([], ['locale' => 'yy']);
+    $batch = app(BlockByFilterAction::class)->execute(AddressScope::audience([], ['saved_audience' => 'traps']), 1, bulkContext());
+    $saved->update(['filters' => ['locales' => ['yy']]]);
+
+    app()->call([new BlockBatchJob($batch->id, false, bulkContext()), 'handle']);
+
+    expect($trap->refresh()->blocked_reason)->toBe(BlockReason::Bulk)
+        ->and($other->refresh()->blocked_at)->toBeNull();
+});
+
+it('undoes a wrong block as one batch, leaving blocks made since for another reason', function (): void {
+    $list = CampaignList::factory()->create();
+    $byHand = subscriberOn([$list], ['locale' => 'xx', 'blocked_at' => now()->subDay(), 'blocked_reason' => BlockReason::Manual]);
+    $people = collect(range(1, 4))->map(fn (): Subscriber => subscriberOn([$list], ['locale' => 'xx', 'soft_bounces' => 2]));
+    $batch = app(BlockByFilterAction::class)->execute(byFilters(['locales' => ['xx']]), 4, bulkContext());
+    $bounced = $people->first();
+
+    // A hard bounce on an address the batch blocked takes its place.
+    expect(app(BlockAction::class)->execute($bounced, BlockReason::HardBounce, new ConsentContext('mailgun')))->toBeFalse()
+        ->and($bounced->refresh())->blocked_reason->toBe(BlockReason::HardBounce)->blocked_batch_id->toBeNull()
+        ->and(ConsentRecord::query()->where('subscriber_id', $bounced->id)->latest('id')->first()->meta)->toBe(['reason' => 'hard_bounce', 'replaces' => 'bulk']);
+
+    $undo = app(UndoBlockBatchAction::class);
+
+    expect($undo->holding($batch))->toBe(3)
+        ->and($undo->execute($batch, new ConsentContext('agent', meta: ['by' => 'desk'])))->toBeTrue()
+        ->and($batch->refresh())->status()->toBe(BlockBatchStatus::Undone)->unblocked->toBe(3)->undone_by->toBe('desk')
+        ->and(Subscriber::query()->whereKey($people->skip(1)->pluck('id'))->get())
+        ->each(fn ($person) => $person->blocked_at->toBeNull()->blocked_batch_id->toBeNull()->soft_bounces->toBe(2))
+        ->and($bounced->refresh()->blocked_reason)->toBe(BlockReason::HardBounce)
+        ->and($byHand->refresh()->blocked_reason)->toBe(BlockReason::Manual)
+        ->and(ConsentRecord::query()->where('action', ConsentAction::Unblock)->pluck('meta')->all())
+        ->each->toBe(['by' => 'desk', 'batch' => $batch->id, 'reason' => 'bulk'])
+        ->and($undo->execute($batch, bulkContext()))->toBeFalse();
+
+    // An unblock by hand of someone the batch blocked frees them of it.
+    $again = app(BlockByFilterAction::class)->execute(byFilters(['locales' => ['xx']]), 3, bulkContext());
+    $person = $people->last()->refresh();
+    app(UnblockAction::class)->execute($person, bulkContext());
+
+    expect($person->refresh()->blocked_batch_id)->toBeNull()
+        ->and($person->soft_bounces)->toBe(0)
+        ->and($undo->holding($again))->toBe(2);
+});
+
+it('stops a block its undo overtakes, and unblocks every address it blocked', function (): void {
+    Queue::fake([BlockBatchJob::class]);
+    $now = now()->format('Y-m-d H:i:s');
+    DB::table('campaign_subscribers')->insert(array_map(fn (int $i): array => [
+        'email' => "trap{$i}@example.org", 'domain' => 'example.org', 'locale' => 'xx', 'soft_bounces' => 0, 'created_at' => $now, 'updated_at' => $now,
+    ], range(1, BlockByFilterAction::CHUNK + 20)));
+    $block = app(BlockByFilterAction::class);
+    $undo = app(UndoBlockBatchAction::class);
+    $batch = $block->execute(byFilters(['locales' => ['xx']]), BlockByFilterAction::CHUNK + 20, bulkContext());
+
+    // One chunk, then the undo comes.
+    expect($block->run($batch, bulkContext(), 0))->toBeTrue()
+        ->and($batch->refresh()->blocked)->toBe(BlockByFilterAction::CHUNK)
+        ->and($undo->execute($batch, bulkContext()))->toBeTrue()
+        ->and($block->run($batch, bulkContext(), INF))->toBeFalse()
+        ->and(Subscriber::query()->whereNotNull('blocked_at')->count())->toBe(BlockByFilterAction::CHUNK);
+
+    Queue::assertPushed(BlockBatchJob::class, fn (BlockBatchJob $job): bool => $job->undo);
+
+    expect($undo->run($batch, bulkContext(), INF))->toBeFalse()
+        ->and(Subscriber::query()->whereNotNull('blocked_at')->count())->toBe(0)
+        ->and($batch->refresh())->status()->toBe(BlockBatchStatus::Undone)->unblocked->toBe(BlockByFilterAction::CHUNK);
+});
+
+it('notes why its job stopped, and queues a stopped undo again when asked', function (): void {
+    Queue::fake([BlockBatchJob::class]);
+    subscriberOn([], ['locale' => 'xx']);
+    $batch = app(BlockByFilterAction::class)->execute(byFilters(['locales' => ['xx']]), 1, bulkContext());
+    Queue::fake([BlockBatchJob::class]);
+
+    $this->travelTo(now());
+    $job = new BlockBatchJob($batch->id, false, bulkContext());
+    app()->call([$job, 'handle']);
+
+    expect($batch->refresh()->status())->toBe(BlockBatchStatus::Blocked);
+
+    $job->failed(new RuntimeException('Connection lost to someone@example.org'));
+
+    expect($batch->refresh()->error)->toBe('It stopped with an error (RuntimeException), which the app\'s error tracker or log holds.');
+
+    // A stopped undo is queued again when asked for again.
+    $batch->update(['undone_at' => now(), 'error' => 'It stopped.']);
+
+    expect(app(UndoBlockBatchAction::class)->execute($batch, bulkContext()))->toBeTrue()
+        ->and($batch->refresh()->error)->toBeNull();
+
+    Queue::assertPushed(BlockBatchJob::class, 1);
+});
+
+it('refuses bulk as an imported block\'s reason', function (): void {
+    expect(fn () => ImportedContact::fromArray(['email' => 'ann@example.org', 'blocked' => 'bulk']))->toThrow(CampaignsException::class, 'never imported')
+        ->and(fn () => new ImportedContact('ann@example.org', block: BlockReason::Bulk))->toThrow(CampaignsException::class, 'never imported')
+        ->and(fn () => ImportedContact::fromArray(['email' => 'ann@example.org', 'blocked' => 'nope']))->toThrow(CampaignsException::class, 'hard_bounce, complaint, soft_bounces, manual, imported.');
+});
+
+it('counts the people outside it whose Gmail inbox it stops', function (): void {
+    subscriberOn([], ['email' => 'ann.lee@gmail.com', 'locale' => 'xx']);
+    subscriberOn([], ['email' => 'annlee+shop@gmail.com', 'locale' => 'en']);
+    subscriberOn([], ['email' => 'a.n.n.lee@gmail.com', 'locale' => 'en', 'blocked_at' => now(), 'blocked_reason' => BlockReason::Manual]);
+
+    expect(app(BlockByFilterAction::class)->preview(byFilters(['locales' => ['xx']])))->toMatchArray(['people' => 1, 'shared_inbox' => 1]);
+});
+
+it('blocks and unblocks one address as before on an app that hasn\'t run the 1.1 migration', function (): void {
+    $person = Subscriber::factory()->create();
+    withoutAddressStub();
+
+    expect(app(BlockAction::class)->execute($person, BlockReason::Manual, bulkContext()))->toBeTrue()
+        ->and(app(BlockAction::class)->execute($person, BlockReason::HardBounce, bulkContext()))->toBeFalse()
+        ->and(app(UnblockAction::class)->execute($person, bulkContext()))->toBeTrue()
+        ->and($person->refresh()->blocked_at)->toBeNull();
+});

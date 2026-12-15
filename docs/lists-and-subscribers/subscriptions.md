@@ -10,7 +10,7 @@ A subscriber is one email address, linked to one of your records when a dynamic 
 Two facts sit on the subscriber, not on any list:
 
 - **Opted out** (`opted_out_at`): the person asked for no marketing. One unsubscribe stops every campaign, whatever lists they're on, and every other spelling of [their Gmail inbox](./address-checks.md#one-gmail-inbox-one-email); their subscriptions stay, for targeting and history.
-- **Blocked** (`blocked_at`, with a reason: `hard_bounce`, `complaint`, `soft_bounces`, `manual`, `imported`): the address mustn't be mailed. A block is about the address, so it stays when the person moves to a new one. It stops the other spellings of a Gmail inbox too.
+- **Blocked** (`blocked_at`, with a reason: `hard_bounce`, `complaint`, `soft_bounces`, `manual`, `imported`, or `bulk` for a [block by filter](./address-checks.md#blocking-by-filter)): the address mustn't be mailed. A block is about the address, so it stays when the person moves to a new one. It stops the other spellings of a Gmail inbox too.
 
 Every change is a row in the consent ledger (`ConsentRecord`): what changed, on which list, its source, its legal basis, the notice version the person saw, and, when the person acted themselves, their IP address and browser. Records are never edited and survive the subscriber being deleted, so you can answer a complaint about any email you ever sent.
 

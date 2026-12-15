@@ -119,6 +119,9 @@ class SubscriberSummary
             ],
             'timezone' => ShownText::of($subscriber->timezone),
             'soft_bounces' => $subscriber->soft_bounces,
+            // Read from the row, which has no such column before the 1.1
+            // migration.
+            'blocked_batch' => isset($facts['blocked_batch_id']) ? (int) $facts['blocked_batch_id'] : null,
             'last_opened_at' => static::date($subscriber->last_opened_at),
             'last_clicked_at' => static::date($subscriber->last_clicked_at),
             'last_active_at' => static::date($subscriber->last_active_at),

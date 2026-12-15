@@ -19,6 +19,8 @@ Every address has one, worked out from what the checks found each time it is rea
 
 Campaigns leave out the `undeliverable`, unless the app turned that off (`addresses.leave_out_undeliverable` in `get_settings`; change it only when the person asks). No other verdict stops anyone. `preview_audience` counts them in `dropped.undeliverable`.
 
+To leave people out of one campaign by verdict or mailbox provider, as the person chooses (from a forecast's `advice`, say), its audience's filters take `verdicts` and `providers`: `{"filters": {"verdicts": ["proven", "likely", "unknown"]}}`. `providers` is refused until the first check has read the addresses the app had before 1.1.
+
 ## One Gmail inbox
 
 Gmail ignores the dots in a name and anything after a `+`, so `jane.doe@gmail.com` and `janedoe+shop@gmail.com` reach one person. A campaign mails one address of such an inbox, and none once any of them opted out or was blocked. `dropped.shared_inbox` counts the rest.
@@ -53,10 +55,16 @@ Gmail ignores the dots in a name and anything after a `+`, so `jane.doe@gmail.co
 - `worst_window` is where the trouble sits: which emails in the send order, on which day, and how many bounces pause it there.
 - `on_dead_domains` are people whose domain said once that it takes no mail. A second check at least 20 hours later clears them or makes them undeliverable.
 - `groups` are the recipients by what their rate goes by: a provider with a verdict, or a reason such as `gibberish`.
-- `advice` comes only while the campaign may pause: what the same campaign would risk without the risky, the unchecked, or the unknown at one provider (and the undeliverable, where campaigns mail them). Put the choices to the person with their numbers. Never block or remove people to lower the chance.
+- `advice` comes only while the campaign may pause: what the same campaign would risk without the risky, the unchecked, or the unknown at one provider (and the undeliverable, where campaigns mail them). Put the choices to the person with their numbers. Never block or remove people to lower the chance: a filter leaves them out of this campaign.
 - It counts no other campaign on the same domain, and it can't see a closed mailbox.
 
 The report's `bounces_by_group` shows afterwards what was expected of each group beside what came.
+
+## Blocking many at once
+
+`block_by_filter` blocks the people on lists or in an audience as one batch, only when the person asks for it (fake sign-ups, a bought list), never to lower a forecast. Its dry run, the default, counts the people it would block with their verdicts, and `shared_inbox`: those outside it whose Gmail inbox it stops too. Tell the person both, then run it with `dry_run` false and `people` set to that count. It blocks on the queue.
+
+`undo_block_batch` lifts a batch: its id is in that answer and in `get_subscriber`'s `blocked_batch`. Its dry run shows how far the batch got and how many it still blocks. Someone blocked since for another reason stays blocked.
 
 ## Asking for a check
 

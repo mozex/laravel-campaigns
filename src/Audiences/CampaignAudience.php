@@ -220,12 +220,23 @@ class CampaignAudience
             'ignored_emails' => Engagement::sunsetEmails() === null ? 0 : $sunset(SunsetReason::IgnoredEmails),
         ];
 
+        // In one pass, since every pass works out the audience's filters
+        // again.
+        $targeted = $this->targeted();
+        $grammar = $targeted->getQuery()->getGrammar();
+        $blocked = $grammar->wrap($targeted->qualifyColumn('blocked_at'));
+        $optedOut = $grammar->wrap($targeted->qualifyColumn('opted_out_at'));
+        $totals = $targeted->toBase()->selectRaw(
+            "count(*) as targeted, coalesce(sum(case when {$blocked} is not null then 1 else 0 end), 0) as blocked, "
+            ."coalesce(sum(case when {$blocked} is null and {$optedOut} is not null then 1 else 0 end), 0) as opted_out",
+        )->first();
+
         return new AudiencePreview(
             recipients: array_sum($providers),
-            targeted: $this->targeted()->count(),
+            targeted: (int) ($totals->targeted ?? 0),
             dropped: [
-                'blocked' => $this->targeted()->whereNotNull('blocked_at')->count(),
-                'opted_out' => $this->targeted()->whereNull('blocked_at')->whereNotNull('opted_out_at')->count(),
+                'blocked' => (int) ($totals->blocked ?? 0),
+                'opted_out' => (int) ($totals->opted_out ?? 0),
                 'sunset' => array_sum($sunsetBy),
                 ...$leftOut,
             ],

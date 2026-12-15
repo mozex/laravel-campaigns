@@ -22,4 +22,11 @@ enum BlockReason: string
 
     /** Blocked in another system before it reached this one. */
     case Imported = 'imported';
+
+    /**
+     * Blocked with many others by a filter (block_by_filter), which its
+     * batch's undo lifts. Any other reason takes its place, since that one
+     * is a fact about the address and the undo must never lift it.
+     */
+    case Bulk = 'bulk';
 }

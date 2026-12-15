@@ -124,6 +124,22 @@ A suggestion stays a suggestion. Nothing in the package changes an address becau
 
 An agent can ask for a check with `check_addresses`, after you approve, for a list that just came in or for a campaign's audience. Your app's scheduler starts it within 5 minutes, and `get_list_health` shows in `last_request` when it ends. It never takes the place of your own first run: an agent's request looks nothing up before you approve, so only the command's dry run shows how many people sit on domains that take no mail.
 
+## Blocking by filter
+
+Campaigns skip the undeliverable by themselves. To stop other people too, say the risky addresses a wave of fake sign-ups left on one list, an agent filters by verdict and blocks them with `block_by_filter`, once you approve:
+
+```json
+{"lists": ["old-shop"], "audience": {"filters": {"verdicts": ["risky"]}}}
+```
+
+Its dry run, the default, counts the people it would block (those not blocked yet), with their verdicts and how many people outside it share a Gmail inbox with them: a block stops every address of the inbox. The run takes that count back and is refused when the number has changed, as a campaign's start is. It needs lists, a saved audience or filters that narrow, so it never blocks everyone.
+
+The blocks are made on your campaigns queue, 500 people at a time, with the reason `bulk` and the batch's id. People already blocked keep their first reason, and nobody who subscribes after the approval is caught. A saved audience is copied when you approve, so editing it later changes nothing.
+
+`undo_block_batch` lifts the batch: everyone it still blocks gets mail again, with their count of soft bounces as it was. Someone blocked since for another reason (a bounce, a complaint, a block by hand) stays blocked, even if the batch blocked them first, so an undo never sends mail to an address that failed. An undo started while the block still runs stops it, and sees every block it made. The batch id is in `block_by_filter`'s answer and in `get_subscriber`'s `blocked_batch`. Since `bulk` belongs to blocks made here, the contacts import refuses it as a reason.
+
+Your own code does the same through `BlockByFilterAction` and `UndoBlockBatchAction`.
+
 ## Seeing one person's facts
 
 The facts sit on the subscriber (`address_state`, `address_reasons`, `domain`, `inbox`, and the evidence: `proven_at`, `proven_by`, `failed_at`, `failure_status`, `real_person_at`) and on `Mozex\Campaigns\Models\Domain`, one row per domain. They are about the address, so a new address starts without them. `get_subscriber` shows them to agents, with the address's own `bounce_chance`. `Mozex\Campaigns\Addresses\Verdicts` turns them into a verdict, for subscribers in hand or for a query:
@@ -136,4 +152,6 @@ use Mozex\Campaigns\Models\Subscriber;
 Verdicts::of([$subscriber])[$subscriber->id]['verdict'];                       // AddressVerdict::Risky
 
 Verdicts::where(Subscriber::query(), AddressVerdict::Undeliverable)->count();  // 41
+
+Verdicts::whereAny(Subscriber::query(), [AddressVerdict::Risky, AddressVerdict::Unknown])->count();  // 1206
 ```

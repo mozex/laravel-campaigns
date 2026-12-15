@@ -1,0 +1,88 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mozex\Campaigns\Mcp\Tools;
+
+use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Laravel\Mcp\Request;
+use Laravel\Mcp\Response;
+use Laravel\Mcp\ResponseFactory;
+use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Attributes\Name;
+use Laravel\Mcp\Server\Attributes\Title;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
+use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
+use Mozex\Campaigns\Actions\BlockByFilterAction;
+use Mozex\Campaigns\Enums\AddressVerdict;
+use Mozex\Campaigns\Mcp\Schemas;
+use Mozex\Campaigns\Mcp\Tools\Concerns\NamesPeople;
+use Mozex\Campaigns\Reports\BlockBatchSummary;
+
+#[Name('block_by_filter')]
+#[Title('Block people by filter')]
+#[Description('Blocks many people at once as one batch, which undo_block_batch lifts: those subscribed on lists, in an audience (a saved audience, filters such as verdicts), or both; never everyone. A dry run (the default) answers how many it would block, people not blocked yet, with their verdicts and how many others share a Gmail inbox with them: a block stops every address of its inbox. Tell the person, then run it with dry_run false and people set to that number once they approve; it is refused when the number has changed. It answers at once and blocks on the queue; undo_block_batch\'s dry run shows how far it got. One address: block_contact.')]
+#[IsOpenWorld(false)]
+#[IsDestructive]
+class BlockByFilterTool extends CampaignsTool
+{
+    use NamesPeople;
+
+    protected bool $requiresApproval = true;
+
+    public function schema(JsonSchema $schema): array
+    {
+        $people = static::peopleInput($schema);
+
+        return [
+            'lists' => $people['lists'],
+            'audience' => $people['audience'],
+            'dry_run' => $schema->boolean()->default(true)->description('True (the default) only counts; false blocks.'),
+            'people' => $schema->integer()->description('With dry_run false: the number the dry run gave, as the person approved it.'),
+        ];
+    }
+
+    protected function output(JsonSchema $schema): array
+    {
+        return [
+            'dry_run' => $schema->boolean(),
+            'people' => $schema->integer()->description('People it blocks, not blocked yet.'),
+            'by_verdict' => $schema->object(array_combine(
+                array_column(AddressVerdict::cases(), 'value'),
+                array_map(fn (): mixed => $schema->integer()->required(), AddressVerdict::cases()),
+            ))->description('Those people by the verdict on their address.'),
+            'shared_inbox' => $schema->integer()->description('People outside it, not blocked yet, who share a Gmail inbox with someone it blocks: the block stops them too.'),
+            'batch' => Schemas::blockBatch($schema)->description('The batch, once it runs.'),
+            'notes' => $schema->array()->items($schema->string()),
+        ];
+    }
+
+    public function perform(Request $request, BlockByFilterAction $block): ResponseFactory
+    {
+        $input = $request->validate([
+            'dry_run' => ['nullable', 'boolean'],
+            'people' => ['nullable', 'integer', 'min:1', 'required_if_declined:dry_run'],
+        ]);
+
+        $scope = static::people($request);
+
+        if ($input['dry_run'] ?? true) {
+            $preview = $block->preview($scope);
+
+            return Response::structured([
+                'dry_run' => true,
+                ...$preview,
+                'notes' => $preview['shared_inbox'] > 0 ? ['A block stops every address of its Gmail inbox, so shared_inbox people outside it stop getting email too.'] : [],
+            ]);
+        }
+
+        $batch = $block->execute($scope, (int) $input['people'], static::agentContext());
+
+        return Response::structured([
+            'dry_run' => false,
+            'people' => $batch->people,
+            'batch' => BlockBatchSummary::of($batch),
+            'notes' => ['It blocks on the queue, a chunk at a time. undo_block_batch with batch '.$batch->id.' lifts it; its dry run shows how far it got.'],
+        ]);
+    }
+}

@@ -53,7 +53,11 @@ readonly class ImportedContact
         public array $meta = [],
         public ?CarbonInterface $firstMailedAt = null,
         public ?CarbonInterface $lastDeliveredAt = null,
-    ) {}
+    ) {
+        if ($block === BlockReason::Bulk) {
+            throw static::bulkRefused();
+        }
+    }
 
     /**
      * A contact from a row such as a CSV line or a tool's input, keyed by
@@ -289,17 +293,25 @@ readonly class ImportedContact
     {
         $value = $row[$key] ?? null;
 
-        if ($value instanceof BlockReason) {
-            return $value;
-        }
-
-        $text = static::text($row, $key);
+        $text = $value instanceof BlockReason ? $value->value : static::text($row, $key);
 
         if ($text === null) {
             return null;
         }
 
-        return BlockReason::tryFrom($text)
-            ?? throw CampaignsException::invalidImportValue($key, 'it is not one of '.implode(', ', array_column(BlockReason::cases(), 'value')));
+        $reasons = array_filter(BlockReason::cases(), fn (BlockReason $reason): bool => $reason !== BlockReason::Bulk);
+
+        return $text === BlockReason::Bulk->value
+            ? throw static::bulkRefused()
+            : BlockReason::tryFrom($text) ?? throw CampaignsException::invalidImportValue($key, 'it is not one of '.implode(', ', array_column($reasons, 'value')));
+    }
+
+    /**
+     * A bulk block belongs to its batch, which an import has none of, so its
+     * undo could never find the address.
+     */
+    protected static function bulkRefused(): CampaignsException
+    {
+        return CampaignsException::invalidImportValue('blocked', 'bulk is the reason of a block made by filter here, never imported; use imported');
     }
 }

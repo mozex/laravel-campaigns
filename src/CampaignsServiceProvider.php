@@ -50,6 +50,7 @@ use Mozex\Campaigns\Listeners\SendCampaignAlert;
 use Mozex\Campaigns\Models\AddressRun;
 use Mozex\Campaigns\Models\ApiToken;
 use Mozex\Campaigns\Models\Asset;
+use Mozex\Campaigns\Models\BlockBatch;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignLink;
 use Mozex\Campaigns\Models\CampaignList;
@@ -180,6 +181,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
             'campaigns.domain' => Domain::class,
             'campaigns.address_run' => AddressRun::class,
             'campaigns.delivery_read' => DeliveryRead::class,
+            'campaigns.block_batch' => BlockBatch::class,
         ]);
 
         // The config file campaigns:install publishes: the settings apps

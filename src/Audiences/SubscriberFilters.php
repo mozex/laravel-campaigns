@@ -7,16 +7,25 @@ namespace Mozex\Campaigns\Audiences;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Support\Collection;
+use Mozex\Campaigns\Addresses\Address;
+use Mozex\Campaigns\Addresses\GmailInboxes;
+use Mozex\Campaigns\Addresses\Verdicts;
 use Mozex\Campaigns\CampaignsException;
+use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\EngagementTier;
 use Mozex\Campaigns\Enums\FeedbackType;
+use Mozex\Campaigns\Enums\MailboxProvider;
 use Mozex\Campaigns\Enums\MessageStatus;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
+use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Support\Engagement;
 use Mozex\Campaigns\Support\Keys;
+use Mozex\Campaigns\Support\Stubs;
 use Mozex\Campaigns\Support\Subqueries;
 use Throwable;
 
@@ -40,13 +49,14 @@ readonly class SubscriberFilters
     /**
      * The keys fromArray() reads.
      */
-    public const KEYS = ['lists', 'list_status', 'locales', 'countries', 'tiers', 'opted_out', 'blocked', 'sunset', 'custom_fields', 'dates', 'campaigns'];
+    public const KEYS = ['lists', 'list_status', 'locales', 'countries', 'tiers', 'opted_out', 'blocked', 'sunset', 'verdicts', 'providers', 'custom_fields', 'dates', 'campaigns'];
 
     /**
      * What a subscriber did with an earlier campaign (by its key). Received
      * means the provider accepted the email and it didn't fail; the "not"
      * outcomes other than not_received need it received, so someone the
-     * campaign never reached hasn't "not opened" it.
+     * campaign never reached hasn't "not opened" it. Not received also
+     * means no other row of the person's Gmail inbox received it.
      */
     public const OUTCOMES = ['received', 'not_received', 'opened', 'not_opened', 'clicked', 'not_clicked'];
 
@@ -94,6 +104,8 @@ readonly class SubscriberFilters
      * @param  list<?string>  $locales  Any of these locales; null matches a subscriber with none.
      * @param  list<?string>  $countries  Any of these two-letter countries; null matches a subscriber with none.
      * @param  list<EngagementTier>  $tiers
+     * @param  list<AddressVerdict>  $verdicts  Any of these verdicts on the address, as Verdicts::whereAny() reads them.
+     * @param  list<MailboxProvider>  $providers  Any of these mailbox providers, by the address's domain name, as the preview's by_provider counts them; an address with no domain to store is another provider's.
      * @param  array<string, string|int|bool|null>  $customFields  Each named custom field equal to its value; null matches a field that is missing or null.
      * @param  list<array{field: key-of<self::DATE_FIELDS>, after: ?CarbonImmutable, before: ?CarbonImmutable}>  $dates  Each date on or after "after" and before "before".
      * @param  list<array{campaign: string, outcome: value-of<self::OUTCOMES>, links?: non-empty-list<string>}>  $campaigns  Each outcome of each campaign; links (by label or address) narrow a click to any of them.
@@ -110,6 +122,8 @@ readonly class SubscriberFilters
         public array $customFields = [],
         public array $dates = [],
         public array $campaigns = [],
+        public array $verdicts = [],
+        public array $providers = [],
     ) {}
 
     /**
@@ -148,6 +162,16 @@ readonly class SubscriberFilters
             optedOut: static::flag($filters, 'opted_out'),
             blocked: static::flag($filters, 'blocked'),
             sunset: static::flag($filters, 'sunset'),
+            verdicts: array_map(
+                fn (string $verdict): AddressVerdict => AddressVerdict::tryFrom($verdict)
+                    ?? throw CampaignsException::invalidFilter('verdicts', 'use '.implode(', ', array_column(AddressVerdict::cases(), 'value'))),
+                static::strings($filters, 'verdicts'),
+            ),
+            providers: array_map(
+                fn (string $provider): MailboxProvider => MailboxProvider::tryFrom($provider)
+                    ?? throw CampaignsException::invalidFilter('providers', 'use '.implode(', ', array_column(MailboxProvider::cases(), 'value'))),
+                static::strings($filters, 'providers'),
+            ),
             customFields: static::customFields($filters['custom_fields'] ?? []),
             dates: static::dates($filters['dates'] ?? []),
             campaigns: static::outcomes($filters['campaigns'] ?? []),
@@ -186,6 +210,14 @@ readonly class SubscriberFilters
             }
         }
 
+        if ($this->verdicts !== []) {
+            $filters['verdicts'] = array_map(fn (AddressVerdict $verdict): string => $verdict->value, $this->verdicts);
+        }
+
+        if ($this->providers !== []) {
+            $filters['providers'] = array_map(fn (MailboxProvider $provider): string => $provider->value, $this->providers);
+        }
+
         if ($this->customFields !== []) {
             $filters['custom_fields'] = $this->customFields;
         }
@@ -211,7 +243,7 @@ readonly class SubscriberFilters
      * @param  TBuilder  $query
      * @return TBuilder
      *
-     * @throws CampaignsException when a list or a campaign doesn't exist, or a campaign's link can't be told, so a mistyped key never reads as an empty audience
+     * @throws CampaignsException when a list or a campaign doesn't exist, a campaign's link can't be told, or addresses' providers can't be read yet, so a mistyped key never reads as an empty audience
      */
     public function apply(Builder $query): Builder
     {
@@ -249,6 +281,14 @@ readonly class SubscriberFilters
 
         if ($this->sunset !== null) {
             Engagement::whereSunset($query, $this->sunset);
+        }
+
+        if ($this->verdicts !== []) {
+            $query->where(fn (Builder $query): Builder => Verdicts::whereAny($query, $this->verdicts));
+        }
+
+        if ($this->providers !== []) {
+            static::whereProviders($query, $this->providers);
         }
 
         foreach ($this->customFields as $field => $value) {
@@ -327,9 +367,132 @@ readonly class SubscriberFilters
 
             $ofCampaign = fn (Builder $message): Builder => $constrain($message->where('campaign_id', $campaign->id));
 
-            $outcome === 'not_received'
-                ? Subqueries::doesntHave($query, 'messages', $ofCampaign)
-                : $query->whereHas('messages', $ofCampaign);
+            if ($outcome !== 'not_received') {
+                $query->whereHas('messages', $ofCampaign);
+
+                continue;
+            }
+
+            Subqueries::doesntHave($query, 'messages', $ofCampaign);
+
+            if (GmailInboxes::known()) {
+                static::whereInboxNotReceived($query, $campaign, $received);
+            }
+        }
+    }
+
+    /**
+     * Leaves out a person whose Gmail inbox received the campaign through
+     * another of its rows: that row was mailed in their place, so a
+     * follow-up to those who missed it would reach them twice.
+     *
+     * @param  Builder<Subscriber>  $query
+     * @param  list<MessageStatus>  $received
+     */
+    protected static function whereInboxNotReceived(Builder $query, Campaign $campaign, array $received): void
+    {
+        // The rows sharing the inbox go by a name of their own, since the
+        // query around reads the same table. A row with no inbox equals
+        // none.
+        $base = $query->getQuery();
+        $messages = (new CampaignMessage)->getTable();
+
+        Subqueries::none($query, $base->newQuery()
+            ->from($query->getModel()->getTable(), 'sharing')
+            ->whereColumn('sharing.inbox', $query->qualifyColumn('inbox'))
+            ->whereExists(fn (QueryBuilder $exists): QueryBuilder => $exists
+                ->from($messages)
+                ->whereColumn("{$messages}.subscriber_id", 'sharing.id')
+                ->where("{$messages}.campaign_id", $campaign->id)
+                ->whereIn("{$messages}.status", $received)));
+    }
+
+    /**
+     * Keeps the addresses on any of the providers, read from the domain kept
+     * beside each address by its name, as MailboxProvider::fromEmail() reads
+     * it for the preview's by_provider, so the two agree whatever a check
+     * has found. The names on each provider are read from the subscribers'
+     * own domains, so only a few are bound.
+     *
+     * @param  Builder<Subscriber>  $query
+     * @param  list<MailboxProvider>  $providers
+     *
+     * @throws CampaignsException while an address has no domain kept beside it though it names one
+     */
+    protected static function whereProviders(Builder $query, array $providers): void
+    {
+        $connection = $query->getModel()->getConnection();
+
+        if (! Stubs::ran('1.1', $connection)) {
+            throw CampaignsException::invalidFilter('providers', 'it reads the domain kept beside each address, which the 1.1 migration adds: run php artisan campaigns:install, then php artisan migrate, then campaigns:check-addresses --force for everyone on the server');
+        }
+
+        static::refuseUnread($query);
+
+        $named = [];
+
+        foreach (Subscriber::query()->whereNotNull('domain')->distinct()->toBase()->pluck('domain') as $domain) {
+            $provider = MailboxProvider::fromEmail((string) $domain);
+
+            if ($provider !== MailboxProvider::Other) {
+                $named[$provider->value][] = (string) $domain;
+            }
+        }
+
+        $domain = $query->qualifyColumn('domain');
+
+        $query->where(function (Builder $query) use ($providers, $named, $domain): void {
+            foreach (array_unique($providers, SORT_REGULAR) as $provider) {
+                if ($provider !== MailboxProvider::Other) {
+                    $query->orWhereIn($domain, $named[$provider->value] ?? ['']);
+
+                    continue;
+                }
+
+                // Any other name, or none to keep: a column compared with a
+                // list it isn't in is never true while it is NULL.
+                $big = array_merge(...array_values($named));
+                $query->orWhere(fn (Builder $query): Builder => $big === []
+                    ? $query->whereRaw('1 = 1')
+                    : $query->whereNull($domain)->orWhereNotIn($domain, $big));
+            }
+        });
+    }
+
+    /**
+     * Refuses while a row from before the 1.1 migration holds no domain
+     * though its address names one: it holds none until a check reads it,
+     * and would count as nobody's provider.
+     *
+     * @param  Builder<Subscriber>  $query
+     *
+     * @throws CampaignsException
+     */
+    protected static function refuseUnread(Builder $query): void
+    {
+        $unread = false;
+
+        // After the first check for everyone, only addresses with no domain
+        // to keep are left here, which are few.
+        Subscriber::query()
+            ->whereNull('domain')
+            ->whereNull('address_checked_at')
+            ->toBase()
+            ->select(['id', 'email'])
+            ->chunkById(1000, function (Collection $rows) use (&$unread): bool {
+                foreach ($rows as $row) {
+                    if (Address::parse((string) $row->email)->storedDomain() !== null) {
+                        $unread = true;
+
+                        return false;
+                    }
+                }
+
+                return true;
+            });
+
+        if ($unread) {
+            throw CampaignsException::invalidFilter('providers', 'some addresses from before 1.1 have no domain kept beside them until an address check reads them: run campaigns:check-addresses --force for everyone on the server first');
         }
     }
 

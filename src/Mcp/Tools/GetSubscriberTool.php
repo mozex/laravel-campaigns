@@ -54,6 +54,7 @@ class GetSubscriberTool extends CampaignsTool
             ])->description('Whether mail can reach the address, as far as anyone can know without sending it one.'),
             'timezone' => $schema->string()->nullable(),
             'soft_bounces' => $schema->integer()->description('Temporary failures in a row; three block the address.'),
+            'blocked_batch' => $schema->integer()->nullable()->description('The block by filter that blocked it, which undo_block_batch takes; null when none did.'),
             'last_opened_at' => $schema->string()->nullable(),
             'last_clicked_at' => $schema->string()->nullable(),
             'last_active_at' => $schema->string()->nullable(),

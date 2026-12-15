@@ -3,7 +3,7 @@ title: The MCP Server
 weight: 1
 ---
 
-The server has 56 tools. Each one calls a package action and holds no logic of its own, so a screen you build later can call the same actions and get the same answers and refusals. [Connecting Agents](../getting-started/connecting-agents.md) covers signing in.
+The server has 58 tools. Each one calls a package action and holds no logic of its own, so a screen you build later can call the same actions and get the same answers and refusals. [Connecting Agents](../getting-started/connecting-agents.md) covers signing in.
 
 ## Rights
 
@@ -45,6 +45,8 @@ A tool refuses an argument it doesn't take, naming the ones it does, so a mispla
 | `check_addresses` | W, asks | ask for a check of those addresses, which the app's scheduler starts within 5 minutes ([Address Checks](../lists-and-subscribers/address-checks.md)) |
 | `unsubscribe_contact`, `block_contact` | W | opt a person out of everything, or block an address |
 | `unblock_contact` | W, asks | clear a block, and say whether the sending service still holds the address |
+| `block_by_filter` | W, asks | block many people at once by lists, a saved audience or filters, after a dry run of the count ([Address Checks](../lists-and-subscribers/address-checks.md#blocking-by-filter)) |
+| `undo_block_batch` | W, asks | lift such a block as one batch, leaving blocks made since for another reason |
 | `preview_contacts_import` | W | what a CSV import would do, without doing it |
 | `run_contacts_import` | W, asks | run that import |
 

@@ -58,6 +58,7 @@ use Throwable;
  * @property ?Carbon $opted_out_at
  * @property ?Carbon $blocked_at
  * @property ?BlockReason $blocked_reason
+ * @property ?int $blocked_batch_id
  * @property int $soft_bounces
  * @property ?Carbon $confirmation_sent_at
  * @property ?string $domain
@@ -128,7 +129,7 @@ class Subscriber extends Model
     ];
 
     /**
-     * @return array{custom_fields: 'array', last_opened_at: 'datetime', last_clicked_at: 'datetime', last_active_at: 'datetime', first_mailed_at: 'datetime', opted_out_at: 'datetime', blocked_at: 'datetime', blocked_reason: class-string<BlockReason>, soft_bounces: 'integer', confirmation_sent_at: 'datetime', address_state: class-string<AddressState>, address_reasons: 'array', address_rules: 'integer', address_checksum: 'integer', address_checked_at: 'datetime', proven_at: 'datetime', failed_at: 'datetime', real_person_at: 'datetime'}
+     * @return array{custom_fields: 'array', last_opened_at: 'datetime', last_clicked_at: 'datetime', last_active_at: 'datetime', first_mailed_at: 'datetime', opted_out_at: 'datetime', blocked_at: 'datetime', blocked_reason: class-string<BlockReason>, blocked_batch_id: 'integer', soft_bounces: 'integer', confirmation_sent_at: 'datetime', address_state: class-string<AddressState>, address_reasons: 'array', address_rules: 'integer', address_checksum: 'integer', address_checked_at: 'datetime', proven_at: 'datetime', failed_at: 'datetime', real_person_at: 'datetime'}
      */
     protected function casts(): array
     {
@@ -141,6 +142,7 @@ class Subscriber extends Model
             'opted_out_at' => 'datetime',
             'blocked_at' => 'datetime',
             'blocked_reason' => BlockReason::class,
+            'blocked_batch_id' => 'integer',
             'soft_bounces' => 'integer',
             'confirmation_sent_at' => 'datetime',
             'address_state' => AddressState::class,
