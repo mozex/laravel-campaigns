@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Actions;
 
+use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -102,8 +103,7 @@ class BlockByFilterAction
     {
         $stored = static::usable($scope);
 
-        // So two runs asked for at once can't both find no batch.
-        $batch = Cache::store(config('campaigns.cache_store'))->lock(static::LOCK, 30)->block(10, function () use ($stored, $approved, $context): BlockBatch {
+        $make = function () use ($stored, $approved, $context): BlockBatch {
             $open = BlockBatch::query()->whereNull('finished_at')->whereNull('undone_at')->orderBy('id')->get()
                 ->first(fn (BlockBatch $batch): bool => $batch->audience == $stored);
 
@@ -132,7 +132,11 @@ class BlockByFilterAction
                 'people' => $people,
                 'max_id' => $max,
             ]);
-        });
+        };
+
+        // So two runs asked for at once can't both find no batch.
+        $store = Cache::store(config('campaigns.cache_store'))->getStore();
+        $batch = $store instanceof LockProvider ? $store->lock(static::LOCK, 30)->block(10, $make) : $make();
 
         BlockBatchJob::dispatch($batch->id, false, $context)->afterCommit();
 
@@ -228,10 +232,18 @@ class BlockByFilterAction
             return 0;
         }
 
-        $mailable = fn (Builder $query): Builder => GmailInboxes::whereNotStopped($query->whereNotNull('inbox')->whereNull('blocked_at')->whereNull('opted_out_at'));
-        $onThem = $mailable(Subscriber::query())->whereIn('inbox', BlockBatch::unblockedIn($stored, $max)->whereNotNull('inbox')->select('inbox'))->count();
+        $onThem = static::mailableOnInbox(Subscriber::query())->whereIn('inbox', BlockBatch::unblockedIn($stored, $max)->whereNotNull('inbox')->select('inbox'))->count();
 
-        return max(0, $onThem - $mailable(BlockBatch::unblockedIn($stored, $max))->count());
+        return max(0, $onThem - static::mailableOnInbox(BlockBatch::unblockedIn($stored, $max))->count());
+    }
+
+    /**
+     * @param  Builder<Subscriber>  $query
+     * @return Builder<Subscriber>
+     */
+    protected static function mailableOnInbox(Builder $query): Builder
+    {
+        return GmailInboxes::whereNotStopped($query->whereNotNull('inbox')->whereNull('blocked_at')->whereNull('opted_out_at'));
     }
 
     /**
