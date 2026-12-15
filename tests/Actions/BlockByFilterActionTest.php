@@ -249,8 +249,41 @@ it('carries on with the batch of the same people rather than starting a second o
 
     expect($block->execute(byFilters(['locales' => ['xx']]), 3, bulkContext())->refresh())->id->toBe($first->id)->error->toBeNull();
 
-    // Other people are another batch.
-    expect($block->execute(byFilters(['locales' => ['en']]), 1, bulkContext())->id)->not->toBe($first->id);
+    // Other people are another batch, whatever a value's numeric reading.
+    subscriberOn([], ['locale' => 'en', 'custom_fields' => ['code' => '01']]);
+    subscriberOn([], ['locale' => 'en', 'custom_fields' => ['code' => '1']]);
+
+    expect($block->execute(byFilters(['locales' => ['en']]), 3, bulkContext())->id)->not->toBe($first->id)
+        ->and($zero = $block->execute(byFilters(['custom_fields' => ['code' => '01']]), 1, bulkContext())->id)
+        ->not->toBe($block->execute(byFilters(['custom_fields' => ['code' => '1']]), 1, bulkContext())->id);
+});
+
+it('carries on with an open batch only for the number it has left, and starts afresh once it has none', function (): void {
+    Queue::fake([BlockBatchJob::class]);
+    subscriberOn([], ['locale' => 'xx']);
+    subscriberOn([], ['locale' => 'xx']);
+    subscriberOn([], ['locale' => 'en']);
+    $block = app(BlockByFilterAction::class);
+    $first = $block->execute(byFilters(['locales' => ['xx']]), 2, bulkContext());
+    $first->update(['error' => 'It stopped.']);
+    $late = subscriberOn([], ['locale' => 'xx']);
+
+    // The dry run counts what the open batch has left, never the one who
+    // joined since, and names it.
+    expect($block->preview(byFilters(['locales' => ['xx']])))->people->toBe(2)->open_batch->id->toBe($first->id)
+        ->and(fn () => $block->execute(byFilters(['locales' => ['xx']]), 3, bulkContext()))->toThrow(CampaignsException::class, 'now names 2 people not blocked yet, not the 3 approved');
+
+    app()->call([new BlockBatchJob($first->id, false, bulkContext()), 'handle']);
+    $first->update(['finished_at' => null]);
+
+    // Nobody left in it: the next run ends it and starts a batch of its own.
+    expect($block->preview(byFilters(['locales' => ['xx']])))->people->toBe(1)->open_batch->toBeNull();
+
+    $second = $block->execute(byFilters(['locales' => ['xx']]), 1, bulkContext());
+
+    expect($second->id)->not->toBe($first->id)
+        ->and($second->max_id)->toBe($late->id)
+        ->and($first->refresh()->finished_at)->not->toBeNull();
 });
 
 it('waits its turn when a freeze holds the rows it needs, without spending its tries', function (): void {

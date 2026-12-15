@@ -114,6 +114,34 @@ class BlockBatch extends Model
     }
 
     /**
+     * Whether two stored scopes name the same people, compared strictly
+     * ("1" and "01" are two custom field values) whatever order the
+     * database gave a map's keys in.
+     *
+     * @param  array<array-key, mixed>  $one
+     * @param  array<array-key, mixed>  $other
+     */
+    public static function sameScope(array $one, array $other): bool
+    {
+        return static::canonical($one) === static::canonical($other);
+    }
+
+    protected static function canonical(mixed $value): mixed
+    {
+        if (! is_array($value)) {
+            return $value;
+        }
+
+        $value = array_map(static::canonical(...), $value);
+
+        if (! array_is_list($value)) {
+            ksort($value);
+        }
+
+        return $value;
+    }
+
+    /**
      * Everyone in a stored scope not blocked yet, up to the highest id
      * given.
      *

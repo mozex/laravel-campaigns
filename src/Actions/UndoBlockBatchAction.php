@@ -20,6 +20,12 @@ use Mozex\Campaigns\Support\DatabaseErrors;
  * the batch's and stays blocked. Marking the batch undone stops its block
  * if that is still running, under the same row lock, so nothing it blocks
  * is missed.
+ *
+ * A row left holding nothing once unblocked (no lists, details or record:
+ * the person left, or moved to another address) is forgotten, as OptInAction
+ * forgets one an opt-out alone kept. A row that was bare before the block
+ * goes too, on purpose: nothing tells the two apart but a mark an erasure
+ * doesn't leave, and nothing reads a bare row.
  */
 class UndoBlockBatchAction
 {

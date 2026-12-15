@@ -62,7 +62,7 @@ The report's `bounces_by_group` shows afterwards what was expected of each group
 
 ## Blocking many at once
 
-`block_by_filter` blocks the people on lists or in an audience as one batch, only when the person asks for it (fake sign-ups, a bought list), never to lower a forecast. Its dry run, the default, counts the people it would block with their verdicts, and `shared_inbox`: those outside it whose Gmail inbox it stops too. Tell the person both, then run it with `dry_run` false and `people` set to that count. It blocks on the queue; asked for again before its batch ends, it carries on with that batch.
+`block_by_filter` blocks the people on lists or in an audience as one batch, only when the person asks for it (fake sign-ups, a bought list), never to lower a forecast. Its dry run, the default, counts the people it would block with their verdicts, and `shared_inbox`: those outside it whose Gmail inbox it stops too. Tell the person both, then run it with `dry_run` false and `people` set to that count. It blocks on the queue; asked for again before its batch ends, it carries on with that batch, whose dry run names it and counts what it has left.
 
 `undo_block_batch` lifts a batch: its id is in that answer and in `get_subscriber`'s `blocked_batch`. Its dry run shows how far the batch got and how many it still blocks. Someone blocked since for another reason stays blocked.
 

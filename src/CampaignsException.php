@@ -653,6 +653,11 @@ class CampaignsException extends RuntimeException
         return new self("It now names {$actual} people not blocked yet, not the {$expected} approved. Run it again as a dry run, and block with the new number if it is still right.");
     }
 
+    public static function blockStarting(): self
+    {
+        return new self('Another block by filter is starting. Ask again in a minute.');
+    }
+
     public static function unknownBlockBatch(): self
     {
         return new self('No block by filter has that batch id.');

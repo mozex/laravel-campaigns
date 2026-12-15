@@ -52,7 +52,7 @@ class BlockByFilterTool extends CampaignsTool
                 array_map(fn (): mixed => $schema->integer()->required(), AddressVerdict::cases()),
             ))->description('Those people by the verdict on their address.'),
             'shared_inbox' => $schema->integer()->description('People outside it who are mailable on a Gmail inbox someone it blocks reaches: the block stops them too.'),
-            'batch' => Schemas::blockBatch($schema)->description('The batch, once it runs.'),
+            'batch' => Schemas::blockBatch($schema)->description('The batch, once it runs, or in a dry run the one of these people that hasn\'t ended.'),
             'notes' => $schema->array()->items($schema->string()),
         ];
     }
@@ -67,12 +67,20 @@ class BlockByFilterTool extends CampaignsTool
         $scope = static::people($request);
 
         if ($input['dry_run'] ?? true) {
-            $preview = $block->preview($scope);
+            ['open_batch' => $open] = $preview = $block->preview($scope);
+            $notes = $preview['shared_inbox'] > 0 ? ['A block stops every address of its Gmail inbox, so shared_inbox people outside it stop getting email too.'] : [];
+
+            if ($open !== null) {
+                $notes[] = "Batch {$open->id} of these people hasn't ended: a run carries it on, for the people there when it was approved; anyone who joined since takes another run once it ends.";
+            }
 
             return Response::structured([
                 'dry_run' => true,
-                ...$preview,
-                'notes' => $preview['shared_inbox'] > 0 ? ['A block stops every address of its Gmail inbox, so shared_inbox people outside it stop getting email too.'] : [],
+                'people' => $preview['people'],
+                'by_verdict' => $preview['by_verdict'],
+                'shared_inbox' => $preview['shared_inbox'],
+                ...$open === null ? [] : ['batch' => BlockBatchSummary::of($open)],
+                'notes' => $notes,
             ]);
         }
 

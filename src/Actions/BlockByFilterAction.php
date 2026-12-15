@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mozex\Campaigns\Actions;
 
 use Illuminate\Contracts\Cache\LockProvider;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -55,6 +56,11 @@ class BlockByFilterAction
      */
     protected const LOCK = 'campaigns:block-by-filter';
 
+    /**
+     * How long the lock holds at most, past a slow count.
+     */
+    protected const LOCK_SECONDS = 300;
+
     public function __construct(protected BlockAction $block) {}
 
     /**
@@ -62,56 +68,85 @@ class BlockByFilterAction
      * verdicts, and how many people outside it share a Gmail inbox with
      * someone it blocks, whom it stops too.
      *
-     * @return array{people: int, by_verdict: array<value-of<AddressVerdict>, int>, shared_inbox: int}
+     * While a batch of the same people hasn't ended, it counts what that
+     * batch has left, which a run carries on with (open_batch).
+     *
+     * @return array{people: int, by_verdict: array<value-of<AddressVerdict>, int>, shared_inbox: int, open_batch: ?BlockBatch}
      *
      * @throws CampaignsException when it narrows nothing, or a part of it can't be read
      */
     public function preview(AddressScope $scope): array
     {
         $stored = static::usable($scope);
-        $max = (int) Subscriber::query()->max('id');
         $risks = new Risks(BounceRates::current());
-        $verdicts = array_fill_keys(array_column(AddressVerdict::cases(), 'value'), 0);
 
         // One pass over plain rows, the verdicts worked out as the preview
         // works them out: every pass works the audience's filters out again.
-        BlockBatch::unblockedIn($stored, $max)->toBase()->select(['id', 'email', ...$risks->columns()])->chunkById(static::ROW_CHUNK, function (Collection $rows) use ($risks, &$verdicts): void {
-            $risks->load($rows);
+        $tally = function (int $max) use ($stored, $risks): array {
+            $verdicts = array_fill_keys(array_column(AddressVerdict::cases(), 'value'), 0);
 
-            foreach ($rows as $row) {
-                $verdicts[$risks->of($row)->verdict->value]++;
-            }
-        }, 'id');
+            BlockBatch::unblockedIn($stored, $max)->toBase()->select(['id', 'email', ...$risks->columns()])->chunkById(static::ROW_CHUNK, function (Collection $rows) use ($risks, &$verdicts): void {
+                $risks->load($rows);
+
+                foreach ($rows as $row) {
+                    $verdicts[$risks->of($row)->verdict->value]++;
+                }
+            }, 'id');
+
+            return $verdicts;
+        };
+
+        $open = static::openBatch($stored);
+        $max = $open->max_id ?? (int) Subscriber::query()->max('id');
+        $verdicts = $tally($max);
+
+        // One with nobody left ends at the next run, which starts afresh.
+        if ($open !== null && array_sum($verdicts) === 0) {
+            $open = null;
+            $verdicts = $tally($max = (int) Subscriber::query()->max('id'));
+        }
 
         $people = array_sum($verdicts);
         static::refuseEveryone($people, $max);
 
-        return ['people' => $people, 'by_verdict' => $verdicts, 'shared_inbox' => $people === 0 ? 0 : static::sharedInbox($stored, $max)];
+        return [
+            'people' => $people,
+            'by_verdict' => $verdicts,
+            'shared_inbox' => $people === 0 ? 0 : static::sharedInbox($stored, $max),
+            'open_batch' => $open,
+        ];
     }
 
     /**
      * Starts the batch once the people not blocked yet are the number
      * approved, and queues its job. The same people asked for again while
      * a batch of theirs hasn't ended (its job still waiting, stopped, or
-     * lost) queue that batch's job again rather than a second batch, whose
-     * undo would lift only the half it blocked; it blocks nobody that
-     * batch's approval didn't cover.
+     * lost) queue that batch's job again once the number approved is what
+     * it has left, rather than a second batch, whose undo would lift only
+     * the half it blocked. One with nobody left is marked ended, and a new
+     * batch takes those who joined since.
      *
-     * @throws CampaignsException when it narrows nothing, names nobody to block, or the count differs
+     * @throws CampaignsException when it narrows nothing, names nobody to block, the count differs, or another run is starting
      */
     public function execute(AddressScope $scope, int $approved, ConsentContext $context): BlockBatch
     {
         $stored = static::usable($scope);
 
         $make = function () use ($stored, $approved, $context): BlockBatch {
-            $open = BlockBatch::query()->whereNull('finished_at')->whereNull('undone_at')->orderBy('id')->get()
-                ->first(fn (BlockBatch $batch): bool => $batch->audience == $stored);
+            $open = static::openBatch($stored);
+            $left = $open === null ? 0 : BlockBatch::unblockedIn($stored, $open->max_id)->count();
 
-            if ($open !== null) {
+            if ($open !== null && $left > 0) {
+                if ($left !== $approved) {
+                    throw CampaignsException::blockCountChanged($approved, $left);
+                }
+
                 $open->update(['error' => null]);
 
                 return $open;
             }
+
+            $open?->update(['finished_at' => now(), 'error' => null]);
 
             $max = (int) Subscriber::query()->max('id');
             $people = BlockBatch::unblockedIn($stored, $max)->count();
@@ -136,7 +171,11 @@ class BlockByFilterAction
 
         // So two runs asked for at once can't both find no batch.
         $store = Cache::store(config('campaigns.cache_store'))->getStore();
-        $batch = $store instanceof LockProvider ? $store->lock(static::LOCK, 30)->block(10, $make) : $make();
+        try {
+            $batch = $store instanceof LockProvider ? $store->lock(static::LOCK, static::LOCK_SECONDS)->block(10, $make) : $make();
+        } catch (LockTimeoutException) {
+            throw CampaignsException::blockStarting();
+        }
 
         BlockBatchJob::dispatch($batch->id, false, $context)->afterCommit();
 
@@ -203,6 +242,17 @@ class BlockByFilterAction
             || SubscriberFilters::fromArray($stored['saved_filters'] ?? [])->toArray() !== [];
 
         return $narrows ? $stored : throw CampaignsException::blockNarrowsNothing();
+    }
+
+    /**
+     * The batch of these people that hasn't ended, if any.
+     *
+     * @param  array{lists: list<int>, audience: ?array<string, mixed>, saved_filters: ?array<string, mixed>}  $stored
+     */
+    protected static function openBatch(array $stored): ?BlockBatch
+    {
+        return BlockBatch::query()->whereNull('finished_at')->whereNull('undone_at')->orderBy('id')->get()
+            ->first(fn (BlockBatch $batch): bool => BlockBatch::sameScope($batch->audience, $stored));
     }
 
     /**

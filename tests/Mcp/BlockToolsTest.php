@@ -34,6 +34,7 @@ it('blocks by filter after a dry run of the approved count, and undoes it as one
     $run = structuredContent(agent()->tool(BlockByFilterTool::class, ['lists' => ['old-shop'], 'dry_run' => false, 'people' => 2])->assertOk()->assertHasNoErrors());
 
     expect($run['batch'])->toMatchArray(['status' => 'blocked', 'people' => 2, 'blocked' => 2, 'by' => 'laptop'])
+        ->and(structuredContent(agent()->tool(BlockByFilterTool::class, ['lists' => ['old-shop']])))->people->toBe(0)->not->toHaveKey('batch')
         ->and(structuredContent(agent()->tool(GetSubscriberTool::class, ['email' => 'bob@example.org']))['blocked_batch'])->toBe($run['batch']['id'])
         ->and(structuredContent(agent()->tool(GetSubscriberTool::class, ['email' => 'annlee+news@gmail.com'])))->mailable->toBeFalse()->inbox_stopped->toBeTrue()
         ->and($outside->refresh()->blocked_at)->toBeNull();
