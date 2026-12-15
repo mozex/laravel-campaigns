@@ -395,6 +395,24 @@ it('names only a hold back that fits once it is set, and judges a stretch at the
     expect($fits->invoke($level, 42_000, 6))->toBeTrue()->and($fits->invoke($level, 42_001, 6))->toBeFalse();
 });
 
+it('tells of the people sent alone under a hold back, and of everyone again once somebody joins', function (): void {
+    $rates = new BounceRates;
+    $forecaster = people(forecaster(order: SendOrder::Verified, holdBack: 3), 4000, $rates->risk(MailboxProvider::Gmail, AddressVerdict::Proven));
+    people($forecaster, 300, $rates->risk(MailboxProvider::Yahoo, AddressVerdict::Unknown));
+    people($forecaster, 120, $rates->risk(MailboxProvider::Other, AddressVerdict::Risky, ['gibberish']), EngagementTier::Engaged);
+    $forecast = $forecaster->forecast();
+
+    // The risky all wait, so no choice is to leave them out.
+    expect(array_sum($forecaster->byVerdict(sent: true)))->toBe($forecast->recipients)
+        ->and(array_sum($forecaster->byVerdict()))->toBe($forecast->recipients + $forecast->waiting)
+        ->and(array_sum(array_column($forecaster->groups(), 'people')))->toBe($forecast->recipients)
+        ->and(array_column(array_merge(...array_column($forecaster->advice(), 'leave_out')), 'verdict'))->not->toContain('risky');
+
+    $forecaster->add(EngagementTier::Silent, $rates->risk(MailboxProvider::Apple, AddressVerdict::Proven));
+
+    expect(array_sum(array_column($forecaster->groups(), 'people')))->toBe($forecast->recipients + 1);
+});
+
 it('counts the days a pace takes by what its minutes and hours let it send', function (): void {
     $days = fn (int $people, array $pace): int => people(forecaster(pace: $pace), $people, chanceOf(10))->forecast()->days;
 

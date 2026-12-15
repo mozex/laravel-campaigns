@@ -50,7 +50,7 @@ class ForecastCampaignTool extends CampaignsTool
 
         return [
             'forecast' => Schemas::forecast($schema),
-            'by_verdict' => $schema->object($verdicts)->description('Recipients by the verdict on their address: undeliverable is 0 while campaigns leave them out.'),
+            'by_verdict' => $schema->object($verdicts)->description('The emails it sends by the verdict on their address, the people its hold_back leaves waiting aside: undeliverable is 0 while campaigns leave them out.'),
             'groups' => $schema->array()->items($schema->object([
                 ...Schemas::bounceGroup($schema),
                 'people' => $schema->integer()->required(),
@@ -89,7 +89,7 @@ class ForecastCampaignTool extends CampaignsTool
 
         return Response::structured([
             'forecast' => $forecaster->forecast()->toArray(),
-            'by_verdict' => $forecaster->byVerdict(),
+            'by_verdict' => $forecaster->byVerdict(sent: true),
             'groups' => array_slice($groups, 0, static::GROUPS),
             'groups_total' => count($groups),
             'advice' => $forecaster->advice(),

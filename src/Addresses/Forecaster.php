@@ -219,7 +219,8 @@ class Forecaster
         // copied for every person.
         $this->chances[$stream] .= $chance;
         $this->codes[$stream] .= $code;
-        $this->everyone = null;
+        // What a read of everyone kept is stale once somebody joins.
+        $this->everyone = $this->sent = $this->sentExpected = null;
         $this->people[$group]++;
         $this->expected[$group] += $risk->chance ?? 0;
     }
@@ -323,16 +324,23 @@ class Forecaster
     }
 
     /**
-     * The recipients by verdict, every verdict named.
+     * The recipients by verdict, every verdict named: everyone, or only the
+     * people sent, whom a hold back leaves waiting aside.
      *
      * @return array<value-of<AddressVerdict>, int>
      */
-    public function byVerdict(): array
+    public function byVerdict(bool $sent = false): array
     {
         $verdicts = array_fill_keys(array_column(AddressVerdict::cases(), 'value'), 0);
 
+        if ($sent && $this->order === SendOrder::Verified && $this->holdBack !== null) {
+            $this->everyone ??= $this->read();
+        }
+
+        $people = $sent ? $this->sent ?? $this->people : $this->people;
+
         foreach ($this->groups as $number => $risk) {
-            $verdicts[$risk->verdict->value] += $this->people[$number];
+            $verdicts[$risk->verdict->value] += $people[$number];
         }
 
         return $verdicts;
@@ -404,14 +412,17 @@ class Forecaster
             $choices[] = ['named' => [['provider' => null, 'verdict' => $verdict->value]], 'groups' => $this->groupsOf($verdict)];
         }
 
-        $unknown = array_intersect_key($this->expected, $this->groupsOf(AddressVerdict::Unknown));
+        // Of the people sent: a choice of those a hold back leaves waiting
+        // would change nothing.
+        $sent = $this->sent ?? $this->people;
+        $unknown = array_filter(array_intersect_key($this->sentExpected ?? $this->expected, $this->groupsOf(AddressVerdict::Unknown)));
 
         if ($unknown !== []) {
             $worst = (int) array_search(max($unknown), $unknown, true);
             $choices[] = ['named' => [['provider' => $this->groups[$worst]->provider->value, 'verdict' => AddressVerdict::Unknown->value]], 'groups' => [$worst => true]];
         }
 
-        $choices = array_values(array_filter($choices, fn (array $choice): bool => $choice['groups'] !== []));
+        $choices = array_values(array_filter($choices, fn (array $choice): bool => array_sum(array_intersect_key($sent, $choice['groups'])) > 0));
 
         if (count($choices) > 1) {
             $choices[] = ['named' => array_merge(...array_column($choices, 'named')), 'groups' => array_replace(...array_column($choices, 'groups'))];
