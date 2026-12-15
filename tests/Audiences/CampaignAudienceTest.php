@@ -46,31 +46,42 @@ describe('the audience', function (): void {
         $silent = subscriberOn([$news], ['email' => 'silent@yahoo.co.uk', 'locale' => 'fr']);
         $member = subscriberOn([$members], ['email' => 'member@icloud.com']);
 
+        // No mail can reach these two, the second by its name alone.
+        Domain::factory()->dead()->create(['domain' => 'old-shop.io']);
+        subscriberOn([$news], ['email' => 'jo@old-shop.io'])->forceFill(['address_checked_at' => now()])->save();
+        subscriberOn([$offers], ['email' => 'x@gmail.com'])->forceFill(['address_checked_at' => now(), 'address_state' => 'fail'])->save();
+        // One inbox twice, mailed once; and one that another address, on no
+        // list, opted out of.
+        $sam = subscriberOn([$offers], ['email' => 'sam.lee@gmail.com', 'locale' => 'en']);
+        subscriberOn([$news], ['email' => 'samlee+news@gmail.com', 'locale' => 'fr']);
+        Subscriber::factory()->optedOut()->create(['email' => 'kim.b@gmail.com']);
+        subscriberOn([$news], ['email' => 'kimb@gmail.com']);
+
         $campaign = Campaign::factory()->create(['target_lists' => [$news->id, $offers->id, $members->id]]);
         Revision::factory()->of($campaign)->withContent()->create();
         $preview = CampaignAudience::for($campaign)->preview();
 
         app(StartCampaignAction::class)->execute($campaign, $preview->recipients);
         $messages = CampaignMessage::query()->orderBy('position')->get();
-        $byList = [$news->key => 2, $offers->key => 2, 'members' => 1];
+        $byList = [$news->key => 2, $offers->key => 3, 'members' => 1];
         ksort($byList);
 
         expect(Arr::except($preview->toArray(), 'forecast'))->toBe([
-            'recipients' => 4,
-            'targeted' => 7,
-            'dropped' => ['blocked' => 1, 'opted_out' => 1, 'sunset' => 1],
+            'recipients' => 5,
+            'targeted' => 12,
+            'dropped' => ['blocked' => 1, 'opted_out' => 1, 'sunset' => 1, 'undeliverable' => 2, 'shared_inbox' => 2],
             'sunset_by' => ['time' => 1, 'ignored_emails' => 0],
             'by_list' => $byList,
-            'by_locale' => ['en' => 1, 'fr' => 2, 'none' => 1],
-            'by_tier' => ['engaged' => 1, 'active' => 1, 'silent' => 2],
-            'by_provider' => ['gmail' => 1, 'microsoft' => 1, 'yahoo' => 1, 'apple' => 1, 'other' => 0],
-            'by_verdict' => ['proven' => 0, 'likely' => 0, 'unknown' => 0, 'risky' => 0, 'undeliverable' => 0, 'unchecked' => 4],
+            'by_locale' => ['en' => 2, 'fr' => 2, 'none' => 1],
+            'by_tier' => ['engaged' => 1, 'active' => 1, 'silent' => 3],
+            'by_provider' => ['gmail' => 2, 'microsoft' => 1, 'yahoo' => 1, 'apple' => 1, 'other' => 0],
+            'by_verdict' => ['proven' => 0, 'likely' => 0, 'unknown' => 0, 'risky' => 0, 'undeliverable' => 0, 'unchecked' => 5],
             'unmatched_emails' => 0,
         ])
             ->and($campaign->fresh())
             ->status->toBe(CampaignStatus::Sending)
-            ->recipient_count->toBe(4)
-            ->and($messages->pluck('subscriber_id')->sort()->values()->all())->toEqual(collect([$both, $active, $silent, $member])->pluck('id')->sort()->values()->all())
+            ->recipient_count->toBe(5)
+            ->and($messages->pluck('subscriber_id')->sort()->values()->all())->toEqual(collect([$both, $active, $silent, $member, $sam])->pluck('id')->sort()->values()->all())
             ->and($messages->firstWhere('subscriber_id', $both->id))
             ->list_ids->toEqual([$news->id, $offers->id])
             ->email->toBe('both@gmail.com')
@@ -80,7 +91,8 @@ describe('the audience', function (): void {
 
     it('forecasts the emails a start freezes, each with the risk the freeze keeps, in the order they go', function (string $driver): void {
         useDatabase($driver);
-        config()->set('campaigns.pace.first_day', 40);
+        // Everyone, the undeliverable too, whose chances count the most.
+        config()->set(['campaigns.pace.first_day' => 40, 'campaigns.addresses.leave_out_undeliverable' => false]);
         [$news, $offers] = CampaignList::factory()->count(2)->create();
         Domain::factory()->dead()->create(['domain' => 'old-shop.io']);
         Domain::factory()->create(['domain' => 'typo.io', 'state' => DomainState::AddressOnly]);

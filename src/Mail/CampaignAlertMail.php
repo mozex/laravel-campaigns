@@ -11,7 +11,8 @@ use Illuminate\Mail\Mailables\Envelope;
 /**
  * A plain-text notice to the alert address about a campaign that needs
  * someone (it paused itself, got its first spam report, or its queue isn't
- * being worked) or a change to the settings or house rules. Sent from
+ * being worked), a change to the settings or house rules, or an address
+ * check that found many people no mail can reach. Sent from
  * Listeners\SendCampaignAlert.
  */
 class CampaignAlertMail extends Mailable

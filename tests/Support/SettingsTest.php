@@ -79,6 +79,21 @@ describe('reading', function (): void {
             ->and(StoredSetting::query()->where('key', 'pace.first_day')->orderBy('version')->pluck('version')->all())->toBe([1, 2]);
     })->with('databases');
 
+    it('reads a switch of the config as on or off, and one that says neither as the package\'s own', function (mixed $config, bool $holds): void {
+        config()->set('campaigns.addresses.leave_out_undeliverable', $config);
+
+        expect(Settings::value('addresses.leave_out_undeliverable'))->toBe($holds);
+    })->with([
+        'off' => [false, false],
+        'an environment\'s false' => ['false', false],
+        'a 0' => [0, false],
+        'on' => ['on', true],
+        'blank' => ['', true],
+        'null' => [null, true],
+        'a list' => [[], true],
+        'neither' => ['maybe', true],
+    ]);
+
     it('reads every key\'s newest row once, and again only after a write', function (): void {
         storeSettings(['pace.first_day' => 400]);
         Settings::current()->forget();
@@ -113,7 +128,7 @@ describe('reading', function (): void {
             $path = str_replace('\\', '/', $file->getPathname());
 
             foreach (file($path) ?: [] as $number => $line) {
-                if (preg_match("/config\\(\\s*'campaigns\\.(({$keys})'|pace'|stop_loss'|engagement'|mail')/", $line) === 1) {
+                if (preg_match("/config\\(\\s*'campaigns\\.(({$keys})'|pace'|stop_loss'|engagement'|addresses'|mail')/", $line) === 1) {
                     $found[] = substr($path, strpos($path, '/src/') + 1).':'.($number + 1);
                 }
             }

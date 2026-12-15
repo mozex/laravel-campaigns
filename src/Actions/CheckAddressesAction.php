@@ -15,6 +15,7 @@ use Mozex\Campaigns\Addresses\AddressScope;
 use Mozex\Campaigns\Addresses\CheckResult;
 use Mozex\Campaigns\Addresses\DomainCheck;
 use Mozex\Campaigns\Addresses\DomainMarks;
+use Mozex\Campaigns\Addresses\InboxTally;
 use Mozex\Campaigns\Addresses\Verdicts;
 use Mozex\Campaigns\Addresses\VerdictTally;
 use Mozex\Campaigns\CampaignsException;
@@ -24,12 +25,15 @@ use Mozex\Campaigns\Enums\DeliveryFailure;
 use Mozex\Campaigns\Enums\ProofSource;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Enums\Throwaway;
+use Mozex\Campaigns\Events\AddressesUndeliverableEvent;
 use Mozex\Campaigns\Models\AddressRun;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\Subscription;
 use Mozex\Campaigns\Sending\Feedback;
+use Mozex\Campaigns\Support\AfterCommit;
+use Mozex\Campaigns\Support\DatabaseErrors;
 use stdClass;
 use Throwable;
 
@@ -77,12 +81,28 @@ class CheckAddressesAction
     protected const ATTEMPTS = 3;
 
     /**
+     * More people than this many, and than this percentage of everyone not
+     * opted out, blocked or sunset, made undeliverable by one run are told
+     * of (AddressesUndeliverableEvent).
+     */
+    public const TOLD_OVER = 100;
+
+    public const TOLD_OVER_PERCENT = 1;
+
+    /**
      * The people this run made undeliverable only because their domain took
      * no mail when it found them, by domain.
      *
      * @var array<string, int>
      */
     protected array $through = [];
+
+    /**
+     * Why each domain takes no mail, as the run found it.
+     *
+     * @var array<string, string>
+     */
+    protected array $deadBecause = [];
 
     /**
      * What the rows don't say of who is on a domain, by domain (correct()).
@@ -135,37 +155,72 @@ class CheckAddressesAction
             $run ??= AddressRun::query()->create(['by_hand' => $byHand, 'scope' => $scope->kind, 'started_at' => now()]);
         }
 
+        $result = new CheckResult;
+
         try {
-            return $this->run($write, $scope, $seconds ?? static::minutes() * 60, $run, $progress);
+            $this->run($write, $scope, $seconds ?? static::minutes() * 60, $result, $run, $progress);
         } catch (Throwable $exception) {
             // Its row would otherwise read as running for an hour.
             rescue(fn () => $run?->fail($exception), report: false);
+            $this->tell($result, $run);
 
             throw $exception;
         }
+
+        $this->tell($result, $run);
+
+        return $result;
+    }
+
+    /**
+     * Tells the app of a run that made far more people undeliverable than a
+     * day brings, whether it ended or stopped with an error: they are left
+     * out of campaigns, and no later run counts them again. What stops it
+     * from telling is reported and never fails the run.
+     */
+    protected function tell(CheckResult $result, ?AddressRun $run): void
+    {
+        if ($run === null || $result->newlyUndeliverable <= static::TOLD_OVER) {
+            return;
+        }
+
+        rescue(function () use ($result, $run): void {
+            $among = DatabaseErrors::scrubbed('counting the people the address check is about', fn (): int => Subscriber::query()->notStopped()->count());
+
+            if ($result->newlyUndeliverable <= $among * static::TOLD_OVER_PERCENT / 100) {
+                return;
+            }
+
+            $reasons = $result->undeliverableBy;
+            arsort($reasons);
+
+            AfterCommit::dispatch($run->getConnection(), new AddressesUndeliverableEvent($run, $result->newlyUndeliverable, $reasons, $among));
+        });
     }
 
     /**
      * @param  ?Closure(int, int): void  $progress
      */
-    protected function run(bool $write, AddressScope $scope, int $seconds, ?AddressRun $run, ?Closure $progress): CheckResult
+    protected function run(bool $write, AddressScope $scope, int $seconds, CheckResult $result, ?AddressRun $run, ?Closure $progress): void
     {
-        $result = new CheckResult;
         $lists = $scope->lists();
-        $this->through = $this->corrections = $this->provenOn = $this->cleared = [];
+        $this->through = $this->deadBecause = $this->corrections = $this->provenOn = $this->cleared = [];
         $this->marks->prepare();
 
         foreach ($lists as $key) {
-            $result->lists[$key] = ['people' => 0, 'undeliverable_before' => 0, 'undeliverable_after' => 0, 'unconfirmed' => 0];
+            $result->lists[$key] = ['people' => 0, 'undeliverable_before' => 0, 'undeliverable_after' => 0, 'unconfirmed' => 0, 'inbox_stopped' => 0, 'inbox_repeated' => 0];
         }
 
         $tally = new VerdictTally($lists);
+        $inboxes = new InboxTally($lists);
         $people = $this->addresses($scope->query()->select([
-            'id', ...AddressRules::READ_COLUMNS, ...Verdicts::ADDRESS_COLUMNS,
-        ])->toBase(), array_keys($lists), $write, $tally, $result, $run);
+            'id', 'opted_out_at', 'blocked_at', ...AddressRules::READ_COLUMNS, ...Verdicts::ADDRESS_COLUMNS,
+        ])->toBase(), array_keys($lists), $write, $tally, $inboxes, $result, $run);
         $looked = $this->lookUp(array_map(strval(...), array_keys($people)), $write, $seconds, $result, $run, $progress);
         $this->mark($people, $looked, $write, $tally, $result, $run);
         $tally->settleRest($result);
+        $this->stopElsewhere($scope, $inboxes);
+        $inboxes->settle($result);
 
         $run?->update([
             'audience' => null,
@@ -175,8 +230,6 @@ class CheckAddressesAction
             'canary_failed' => $result->canaryFailed,
             'finished_at' => now(),
         ]);
-
-        return $result;
     }
 
     /**
@@ -195,13 +248,14 @@ class CheckAddressesAction
      * @param  list<int>  $listIds  the lists whose people are counted apart
      * @return array<string, int>
      */
-    protected function addresses(Builder $subscribers, array $listIds, bool $write, VerdictTally $tally, CheckResult $result, ?AddressRun $run): array
+    protected function addresses(Builder $subscribers, array $listIds, bool $write, VerdictTally $tally, InboxTally $inboxes, CheckResult $result, ?AddressRun $run): array
     {
+        $leavesOut = Verdicts::leavesOut();
         $rules = $this->rules->fingerprint();
         $people = [];
 
         // Plain rows: a model for each would cost more than the checks.
-        $subscribers->chunkById(static::CHUNK, function (Collection $rows) use ($rules, $listIds, $write, $tally, $result, $run, &$people): void {
+        $subscribers->chunkById(static::CHUNK, function (Collection $rows) use ($rules, $leavesOut, $listIds, $write, $tally, $inboxes, $result, $run, &$people): void {
             $addresses = $rows->mapWithKeys(fn (object $row): array => [(int) $row->id => Address::parse((string) $row->email)])->all();
             $this->findDomains([...$rows->pluck('domain')->all(), ...array_map(fn (Address $address): ?string => $address->storedDomain(), $addresses)], $tally);
             $counted = $this->counted(array_keys($addresses), $listIds);
@@ -267,6 +321,7 @@ class CheckAddressesAction
                         // Its domain alone does it, which this run's lookup
                         // may yet take back.
                         'through' => $after === AddressVerdict::Undeliverable ? null : $domain,
+                        'because' => $after === AddressVerdict::Undeliverable ? $read['failed_by'] : $this->deadBecause[$domain ?? ''] ?? null,
                     ];
 
                     if (isset($counted[(int) $row->id])) {
@@ -283,11 +338,19 @@ class CheckAddressesAction
                 if (isset($counted[(int) $row->id])) {
                     $tally->add($domain, $before, $after, $counted[(int) $row->id]);
                 }
+
+                if ($inboxes->counts() && ($inbox = $address->inbox()) !== null) {
+                    if ($row->opted_out_at !== null || $row->blocked_at !== null) {
+                        $inboxes->stop($inbox);
+                    } elseif (isset($counted[(int) $row->id]) && ! ($leavesOut && $after === AddressVerdict::Undeliverable)) {
+                        $inboxes->add($inbox, $counted[(int) $row->id]);
+                    }
+                }
             }
 
             foreach (array_chunk($changes, static::WRITES) as $block) {
                 $leftOut = $write ? $this->writeAddresses($block) : array_filter($block, fn (array $change): bool => $change['left_out']);
-                $this->leftOut(count($leftOut), $result, $run);
+                $this->leftOut(count($leftOut), array_count_values(array_map(fn (array $change): string => $change['because'] ?? 'unknown', $leftOut)), $result, $run);
 
                 foreach ($leftOut as ['through' => $domain]) {
                     if ($domain !== null) {
@@ -298,6 +361,29 @@ class CheckAddressesAction
         });
 
         return $people;
+    }
+
+    /**
+     * Stops the inboxes a row the run isn't about stops, as that row holds
+     * them: one no check has read holds none, and stops nothing yet.
+     */
+    protected function stopElsewhere(AddressScope $scope, InboxTally $inboxes): void
+    {
+        if (! $inboxes->counts() || $scope->kind === AddressRun::EVERYONE) {
+            return;
+        }
+
+        Subscriber::query()
+            ->whereNotNull('inbox')
+            ->where(fn (EloquentBuilder $query): EloquentBuilder => $query->whereNotNull('opted_out_at')->orWhereNotNull('blocked_at'))
+            ->whereNotIn('id', $scope->query()->select('id'))
+            ->toBase()
+            ->select(['id', 'inbox'])
+            ->chunkById(static::CHUNK, function (Collection $rows) use ($inboxes): void {
+                foreach ($rows as $row) {
+                    $inboxes->stop((string) $row->inbox);
+                }
+            });
     }
 
     /**
@@ -420,6 +506,10 @@ class CheckAddressesAction
         foreach ($names as $name) {
             $row = $domains[$name] ?? null;
             $tally->find($name, Verdicts::ofDomain($row), $row === null ? Domain::providerOf($name) : $row->provider);
+
+            if ($row !== null && Verdicts::ofDomain($row) === AddressVerdict::Undeliverable) {
+                $this->deadBecause[$name] = (string) ($row->reason ?? $row->state);
+            }
         }
     }
 
@@ -462,8 +552,8 @@ class CheckAddressesAction
      * Their updated_at stays, since nothing about the person changed.
      * Returns the changes written that made someone undeliverable.
      *
-     * @param  list<array{row: object, values: array<string, mixed>, stale: bool, mail: array{proven_at?: string, proven_by?: string, failed_at?: string, failure_status?: ?string}, left_out: bool, through: ?string}>  $block
-     * @return list<array{row: object, values: array<string, mixed>, stale: bool, mail: array{proven_at?: string, proven_by?: string, failed_at?: string, failure_status?: ?string}, left_out: bool, through: ?string}>
+     * @param  list<array{row: object, values: array<string, mixed>, stale: bool, mail: array{proven_at?: string, proven_by?: string, failed_at?: string, failure_status?: ?string}, left_out: bool, through: ?string, because: ?string}>  $block
+     * @return list<array{row: object, values: array<string, mixed>, stale: bool, mail: array{proven_at?: string, proven_by?: string, failed_at?: string, failure_status?: ?string}, left_out: bool, through: ?string, because: ?string}>
      */
     protected function writeAddresses(array $block): array
     {
@@ -513,12 +603,24 @@ class CheckAddressesAction
      * stopped half way leaves them undeliverable, and no later one would
      * count them. A negative number takes back those found reachable after
      * all.
+     *
+     * @param  array<string, int>  $reasons  them by why
      */
-    protected function leftOut(int $people, CheckResult $result, ?AddressRun $run): void
+    protected function leftOut(int $people, array $reasons, CheckResult $result, ?AddressRun $run): void
     {
-        if ($people !== 0) {
-            $result->newlyUndeliverable += $people;
-            $run?->increment('newly_undeliverable', $people);
+        if ($people === 0) {
+            return;
+        }
+
+        $result->newlyUndeliverable += $people;
+        $run?->increment('newly_undeliverable', $people);
+
+        foreach ($reasons as $reason => $count) {
+            $result->undeliverableBy[$reason] = ($result->undeliverableBy[$reason] ?? 0) + $count;
+
+            if ($result->undeliverableBy[$reason] === 0) {
+                unset($result->undeliverableBy[$reason]);
+            }
         }
     }
 
@@ -528,7 +630,8 @@ class CheckAddressesAction
      */
     protected function takeBack(string $domain, CheckResult $result, ?AddressRun $run): void
     {
-        $this->leftOut(-($this->through[$domain] ?? 0), $result, $run);
+        $people = $this->through[$domain] ?? 0;
+        $this->leftOut(-$people, [$this->deadBecause[$domain] ?? 'unknown' => -$people], $result, $run);
         unset($this->through[$domain]);
     }
 
@@ -601,7 +704,8 @@ class CheckAddressesAction
                 }
 
                 if ($after === AddressVerdict::Undeliverable && $before !== $after) {
-                    $this->leftOut($this->onDeadDomain((string) $name), $result, $run);
+                    $people = $this->onDeadDomain((string) $name);
+                    $this->leftOut($people, [$domain->reason->value ?? $domain->state->value => $people], $result, $run);
                 } elseif ($after !== AddressVerdict::Undeliverable) {
                     $this->takeBack((string) $name, $result, $run);
                 }

@@ -415,6 +415,11 @@ return [
      * an agent asks for one): whether the address can exist, and whether its
      * domain takes mail. No sign-up, send or request waits for them.
      *
+     * "leave_out_undeliverable" leaves the people no mail can reach out of
+     * every campaign; nobody is left out before the first check. A person
+     * can change it while the app runs (update_settings), which then wins
+     * over this value. Default: true.
+     *
      * "checks" are the rules an address's own text is read with, by name.
      * Add one of yours (a class implementing
      * Mozex\Campaigns\Contracts\AddressCheck) under a name of its own, and
@@ -459,6 +464,7 @@ return [
      * your own checks' reasons here, or set one to null to drop it.
      */
     'addresses' => [
+        'leave_out_undeliverable' => true,
         'checks' => [
             'syntax' => Syntax::class,
             'gmail_name' => GmailName::class,

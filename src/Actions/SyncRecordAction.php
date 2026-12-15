@@ -56,6 +56,7 @@ class SyncRecordAction
         protected SubscribeAction $subscribe,
         protected DeclineAction $decline,
         protected ChangeEmailAction $changeEmail,
+        protected OptInAction $optIn,
     ) {}
 
     /**
@@ -166,6 +167,9 @@ class SyncRecordAction
 
             if ($eligible && $this->putBack($subscriber, $list)) {
                 $changes[] = SyncChange::Restored;
+                // A choice made before the record could join waited for its
+                // address to be the person's own.
+                $this->optIn->joined($subscriber, $list);
             }
 
             // The context the record was signed up under, kept while it
@@ -184,6 +188,12 @@ class SyncRecordAction
             $context ??= new ConsentContext('sync', basis: $this->predatesList($record, $list) ? ConsentBasis::Legacy : null);
 
             $declined = $context->accepted === false;
+
+            // Until then the address may be anyone's, so the choice opens no
+            // other row of its inbox (OptInAction).
+            if (! $eligible && $context->accepted === true) {
+                $context = $context->withMeta([OptInAction::UNPROVEN => true]);
+            }
 
             $joined = $declined
                 ? $this->decline->execute($subscriber, $list, $context)

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Actions;
 
+use Mozex\Campaigns\Addresses\GmailInboxes;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Support\ConsentContext;
 
@@ -11,8 +12,9 @@ use Mozex\Campaigns\Support\ConsentContext;
  * "Subscribe again" on the page an email's link opens. The person asks for
  * the app's marketing again, so their opt-out clears, even while a double
  * opt-in waits, since the email's link already proves the address is theirs.
- * A block never clears, and the lists they are on stay as they are: a list
- * an agent took them off stays off.
+ * A block never clears, on their row or another of their Gmail inbox, and
+ * the lists they are on stay as they are: a list an agent took them off
+ * stays off.
  *
  * Only from the address the person still holds: whoever reads an address
  * the person moved away from, or one whose person was forgotten, can't sign
@@ -27,9 +29,9 @@ class ResubscribeAction
         $subscriber = $message->subscriber;
 
         return $subscriber !== null
-            && $subscriber->blocked_at === null
             && $message->email !== null
-            && $message->email === $subscriber->email;
+            && $message->email === $subscriber->email
+            && ! GmailInboxes::suppression($subscriber)['blocked'];
     }
 
     /**

@@ -239,7 +239,7 @@ it('says in a preview who was dropped for which reason, adding up, as the lists,
     });
     $filtered = fn (bool $sunset): array => SubscriberFilters::fromArray(['sunset' => $sunset, 'blocked' => false, 'opted_out' => false])->apply(Subscriber::query())->orderBy('id')->pluck('id')->all();
 
-    expect($preview['dropped'])->toBe(['blocked' => 1, 'opted_out' => 1, 'sunset' => 3])
+    expect($preview['dropped'])->toBe(['blocked' => 1, 'opted_out' => 1, 'sunset' => 3, 'undeliverable' => 0, 'shared_inbox' => 0])
         ->and($preview['sunset_by'])->toBe(['time' => 2, 'ignored_emails' => 1])
         ->and($preview['recipients'] + array_sum($preview['dropped']))->toBe($preview['targeted'])
         ->and($frozen)->toBe([$reader->id, $two->id])

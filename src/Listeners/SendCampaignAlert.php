@@ -8,8 +8,10 @@ use Closure;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Traits\Localizable;
+use Mozex\Campaigns\Addresses\Verdicts;
 use Mozex\Campaigns\Campaigns;
 use Mozex\Campaigns\CampaignsException;
+use Mozex\Campaigns\Events\AddressesUndeliverableEvent;
 use Mozex\Campaigns\Events\CampaignFirstComplaintEvent;
 use Mozex\Campaigns\Events\CampaignPausedEvent;
 use Mozex\Campaigns\Events\CampaignQueueStalledEvent;
@@ -31,6 +33,10 @@ use Throwable;
  * campaigns.alerts.queue_minutes. The two stalls share one mark: at most one
  * mail every STALLED_HOURS hours, whichever campaign or the queue itself,
  * since a stopped worker fires both.
+ *
+ * A run of the address check that found far more people than usual whom no
+ * mail can reach is told with why, whoever started it: campaigns leave them
+ * out, and a resolver answering wrongly looks the same.
  *
  * A change to the settings or the house rules is never unseen, since only
  * some clients ask the person before a call: each mails the alert address,
@@ -160,6 +166,26 @@ class SendCampaignAlert
             foreach (array_unique($recipients) as $recipient) {
                 $this->send(__('campaigns::mail.alert.settings_subject', ['app' => $this->app()]), $lines, $recipient);
             }
+        });
+    }
+
+    public function undeliverable(AddressesUndeliverableEvent $event): void
+    {
+        $this->inItsLanguage(function () use ($event): void {
+            // An app's own check has a reason of its own, shown as its key.
+            $reasons = array_map(function (string $reason, int $people): string {
+                $key = "campaigns::mail.alert.undeliverable_reasons.{$reason}";
+                $words = __($key);
+
+                return __('campaigns::mail.alert.undeliverable_reason', ['count' => number_format($people), 'reason' => $words === $key ? $reason : $words]);
+            }, array_map(strval(...), array_keys($event->reasons)), $event->reasons);
+
+            $this->send(__('campaigns::mail.alert.undeliverable_subject', ['app' => $this->app(), 'count' => number_format($event->people)]), [
+                __('campaigns::mail.alert.undeliverable', ['count' => number_format($event->people), 'among' => number_format($event->among)]),
+                implode("\n", $reasons),
+                Verdicts::leavesOut() ? __('campaigns::mail.alert.undeliverable_left_out') : __('campaigns::mail.alert.undeliverable_mailed'),
+                __('campaigns::mail.alert.undeliverable_next'),
+            ]);
         });
     }
 

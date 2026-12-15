@@ -41,6 +41,7 @@ class Settings
         'pace.timezone' => 'UTC',
         'engagement.sunset_months' => 12,
         'engagement.sunset_emails' => null,
+        'addresses.leave_out_undeliverable' => true,
         'alert_address' => null,
         'mail.reply_to' => null,
         'stop_loss.early_until' => 200,
@@ -196,8 +197,9 @@ class Settings
     /**
      * The config's value for a key, as the package reads it: whole numbers
      * where it counts, addresses trimmed, a sunset_emails that isn't a whole
-     * number above 0 as none, and a stop-loss limit that isn't a number (or
-     * a pace value left null) as the package's own.
+     * number above 0 as none, and a stop-loss limit that isn't a number, a
+     * switch that is neither on nor off or a pace value left null as the
+     * package's own.
      */
     public static function config(string $key): mixed
     {
@@ -217,6 +219,8 @@ class Settings
             'engagement.sunset_months' => $value === null ? null : (int) $value,
             // filter_var() reads true as 1, which would stop people after one.
             'engagement.sunset_emails' => is_bool($value) ? null : (filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null),
+            // An environment's "false" reads as false, a blank one as unset.
+            'addresses.leave_out_undeliverable' => is_bool($value) ? $value : (is_scalar($value) && trim((string) $value) !== '' ? filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) : null) ?? $default,
             'alert_address', 'mail.reply_to' => is_string($value) && trim($value) !== '' ? trim($value) : null,
             default => static::number($value) ?? $default,
         };
@@ -258,6 +262,7 @@ class Settings
         return match ($key) {
             'engagement.sunset_months' => static::wholeOrNull($key, $value, static::MAX_SUNSET_MONTHS, 'null never sunsets anyone by time'),
             'engagement.sunset_emails' => static::wholeOrNull($key, $value, static::MAX_SUNSET_EMAILS, 'null sunsets nobody by the emails they ignore'),
+            'addresses.leave_out_undeliverable' => is_bool($value) ? $value : throw CampaignsException::invalidStoredSetting($key, 'it is true or false'),
             'alert_address' => static::address($key, $value) ?? throw CampaignsException::invalidStoredSetting($key, 'it is an address; it can\'t be cleared, which would silence the alerts'),
             default => static::address($key, $value),
         };

@@ -14,8 +14,8 @@ use Mozex\Campaigns\Support\ShownText;
 /**
  * The stored settings as the tools and the overview take and answer them:
  * nested as the config nests them (pace.first_day is pace, then first_day),
- * each value typed as its key holds it (a whole number, a number, text, a
- * pair of times, or null where the key takes one), so a client checking a
+ * each value typed as its key holds it (a whole number, a number, text, true
+ * or false, a pair of times, or null where the key takes one), so a client checking a
  * call or an answer against its schema reads each one right. Nested rather
  * than keyed by the dotted name, since some clients refuse a dot in a
  * property's name and would drop every tool with it.
@@ -39,6 +39,7 @@ trait DescribesSettings
         'pace.timezone' => 'The sending hours\' timezone, such as Europe/Paris.',
         'engagement.sunset_months' => 'Months a silent person is mailed before their sunset, 1 to 1,200; null for never by time.',
         'engagement.sunset_emails' => 'Campaign emails a silent person may ignore before their sunset, 1 to 1,000; null for never by ignored emails.',
+        'addresses.leave_out_undeliverable' => 'Whether campaigns leave out the people no mail can reach (the verdict undeliverable); false mails them like the rest.',
         'alert_address' => 'Who is mailed when the stop-loss pauses a campaign, at a first spam report, or when the queue stalls. It can\'t be cleared.',
         'mail.reply_to' => 'Where replies to campaigns created from now on go; null for the From address.',
         'stop_loss.early_until' => 'The sends the early bounce limits cover.',
@@ -65,6 +66,7 @@ trait DescribesSettings
             'pace.daily_growth' => $schema->number(),
             'pace.sending_hours' => $schema->array()->items($schema->string())->nullable(),
             'pace.timezone' => $schema->string(),
+            'addresses.leave_out_undeliverable' => $schema->boolean(),
             'alert_address', 'mail.reply_to' => $schema->string()->nullable(),
             default => $schema->number(),
         };

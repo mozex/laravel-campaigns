@@ -150,10 +150,12 @@ class Risks
     /**
      * The domain beside the address, or for a row from before the 1.1
      * migration, which holds none until a check reads it, the address's own.
+     * One a check did read stands as it holds it, as for a query: the
+     * verdict decides who is mailed.
      */
     protected static function domainOf(object $row): ?string
     {
-        return $row->domain ?? Address::parse((string) $row->email)->storedDomain();
+        return $row->domain ?? (($row->address_checked_at ?? null) === null ? Address::parse((string) $row->email)->storedDomain() : null);
     }
 
     /**

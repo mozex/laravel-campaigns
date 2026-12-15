@@ -148,9 +148,9 @@ it('warns of an address for a job, and of a name people try forms with', functio
 it('reads an address with every check, the worst answer winning and each reason kept', function (): void {
     $rules = app(AddressRules::class);
 
-    expect($rules->read(Address::parse('jane.doe@company.io')))->toBe(['state' => AddressState::Pass, 'reasons' => []])
-        ->and($rules->read(Address::parse('test01@gmail.com')))->toBe(['state' => AddressState::Warn, 'reasons' => ['short_name', 'test_name']])
-        ->and($rules->read(Address::parse('test@gmail.com')))->toBe(['state' => AddressState::Fail, 'reasons' => ['gmail_name', 'test_name']]);
+    expect($rules->read(Address::parse('jane.doe@company.io')))->toBe(['state' => AddressState::Pass, 'reasons' => [], 'failed_by' => null])
+        ->and($rules->read(Address::parse('test01@gmail.com')))->toBe(['state' => AddressState::Warn, 'reasons' => ['short_name', 'test_name'], 'failed_by' => null])
+        ->and($rules->read(Address::parse('test@gmail.com')))->toBe(['state' => AddressState::Fail, 'reasons' => ['gmail_name', 'test_name'], 'failed_by' => 'gmail_name']);
 });
 
 it('runs an app\'s own check beside the package\'s, drops one set to null, and tells the change by its fingerprint', function (): void {
@@ -164,9 +164,9 @@ it('runs an app\'s own check beside the package\'s, drops one set to null, and t
     config()->set('campaigns.addresses.checks.role', null);
     $dropped = app(AddressRules::class);
 
-    expect($added->read(Address::parse('info@rival.net')))->toBe(['state' => AddressState::Fail, 'reasons' => ['role', 'competitor']])
-        ->and($added->read(Address::parse('mia@unsure.net')))->toBe(['state' => AddressState::Pass, 'reasons' => []])
-        ->and($dropped->read(Address::parse('info@company.io')))->toBe(['state' => AddressState::Pass, 'reasons' => []])
+    expect($added->read(Address::parse('info@rival.net')))->toBe(['state' => AddressState::Fail, 'reasons' => ['role', 'competitor'], 'failed_by' => 'competitor'])
+        ->and($added->read(Address::parse('mia@unsure.net')))->toBe(['state' => AddressState::Pass, 'reasons' => [], 'failed_by' => null])
+        ->and($dropped->read(Address::parse('info@company.io')))->toBe(['state' => AddressState::Pass, 'reasons' => [], 'failed_by' => null])
         ->and(app(AddressRules::class)->fingerprint())->toBe($dropped->fingerprint())
         ->and([$shipped, $added->fingerprint(), $dropped->fingerprint()])->each->toBeInt()->toBeGreaterThanOrEqual(0)->toBeLessThanOrEqual(2147483647)
         ->and(array_unique([$shipped, $added->fingerprint(), $dropped->fingerprint()]))->toHaveCount(3);
@@ -177,8 +177,8 @@ it('reports a check that throws once, without the address, and counts it against
     config()->set('campaigns.addresses.checks.ours', AppAddressCheck::class);
     $rules = app(AddressRules::class);
 
-    expect($rules->read(Address::parse('info@broken.net')))->toBe(['state' => AddressState::Warn, 'reasons' => ['role']])
-        ->and($rules->read(Address::parse('mia@broken.net')))->toBe(['state' => AddressState::Pass, 'reasons' => []]);
+    expect($rules->read(Address::parse('info@broken.net')))->toBe(['state' => AddressState::Warn, 'reasons' => ['role'], 'failed_by' => null])
+        ->and($rules->read(Address::parse('mia@broken.net')))->toBe(['state' => AddressState::Pass, 'reasons' => [], 'failed_by' => null]);
 
     Exceptions::assertReportedCount(1);
     Exceptions::assertReported(fn (CampaignsException $exception): bool => str_contains($exception->getMessage(), AppAddressCheck::class)

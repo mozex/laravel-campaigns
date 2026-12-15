@@ -122,10 +122,10 @@ it('counts a list\'s people by verdict and reason, and names only domains enough
             ['reason' => 'ip_domain', 'people' => 1],
             ['reason' => 'reserved', 'people' => 1],
         ],
-        // 4 unknown at Gmail, mia@, info@ by its name, 6 on a domain with no
-        // mail server, and jd@ and x@, whom no mailbox can have; nobody on
-        // the domains that take no mail.
-        'expected_hard_bounces' => round((4 * 2.8 + 8 + 9 + 6 * 39 + 200) / 100, 1),
+        // 4 unknown at Gmail, mia@, info@ by its name and 6 on a domain with
+        // no mail server; nobody on the domains that take no mail, and not
+        // jd@ and x@, whom campaigns leave out.
+        'expected_hard_bounces' => round((4 * 2.8 + 8 + 9 + 6 * 39) / 100, 1),
         'shared_inboxes' => ['inboxes' => 1, 'addresses' => 3],
         'domains' => [
             ['domain' => 'gmal.com', 'people' => 6, 'verdict' => 'risky', 'reasons' => ['a_only', 'typo'], 'typo_of' => 'gmail.com'],
@@ -136,6 +136,10 @@ it('counts a list\'s people by verdict and reason, and names only domains enough
         'small_domains' => ['domains' => 2, 'people' => 3],
         'due' => ['addresses' => 0, 'undeliverable' => 0, 'domains' => 0, 'unconfirmed' => 0],
     ]);
+
+    // Mailed after all, jd@ and x@ would bounce.
+    config(['campaigns.addresses.leave_out_undeliverable' => false]);
+    expect($health()['expected_hard_bounces'])->toBe(round((4 * 2.8 + 8 + 9 + 6 * 39 + 200) / 100, 1));
 
     // The same people, the database judging them.
     foreach (AddressVerdict::cases() as $verdict) {

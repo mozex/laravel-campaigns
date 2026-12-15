@@ -24,7 +24,7 @@ use Mozex\Campaigns\Support\ShownText;
 
 #[Name('preview_audience')]
 #[Title('Preview an audience')]
-#[Description('Who a campaign would reach, in counts only, never addresses: a campaign\'s own lists and audience, or lists and an audience not saved anywhere yet. recipients is the number a start freezes and asks to be confirmed; the dropped (blocked, then opted out, then sunset, never overlapping) and the recipients add up to the targeted, with the sunset split by why (time, or emails ignored). Broken down by list, language, engagement tier, mailbox provider and the verdict on their addresses. forecast estimates how many of its emails bounce hard and how likely that is to pause it: tell the person its warning, and read forecast_campaign for what would lower the chance.')]
+#[Description('Who a campaign would reach, in counts only, never addresses: a campaign\'s own lists and audience, or lists and an audience not saved anywhere yet. recipients is the number a start freezes and asks to be confirmed; the dropped (blocked, then opted out, sunset, undeliverable, and last left out for their Gmail inbox, never overlapping) and the recipients add up to the targeted, with the sunset split by why (time, or emails ignored). Broken down by list, language, engagement tier, mailbox provider and the verdict on their addresses. forecast estimates how many of its emails bounce hard and how likely that is to pause it: tell the person its warning, and read forecast_campaign for what would lower the chance.')]
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
@@ -60,6 +60,8 @@ class PreviewAudienceTool extends CampaignsTool
                 'blocked' => $schema->integer()->required(),
                 'opted_out' => $schema->integer()->required(),
                 'sunset' => $schema->integer()->required(),
+                'undeliverable' => $schema->integer()->required()->description('No mail can reach their address, as the address checks found. 0 before the first check, and while addresses.leave_out_undeliverable is off.'),
+                'shared_inbox' => $schema->integer()->required()->description('Another address of theirs reaches the same Gmail inbox (Gmail ignores dots and +tags): one opted out or was blocked, which stops them all, or one gets this campaign already.'),
             ]),
             'sunset_by' => $schema->object([
                 'time' => $schema->integer()->required()->description('Silent for the app\'s sunset_months.'),
@@ -71,7 +73,7 @@ class PreviewAudienceTool extends CampaignsTool
             'by_locale_total' => $schema->integer(),
             'by_tier' => $schema->object($counts(array_column(EngagementTier::cases(), 'value'))),
             'by_provider' => $schema->object($counts(array_column(MailboxProvider::cases(), 'value'))),
-            'by_verdict' => $schema->object($counts(array_column(AddressVerdict::cases(), 'value')))->description('Recipients by the verdict on their address; the undeliverable are mailed like the rest.'),
+            'by_verdict' => $schema->object($counts(array_column(AddressVerdict::cases(), 'value')))->description('Recipients by the verdict on their address: undeliverable is 0 while campaigns leave them out (dropped counts them).'),
             'unmatched_emails' => $schema->integer()->description('Addresses the audience names that matched no subscriber.'),
             'forecast' => Schemas::forecast($schema)->nullable()->description('Null for a campaign that has started: its own deliveries have changed what is known of its people since. get_campaign_report then shows what was expected beside what came.'),
         ];

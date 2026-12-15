@@ -17,6 +17,7 @@ use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Subscriber;
+use Mozex\Campaigns\Reports\ListSummary;
 use Random\Engine\Mt19937;
 use Random\Randomizer;
 
@@ -37,7 +38,9 @@ class NoLetterACheck implements AddressCheck
  * random (people joining, addresses moved by a query, rules coming and
  * going, domains dying and coming back, mail proving or failing addresses,
  * a run over one list or everyone)
- * hold them to one answer. The seeds make the days the same every time, and
+ * hold them to one answer, the people a list loses to their Gmail inbox
+ * included, which a list's own count leaves out. The seeds make the days the
+ * same every time, and
  * the two past the first twenty caught people counted twice.
  */
 it('counts the same people in the dry run, the run, list health and the database, whatever happened since', function (int $seed): void {
@@ -60,8 +63,25 @@ it('counts the same people in the dry run, the run, list health and the database
     };
     $join('p');
 
+    // Spellings of few Gmail inboxes, from a stream of their own too, some on
+    // the list, some opted out or blocked, some as rows from before the 1.1
+    // migration hold them.
+    $spell = function (int $people) use ($list, $evidence): void {
+        foreach (range(1, $people) as $n) {
+            $person = [
+                'email' => ['longname', 'long.name', 'l.ongname', 'othername', 'other.name', 'thirdname'][$evidence->getInt(0, 5)].'+'.Subscriber::query()->max('id').$n.'@gmail.com',
+                ...$evidence->getInt(1, 9) === 1 ? ['opted_out_at' => now()] : [],
+                ...$evidence->getInt(1, 12) === 1 ? ['blocked_at' => now()] : [],
+            ];
+            $row = $evidence->getInt(1, 4) > 1 ? subscriberOn([$list], $person) : Subscriber::factory()->create($person);
+            $evidence->getInt(1, 3) === 1 && Subscriber::query()->whereKey($row->id)->toBase()->update(['inbox' => null]);
+        }
+    };
+    $spell(10);
+
     foreach (range(1, 4) as $day) {
         $this->travel(1)->day();
+        $evidence->getInt(1, 2) === 1 && $spell(3);
         $chance(3) && $join("q{$day}x");
         $chance(4) && config()->set('campaigns.addresses.checks.letter_a', $chance(2) ? NoLetterACheck::class : null);
         $chance(3) && Subscriber::query()->whereKey(Subscriber::query()->orderBy('id')->skip(mt_rand(0, 11))->value('id'))->toBase()->update(['email' => "moved{$day}person@{$domain()}"]);
@@ -106,8 +126,14 @@ it('counts the same people in the dry run, the run, list health and the database
         expect($real->newlyUndeliverable)->toBe(count($new), "day {$day}")
             ->and(AddressRun::query()->orderByDesc('id')->value('newly_undeliverable'))->toBe(count($new), "day {$day}")
             ->and($dry)->toEqual($real)
+            ->and(array_sum($real->undeliverableBy))->toBe(count($new), "day {$day}")
             ->and($real->verdicts['after'])->toBe($inDatabase)
             ->and(app(ListHealth::class)->of($scope)['by_verdict'])->toBe($inDatabase)
             ->and(count($inScope))->toBeLessThanOrEqual($due['undeliverable'] + $due['unconfirmed']);
+
+        // What the rules leave of the list, as the database counts it.
+        $counts = $real->lists[$list->key];
+        expect($counts['people'] - $counts['undeliverable_after'] - $counts['inbox_stopped'] - $counts['inbox_repeated'])
+            ->toBe(ListSummary::rows([$list])[0]['mailable'], "day {$day}");
     }
 })->with([...range(1, 20), 165, 208]);

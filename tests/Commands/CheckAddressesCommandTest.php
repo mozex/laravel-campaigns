@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 use Illuminate\Contracts\Container\BindingResolutionException;
 use Illuminate\Database\ConnectionResolverInterface;
+use Illuminate\Database\Eloquent\Factories\Sequence;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Mozex\Campaigns\Actions\ChangeEmailAction;
 use Mozex\Campaigns\Actions\CheckAddressesAction;
@@ -20,6 +23,7 @@ use Mozex\Campaigns\Actions\SubscribeAction;
 use Mozex\Campaigns\Addresses\Address;
 use Mozex\Campaigns\Addresses\AddressFinding;
 use Mozex\Campaigns\Addresses\AddressScope;
+use Mozex\Campaigns\Addresses\Checks\Syntax;
 use Mozex\Campaigns\Addresses\Dns\DnsAnswer;
 use Mozex\Campaigns\Addresses\Dns\Resolver;
 use Mozex\Campaigns\Addresses\Dns\StaticResolver;
@@ -43,7 +47,9 @@ use Mozex\Campaigns\Enums\MailboxProvider;
 use Mozex\Campaigns\Enums\MessageStatus;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Enums\Throwaway;
+use Mozex\Campaigns\Events\AddressesUndeliverableEvent;
 use Mozex\Campaigns\Jobs\ProcessFeedbackJob;
+use Mozex\Campaigns\Mail\CampaignAlertMail;
 use Mozex\Campaigns\Models\AddressRun;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
@@ -340,6 +346,114 @@ it('counts the verdicts before and after for everyone and each default list, amo
     expect($numbers($list))->toContain('| other | 1 | 1 | 1 | 1 |')->not->toContain('| readers')
         ->and($numbers($one))->not->toContain('| List |');
 })->with('databases');
+
+it('says how many of each list campaigns leave out, the Gmail inboxes another address stops and the repeats included', function (string $driver): void {
+    useDatabase($driver);
+    $readers = CampaignList::factory()->create(['key' => 'readers', 'is_default' => true]);
+
+    foreach (['ann.lee@gmail.com', 'annlee+a@gmail.com', 'annlee+b@googlemail.com', 'bob.lee@gmail.com', 'mia.smith@gmail.com'] as $email) {
+        $person = subscriberOn([$readers], ['email' => $email]);
+        Subscriber::query()->whereKey($person->id)->toBase()->update(['domain' => null, 'inbox' => null]);
+    }
+
+    // On no list, which a check of everyone reads and one of the list doesn't.
+    $stopping = olderSubscriber('boblee@gmail.com');
+    $stopping->update(['opted_out_at' => now()]);
+    $numbers = fn (string $output): string => (string) preg_replace('/ +/', ' ', $output);
+    $dns = fn () => resolveDomains(['googlemail.com' => 'gmail-smtp-in.l.google.com']);
+
+    // Its inbox isn't known yet, and the list's check doesn't read it.
+    $dns();
+    [, $list] = checkAddresses(['--list' => 'readers']);
+    $dns();
+    [, $everyone] = checkAddresses();
+    $dns();
+    checkAddresses(['--force' => true]);
+    $dns();
+    [, $after] = checkAddresses(['--list' => 'readers']);
+
+    expect($numbers($list))->toContain('| readers | 5 | 0 | 0 | 0 | 0 | 2 |')
+        ->and($numbers($everyone))->toContain('| Gmail inbox opted out or blocked | Repeats of a Gmail inbox |')->toContain('| readers | 5 | 0 | 0 | 0 | 1 | 2 |')
+        ->toContain('Campaigns leave the undeliverable out.')
+        ->and($numbers($after))->toContain('| readers | 5 | 0 | 0 | 0 | 1 | 2 |');
+
+    config()->set('campaigns.addresses.leave_out_undeliverable', false);
+    $dns();
+    expect(checkAddresses()[1])->toContain('Campaigns mail the undeliverable like the rest (addresses.leave_out_undeliverable is off).');
+})->with('databases');
+
+it('tells the alert address of a run that found far more people than usual no mail can reach, with why', function (string $driver, bool $leavesOut): void {
+    useDatabase($driver);
+    Mail::fake();
+    config()->set(['campaigns.alert_address' => 'alerts@example.com', 'campaigns.name' => 'Example', 'campaigns.addresses.leave_out_undeliverable' => $leavesOut, 'campaigns.addresses.checks.ours' => ShortNameCheck::class]);
+    $this->travelTo(Carbon::parse('2026-01-10 00:00:00'));
+    $join = fn (string $at, int $people) => Subscriber::factory()->count($people)->sequence(fn (Sequence $sequence): array => ['email' => str_replace('#', (string) $sequence->index, $at)])->create();
+    $join('reader-number#@gone.io', 60);
+    $join('x@[192.0.2.#]', 30);
+    $join('jd@host#.io', 11);
+    $dns = fn () => resolveDomains(['gone.io' => [], ...array_fill_keys(array_map(fn (int $i): string => "host{$i}.io", range(0, 10)), 'mx.host.io')], ['gone.io' => [], 'mx.host.io' => '93.184.216.34']);
+
+    // 41 the first day, when the domain has said so once: nothing is told.
+    $dns();
+    checkAddresses(['--force' => true]);
+    Mail::assertNothingSent();
+
+    // 60 with it the next day, and as many who join on it: 120 people, all
+    // but nobody else. A dry run tells nobody.
+    $this->travel(1)->day();
+    $join('late-reader#@gone.io', 60);
+    $dns();
+    checkAddresses();
+    Mail::assertNothingSent();
+    $dns();
+    checkAddresses(['--force' => true, '--scheduled' => true]);
+
+    Mail::assertSentCount(1);
+    Mail::assertSent(CampaignAlertMail::class, function (CampaignAlertMail $mail) use ($leavesOut): bool {
+        expect($mail->hasTo('alerts@example.com'))->toBeTrue()
+            ->and($mail->heading)->toBe('Example: an address check found 120 people no mail can reach')
+            ->and($mail->lines[0])->toBe('An address check found 120 more people no mail can reach, among the 161 who aren\'t opted out, blocked or sunset. Why:')
+            ->and($mail->lines[1])->toBe('120: their domain has no mail server and no address')
+            ->and($mail->lines[2])->toStartWith($leavesOut ? 'Campaigns leave them out' : 'Campaigns still mail them')
+            ->and($mail->render())->not->toContain('gone.io');
+
+        return true;
+    });
+})->with('databases')->with(['left out' => true, 'mailed' => false]);
+
+it('tells of people the addresses alone rule out by their own reasons, of a run an error stopped too, and never of 1% or less', function (): void {
+    Event::fake([AddressesUndeliverableEvent::class]);
+    config()->set('campaigns.addresses.checks', ['ours' => ShortNameCheck::class, 'syntax' => Syntax::class]);
+    Subscriber::factory()->count(90)->sequence(fn (Sequence $sequence): array => ['email' => "jd@host{$sequence->index}.io"])->create();
+    Subscriber::factory()->count(12)->sequence(fn (Sequence $sequence): array => ['email' => "reader@[192.0.2.{$sequence->index}]"])->create();
+    // Its addresses are read and kept before its lookups fail.
+    app()->bind(Resolver::class, fn () => new class extends StaticResolver
+    {
+        public function mx(array $domains): array
+        {
+            throw new RuntimeException('No resolver.');
+        }
+    });
+
+    expect(fn () => checkAddresses(['--force' => true]))->toThrow(RuntimeException::class);
+
+    Event::assertDispatched(AddressesUndeliverableEvent::class, fn (AddressesUndeliverableEvent $event): bool => $event->people === 102
+        && $event->reasons === ['too_short' => 90, 'ip_domain' => 12] && $event->among === 102 && $event->run->error !== null);
+
+    // As many again, among enough others to be nothing unusual.
+    Event::fake([AddressesUndeliverableEvent::class]);
+    resolveDomains();
+    Subscriber::query()->toBase()->update(['address_state' => null, 'address_rules' => null, 'address_checksum' => null, 'address_checked_at' => null]);
+    $now = now()->format('Y-m-d H:i:s');
+
+    foreach (array_chunk(range(1, 10_200), 1_000) as $chunk) {
+        Subscriber::query()->toBase()->insert(array_map(fn (int $i): array => ['email' => "someone{$i}@company.io", 'created_at' => $now, 'updated_at' => $now], $chunk));
+    }
+
+    checkAddresses(['--force' => true]);
+    expect(AddressRun::query()->orderByDesc('id')->value('newly_undeliverable'))->toBe(102);
+    Event::assertNotDispatched(AddressesUndeliverableEvent::class);
+});
 
 it('counts people another run made undeliverable meanwhile for that run alone, and keeps the count of one that is killed', function (string $driver): void {
     useDatabase($driver);

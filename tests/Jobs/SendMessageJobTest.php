@@ -124,6 +124,10 @@ it('skips a message whose person can no longer get it', function (Closure $chang
         config()->set('campaigns.engagement.sunset_emails', 2);
         CampaignMessage::factory()->count(2)->for($subscriber)->state(['campaign_id' => Campaign::factory()->state(['pixel_seen_at' => now()])])->create(['status' => MessageStatus::Delivered, 'sent_at' => now()->subDays(10), 'delivered_at' => now()->subDays(10), 'opens_tracked' => true]);
     }],
+    'undeliverable, as a check found since' => [function (Subscriber $subscriber): void {
+        Domain::factory()->dead()->create(['domain' => 'example.org']);
+        $subscriber->forceFill(['address_checked_at' => now()])->save();
+    }],
     'off its lists' => [fn (Subscriber $subscriber) => $subscriber->subscriptions()->delete()],
     'no longer subscribed on its lists' => [fn (Subscriber $subscriber) => $subscriber->subscriptions()->update(['status' => SubscriptionStatus::Unsubscribed])],
     'moved to another address' => [fn (Subscriber $subscriber) => $subscriber->update(['email' => 'moved@example.org'])],
@@ -324,6 +328,55 @@ it('sends nothing and loses nothing while the migration the send needs hasn\'t r
         ->and(fakeDriver()->sent())->toBe([])
         ->and(CampaignMessage::query()->sole()->status)->toBe(MessageStatus::Queued);
 });
+
+it('mails the undeliverable like the rest once the setting is off', function (): void {
+    config()->set('campaigns.addresses.leave_out_undeliverable', false);
+    sendingCampaign(['reader@example.org']);
+    Domain::factory()->dead()->create(['domain' => 'example.org']);
+    Subscriber::query()->toBase()->update(['address_checked_at' => now()]);
+
+    runJob(claimedJobs()[0]);
+
+    expect(fakeDriver()->sent())->toHaveCount(1);
+});
+
+it('sends as before in an app that hasn\'t run the 1.1 migration', function (string $driver): void {
+    useDatabase($driver);
+    withoutAddressStub();
+    sendingCampaign(['ann.lee@gmail.com']);
+    Subscriber::query()->create(['email' => 'annlee@gmail.com', 'opted_out_at' => now()]);
+
+    runJob(claimedJobs()[0]);
+
+    expect(fakeDriver()->sent())->toHaveCount(1);
+})->with('databases');
+
+it('puts a message back when asking who may still be mailed fails, since nothing went', function (string $reading): void {
+    sendingCampaign(['ann.lee@gmail.com']);
+    [$job] = claimedJobs();
+    Subscriber::query()->toBase()->update(['address_checked_at' => now()]);
+    $failing = true;
+    DB::beforeExecuting(function (string $query) use (&$failing, $reading): void {
+        if ($failing && str_starts_with($query, $reading)) {
+            $failing = false;
+
+            throw new RuntimeException('The connection was lost.');
+        }
+    });
+
+    expect(fn () => runJob($job))->toThrow(RuntimeException::class);
+    $job->failed();
+
+    expect($failing)->toBeFalse()
+        ->and(fakeDriver()->sent())->toBe([])
+        ->and(CampaignMessage::query()->sole())
+        ->status->toBe(MessageStatus::Pending)
+        ->claim_id->toBeNull();
+})->with([
+    'the message' => 'select * from "campaign_messages"',
+    'the domain' => 'select "domain", "state"',
+    'the inbox' => 'select "id", "inbox" from "campaign_subscribers"',
+]);
 
 it('puts a message back when noting what it carried fails, since nothing went', function (): void {
     sendingCampaign(1);

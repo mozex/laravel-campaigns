@@ -14,6 +14,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Carbon;
 use Mozex\Campaigns\Addresses\Address;
+use Mozex\Campaigns\Addresses\GmailInboxes;
+use Mozex\Campaigns\Addresses\Verdicts;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Database\Factories\SubscriberFactory;
 use Mozex\Campaigns\Enums\AddressState;
@@ -211,12 +213,18 @@ class Subscriber extends Model
 
     /**
      * Whether a campaign may mail the address at all: not opted out, not
-     * blocked and not sunset. Whether a list it is on reaches it is the
-     * list subscription's status.
+     * blocked, not sunset, not one no mail can reach (while campaigns leave
+     * those out), and no other spelling of its Gmail inbox opted out or
+     * blocked. Whether a list it is on reaches it is the list
+     * subscription's status, and a campaign that reaches two spellings of
+     * one inbox mails the first.
      */
     public function isMailable(): bool
     {
-        return ! $this->isSuppressed() && ! $this->isSunset();
+        return ! $this->isSuppressed()
+            && ! $this->isSunset()
+            && ! (Verdicts::leavesOut() && Verdicts::isUndeliverable($this))
+            && GmailInboxes::stoppedByAnother([$this]) === [];
     }
 
     /**
@@ -227,12 +235,19 @@ class Subscriber extends Model
     public function scopeMailable(Builder $query): void
     {
         $query->notStopped();
+
+        if (Verdicts::leavesOut()) {
+            Verdicts::whereNotUndeliverable($query);
+        }
+
+        GmailInboxes::whereStopped($query, false);
     }
 
     /**
      * The subscribers neither opted out, blocked nor sunset: everyone a
-     * campaign could mean to mail, whatever the verdict on their address.
-     * What the address checks count is counted among these.
+     * campaign could mean to mail, whatever the verdict on their address or
+     * another spelling of it. What the address checks count is counted
+     * among these.
      *
      * @param  Builder<self>  $query
      */

@@ -14,6 +14,7 @@ use Mozex\Campaigns\Enums\MailboxProvider;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Support\Engagement;
+use Mozex\Campaigns\Support\Settings;
 use Mozex\Campaigns\Support\Stubs;
 
 /**
@@ -328,6 +329,56 @@ class Verdicts
         return $verdict === AddressVerdict::Likely
             ? $query->whereNotNull($query->qualifyColumn('real_person_at'))
             : $query->whereNull($query->qualifyColumn('real_person_at'));
+    }
+
+    /**
+     * Whether campaigns leave out the undeliverable: the app's setting is
+     * on (addresses.leave_out_undeliverable), and its 1.1 migration has run,
+     * before which nobody has a verdict.
+     */
+    public static function leavesOut(): bool
+    {
+        return Settings::value('addresses.leave_out_undeliverable') === true && Stubs::ran('1.1', (new Subscriber)->getConnection());
+    }
+
+    /**
+     * Whether no mail can reach the subscriber's address.
+     */
+    public static function isUndeliverable(Subscriber $subscriber): bool
+    {
+        if (! Stubs::ran('1.1', $subscriber->getConnection())) {
+            return false;
+        }
+
+        $domain = $subscriber->domain === null ? null : static::domains([$subscriber->domain])[$subscriber->domain] ?? null;
+
+        return static::combined(
+            static::ofAddress((object) $subscriber->getAttributes(), $domain->provider ?? null),
+            static::ofDomain($domain),
+        ) === AddressVerdict::Undeliverable;
+    }
+
+    /**
+     * Keeps everyone where() doesn't find undeliverable, each condition on
+     * its own rather than one around the others, so the databases can read
+     * the dead domains once instead of once for every person.
+     *
+     * @template TBuilder of Builder<Subscriber>
+     *
+     * @param  TBuilder  $query
+     * @return TBuilder
+     */
+    public static function whereNotUndeliverable(Builder $query): Builder
+    {
+        if (! Stubs::ran('1.1', $query->getModel()->getConnection())) {
+            return $query;
+        }
+
+        $checked = $query->qualifyColumn('address_checked_at');
+
+        return $query
+            ->where(fn (Builder $query): Builder => static::notFailingByItself($query)->orWhereNull($checked))
+            ->whereNotExists(static::onDomain(static::DEAD)->whereNotNull($checked));
     }
 
     /**

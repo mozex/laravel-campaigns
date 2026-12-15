@@ -39,7 +39,7 @@ describe('get_settings', function (): void {
 
         $settings = structuredContent(agent(Rights::Read)->tool(GetSettingsTool::class)->assertOk());
 
-        expect(array_keys($settings['settings']))->toBe(['pace', 'engagement', 'alert_address', 'mail', 'stop_loss'])
+        expect(array_keys($settings['settings']))->toBe(['pace', 'engagement', 'addresses', 'alert_address', 'mail', 'stop_loss'])
             ->and($settings['settings']['pace']['first_day'])->toBe(['value' => 200, 'config' => 100, 'source' => 'stored', 'changed_by' => 'laptop', 'changed_at' => now()->toIso8601String()])
             ->and($settings['settings']['pace']['per_minute'])->toBe(['value' => 25, 'config' => 25, 'source' => 'config', 'changed_by' => null, 'changed_at' => null])
             // 5 for 5.0 is still the package's own.
@@ -125,6 +125,7 @@ describe('update_settings', function (): void {
         'a rate over 100' => [['stop_loss.complaint_rate' => ['value' => 101, 'current' => 0.08, 'default' => 0.08]], 'a percentage from 0 to 100'],
         'a count that isn\'t whole' => [['stop_loss.complaints' => ['value' => 2.5, 'current' => 2, 'default' => 2]], 'a whole number from 0 to 100,000,000'],
         'a sunset of 0' => [['engagement.sunset_emails' => ['value' => 0, 'current' => null]], 'a whole number from 1 to 1000, or null'],
+        'a switch that is a number' => [['addresses.leave_out_undeliverable' => ['value' => 0, 'current' => true]], 'it is true or false'],
         'an address that isn\'t one' => [['mail.reply_to' => ['value' => 'nobody', 'current' => null]], 'an email address that can be mailed'],
         'no alert address' => [['alert_address' => ['value' => null, 'current' => null]], 'it can\'t be cleared'],
         'an alert address given back to a config with none' => [['alert_address' => ['reset' => true, 'current' => null, 'default' => null]], 'the config has none to give back'],
@@ -155,6 +156,21 @@ describe('update_settings', function (): void {
         'a setting that is a value' => [['pace' => ['first_day' => 200]], 'its change is an object'],
         'a list' => [[['value' => 1]], 'There is no setting "0"'],
     ]);
+
+    it('switches off and on again, its history as true and false', function (string $driver): void {
+        useDatabase($driver);
+        agent()->tool(UpdateSettingsTool::class, ['changes' => ['addresses' => ['leave_out_undeliverable' => ['value' => false, 'current' => true]]]])->assertOk();
+
+        $off = structuredContent(agent(Rights::Read)->tool(GetSettingsTool::class)->assertOk())['settings']['addresses']['leave_out_undeliverable'];
+
+        agent()->tool(UpdateSettingsTool::class, ['changes' => ['addresses' => ['leave_out_undeliverable' => ['reset' => true, 'current' => false, 'default' => true]]]])->assertOk();
+
+        $history = structuredContent(agent(Rights::Read)->tool(GetSettingsTool::class, ['setting' => 'addresses.leave_out_undeliverable'])->assertOk())['history'];
+
+        expect($off)->toMatchArray(['value' => false, 'config' => true, 'source' => 'stored'])
+            ->and(array_column($history, 'value'))->toBe([true, false])
+            ->and(Settings::value('addresses.leave_out_undeliverable'))->toBeTrue();
+    })->with('databases');
 
     it('refuses a change another made meanwhile, unreported', function (string $driver): void {
         useDatabase($driver);

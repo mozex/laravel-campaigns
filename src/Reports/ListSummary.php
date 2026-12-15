@@ -6,6 +6,7 @@ namespace Mozex\Campaigns\Reports;
 
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Mozex\Campaigns\Addresses\GmailInboxes;
 use Mozex\Campaigns\Enums\EngagementTier;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Models\CampaignList;
@@ -16,8 +17,9 @@ use Mozex\Campaigns\Support\ShownText;
 
 /**
  * Lists with their counts, as the overview and the list tools show them:
- * subscriptions by status, how many subscribed people may be mailed (not
- * opted out, blocked or sunset), and subscribed people by engagement tier.
+ * subscriptions by status, how many people a campaign to the list alone
+ * would mail (Subscriber::scopeMailable(), each Gmail inbox once), as its
+ * preview counts them, and subscribed people by engagement tier.
  * A few grouped queries, whatever the number of lists. The lists tool adds
  * how each fills and when it was last used (ListActivity).
  */
@@ -58,7 +60,7 @@ class ListSummary
             ->toBase()
             ->get();
 
-        $mailable = static::subscribedCounts($ids, fn (Builder $query): Builder => $query->mailable());
+        $mailable = static::mailableCounts($ids);
 
         $tiers = [];
 
@@ -108,6 +110,37 @@ class ListSummary
         }
 
         return ShownText::of($description, static::DESCRIPTION_LENGTH).static::CUT;
+    }
+
+    /**
+     * How many people a campaign to each list alone would mail, by list id:
+     * the subscribed who may be mailed, those sharing one Gmail inbox
+     * counted once.
+     *
+     * @param  list<int>  $ids
+     * @return Collection<int, int>
+     */
+    protected static function mailableCounts(array $ids): Collection
+    {
+        if (! GmailInboxes::known()) {
+            return static::subscribedCounts($ids, fn (Builder $query): Builder => $query->mailable());
+        }
+
+        // From the subscribers, since the inbox is theirs; one subscription
+        // a list, so each is one row a list.
+        $query = Subscriber::query()->mailable();
+        $inbox = $query->getQuery()->getGrammar()->wrap($query->qualifyColumn('inbox'));
+
+        /** @var Collection<int, int> */
+        return $query
+            ->join('campaign_list_subscriptions', 'campaign_list_subscriptions.subscriber_id', '=', 'campaign_subscribers.id')
+            ->whereIn('campaign_list_subscriptions.list_id', $ids)
+            ->where('campaign_list_subscriptions.status', SubscriptionStatus::Subscribed)
+            ->groupBy('campaign_list_subscriptions.list_id')
+            ->select('campaign_list_subscriptions.list_id')
+            ->toBase()
+            ->selectRaw("count(*) - count({$inbox}) + count(distinct {$inbox}) as total")
+            ->pluck('total', 'list_id');
     }
 
     /**

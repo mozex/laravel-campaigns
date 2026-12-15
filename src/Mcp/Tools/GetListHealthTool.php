@@ -55,11 +55,11 @@ class GetListHealthTool extends CampaignsTool
                 'reason' => $schema->string()->required(),
                 'people' => $schema->integer()->required(),
             ]))->description('What is against the checked ones, the most first; one person can have several. The addresses topic of get_guide says what each means.'),
-            'expected_hard_bounces' => $schema->number()->description('How many of these people\'s emails would bounce hard, were each mailed once, at the rates forecast_campaign explains; people on a domain that takes no mail are left out of it.'),
+            'expected_hard_bounces' => $schema->number()->description('How many of these people\'s emails would bounce hard, were each mailed once, at the rates forecast_campaign explains; the undeliverable are left out of it while campaigns leave them out, and so are people on a domain that takes no mail.'),
             'shared_inboxes' => $schema->object([
                 'inboxes' => $schema->integer()->required(),
                 'addresses' => $schema->integer()->required(),
-            ])->nullable()->description('Gmail inboxes that more than one of the addresses reach (Gmail ignores dots and +tags), and how many addresses those are. Null until a check has read every address.'),
+            ])->nullable()->description('Gmail inboxes that more than one of the addresses reach (Gmail ignores dots and +tags), and how many addresses those are: a campaign mails each inbox once, and none that one of them opted out of or was blocked on. Null until a check has read every address.'),
             'domains' => $schema->array()->items($schema->object([
                 'domain' => $schema->string()->required(),
                 'people' => $schema->integer()->required(),

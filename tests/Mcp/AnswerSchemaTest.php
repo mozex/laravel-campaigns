@@ -488,6 +488,7 @@ it('answers every tool within its output schema, through a template\'s checks an
         'pace.first_day' => 150, 'pace.daily_growth' => 25.5, 'pace.daily_cap' => 6000, 'pace.per_minute' => 12,
         'pace.sending_hours' => ['08:00', '18:00'], 'pace.timezone' => 'Europe/Paris',
         'engagement.sunset_months' => 24, 'engagement.sunset_emails' => 6,
+        'addresses.leave_out_undeliverable' => false,
         'alert_address' => 'alerts-2@example.com', 'mail.reply_to' => 'replies@example.com',
         ...collect(StopLoss::KEYS)->mapWithKeys(fn (string $key): array => ['stop_loss.'.$key => in_array($key, StopLoss::RATES, true) ? 1.5 : 7])->all(),
     ];

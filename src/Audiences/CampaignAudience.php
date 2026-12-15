@@ -10,10 +10,13 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
 use Mozex\Campaigns\Addresses\BounceRates;
 use Mozex\Campaigns\Addresses\Forecaster;
+use Mozex\Campaigns\Addresses\GmailInboxes;
 use Mozex\Campaigns\Addresses\Risk;
 use Mozex\Campaigns\Addresses\Risks;
+use Mozex\Campaigns\Addresses\Verdicts;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Content\Locales;
+use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\EngagementTier;
 use Mozex\Campaigns\Enums\MailboxProvider;
@@ -34,7 +37,15 @@ use Mozex\Campaigns\Support\Sender;
  * The one query behind a campaign's audience, shared by the preview, the
  * start's count and the freeze, so the number an agent confirms is the
  * number frozen. Subscribers are selected through subqueries, never a join
- * to their subscriptions, so a person on two target lists is one row.
+ * to their subscriptions, so a person on two target lists is one row, and
+ * of several rows reaching one Gmail inbox the first by id is mailed
+ * (GmailInboxes).
+ *
+ * The preview and the forecast read everyone targeted who isn't opted out,
+ * blocked or sunset once, and sort out in PHP whom recipients() leaves out
+ * besides, so they can say how many: asking the database for each number
+ * apart would work out who is sunset again every time. The two must agree,
+ * or every start would be refused.
  */
 class CampaignAudience
 {
@@ -87,8 +98,9 @@ class CampaignAudience
     }
 
     /**
-     * The targeted subscribers who may be mailed: not opted out, blocked or
-     * sunset.
+     * The targeted subscribers who may be mailed (Subscriber::isMailable()).
+     * A campaign mails each of them but the repeats of one Gmail inbox,
+     * which each() and the preview leave out as they go.
      *
      * @return Builder<Subscriber>
      */
@@ -100,7 +112,8 @@ class CampaignAudience
     /**
      * Calls the callback with each recipient, in id order, the target lists
      * it is subscribed on and, given a reader of them, what an email to it
-     * risks. A chunk is read at a time. Returns how many there were.
+     * risks: the first row of each Gmail inbox only. A chunk is read at a
+     * time. Returns how many there were.
      *
      * @param  Closure(Subscriber, list<int>, ?Risk): void  $callback
      */
@@ -110,14 +123,15 @@ class CampaignAudience
         // As the database gave it: through the model, each fact would be
         // cast before the risk reads it.
         $row = fn (Subscriber $subscriber): object => (object) $subscriber->getAttributes();
+        $isFirst = GmailInboxes::firstOf();
 
         $this->recipients()
-            ->select([...static::COLUMNS, ...$risks?->columns() ?? []])
+            ->select([...static::COLUMNS, ...static::inboxColumn(), ...$risks?->columns() ?? []])
             ->with(['subscriptions' => fn (Relation $query): Relation => $query
                 ->select(['id', 'subscriber_id', 'list_id'])
                 ->whereIn('list_id', $this->listIds)
                 ->where('status', SubscriptionStatus::Subscribed)])
-            ->chunkById($chunk, function (Collection $subscribers) use ($callback, $risks, $row, &$count): void {
+            ->chunkById($chunk, function (Collection $subscribers) use ($callback, $risks, $row, $isFirst, &$count): void {
                 $risks?->load($subscribers->map($row));
 
                 foreach ($subscribers as $subscriber) {
@@ -127,6 +141,12 @@ class CampaignAudience
                     // subscriptions (READ COMMITTED on PostgreSQL): not a
                     // recipient.
                     if ($lists === []) {
+                        continue;
+                    }
+
+                    // Asked last, so a row not mailed never counts as its
+                    // inbox's first.
+                    if (! $isFirst($subscriber->getAttributes()['inbox'] ?? null)) {
                         continue;
                     }
 
@@ -142,10 +162,11 @@ class CampaignAudience
      * How many the campaign would reach and who they are, in counts only,
      * with how many of them may bounce and whether that would pause it.
      * The recipients are read once, as plain rows, and every breakdown is
-     * counted from that pass: reading each as a model, as the freeze does,
-     * or asking the database for each breakdown apart, which works out who
-     * may be mailed again every time, outlasts a request's time limit once an
-     * audience reaches hundreds of thousands.
+     * counted from that pass, with those left out for their address: reading
+     * each as a model, as the freeze does, or asking the database for each
+     * number apart, which works out who may be mailed again every time,
+     * outlasts a request's time limit once an audience reaches hundreds of
+     * thousands.
      *
      * A campaign that has started has no forecast: its own deliveries have
      * proven its people since, so it would read as safe.
@@ -161,17 +182,18 @@ class CampaignAudience
         $locales = [];
         $providers = array_fill_keys(array_column(MailboxProvider::cases(), 'value'), 0);
         $tiers = array_fill_keys(array_column(EngagementTier::cases(), 'value'), 0);
+        $leftOut = ['undeliverable' => 0, 'shared_inbox' => 0];
 
         $forecaster = $this->read(function (object $row, EngagementTier $tier, Risk $risk) use (&$locales, &$providers, &$tiers): void {
             $locale = $row->locale ?? 'none';
             $locales[$locale] = ($locales[$locale] ?? 0) + 1;
             $providers[$risk->provider->value]++;
             $tiers[$tier->value]++;
-        }, function (Collection $rows) use ($keys, &$lists): void {
+        }, function (array $ids) use ($keys, &$lists): void {
             $onEach = Subscription::query()
                 ->whereIn('list_id', array_keys($keys))
                 ->where('status', SubscriptionStatus::Subscribed)
-                ->whereIntegerInRaw('subscriber_id', $rows->pluck('id')->all())
+                ->whereIntegerInRaw('subscriber_id', $ids)
                 ->groupBy('list_id')
                 ->selectRaw('list_id, count(*) as total')
                 ->toBase()
@@ -180,7 +202,7 @@ class CampaignAudience
             foreach ($onEach as $id => $total) {
                 $lists[$keys[$id]] += (int) $total;
             }
-        });
+        }, $leftOut);
 
         ksort($lists);
         ksort($locales);
@@ -198,6 +220,7 @@ class CampaignAudience
                 'blocked' => $this->targeted()->whereNotNull('blocked_at')->count(),
                 'opted_out' => $this->targeted()->whereNull('blocked_at')->whereNotNull('opted_out_at')->count(),
                 'sunset' => array_sum($sunsetBy),
+                ...$leftOut,
             ],
             byList: $lists,
             byLocale: $locales,
@@ -257,18 +280,23 @@ class CampaignAudience
     /**
      * Reads the recipients once, as plain rows in id order, into a
      * forecaster that goes by the campaign's limits and pace, or by the
-     * default ones without a campaign.
+     * default ones without a campaign. Whom their address or its Gmail
+     * inbox leaves out is told here rather than by recipients(), and
+     * counted.
      *
      * @param  ?Closure(object, EngagementTier, Risk): void  $each
-     * @param  ?Closure(Collection<int, \stdClass>): (bool|void)  $chunk  called with each chunk once read; false stops there
+     * @param  ?Closure(list<int>): (bool|void)  $chunk  called with the recipients' ids of each chunk once read; false stops there
+     * @param  array{undeliverable: int, shared_inbox: int}  $leftOut  added to
      */
-    protected function read(?Closure $each = null, ?Closure $chunk = null): Forecaster
+    protected function read(?Closure $each = null, ?Closure $chunk = null, array &$leftOut = ['undeliverable' => 0, 'shared_inbox' => 0]): Forecaster
     {
         $campaign = $this->campaign ?? (new Campaign)->forceFill(['status' => CampaignStatus::Draft]);
         $drivers = app(DriverManager::class);
         $rates = BounceRates::current();
         $risks = new Risks($rates);
         $tierOf = Engagement::rowTiers();
+        $leavesOut = Verdicts::leavesOut();
+        $isFirst = GmailInboxes::firstOf();
 
         $forecaster = new Forecaster(
             $rates,
@@ -278,12 +306,29 @@ class CampaignAudience
             $drivers->readsBack($drivers->getDefaultDriver()),
         );
 
-        $this->recipients()->toBase()->select([...static::COLUMNS, ...$risks->columns()])->chunkById(static::ROW_CHUNK, function (Collection $rows) use ($forecaster, $risks, $tierOf, $each, $chunk): mixed {
+        $this->targeted()->notStopped()->toBase()->select([...static::COLUMNS, ...static::inboxColumn(), ...$risks->columns()])->chunkById(static::ROW_CHUNK, function (Collection $rows) use ($forecaster, $risks, $tierOf, $leavesOut, $isFirst, $each, $chunk, &$leftOut): mixed {
             $risks->load($rows);
+            $ids = [];
 
             foreach ($rows as $row) {
-                $tier = $tierOf($row);
                 $risk = $risks->of($row);
+
+                if ($leavesOut && $risk->verdict === AddressVerdict::Undeliverable) {
+                    $leftOut['undeliverable']++;
+
+                    continue;
+                }
+
+                // After the undeliverable, so one of them is never its
+                // inbox's first, as recipients() has it.
+                if (! $isFirst($row->inbox ?? null)) {
+                    $leftOut['shared_inbox']++;
+
+                    continue;
+                }
+
+                $ids[] = (int) $row->id;
+                $tier = $tierOf($row);
                 $forecaster->add($tier, $risk);
 
                 if ($each !== null) {
@@ -291,12 +336,23 @@ class CampaignAudience
                 }
             }
 
-            return $chunk === null ? null : $chunk($rows);
+            return $chunk === null ? null : $chunk($ids);
         }, 'id');
 
         $forecaster->domainsDue($risks->domainsDue());
 
         return $forecaster;
+    }
+
+    /**
+     * The inbox beside the address, which an app that hasn't run the 1.1
+     * migration has no column for.
+     *
+     * @return list<string>
+     */
+    protected static function inboxColumn(): array
+    {
+        return GmailInboxes::known() ? ['inbox'] : [];
     }
 
     /**

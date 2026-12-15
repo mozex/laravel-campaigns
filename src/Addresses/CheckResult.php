@@ -62,14 +62,23 @@ class CheckResult
     /** How many of them this run made undeliverable. */
     public int $newlyUndeliverable = 0;
 
+    /**
+     * Those by why, each under one reason: the check that fails the address
+     * itself, else why its domain takes no mail.
+     *
+     * @var array<string, int>
+     */
+    public array $undeliverableBy = [];
+
     /** How many more a second check would, their domain having said once that it takes no mail. */
     public int $unconfirmed = 0;
 
     /**
      * The same for each list the run can tell whole (AddressScope::lists()),
-     * by its key.
+     * by its key, with the people campaigns leave out after it for their
+     * Gmail inbox (InboxTally).
      *
-     * @var array<string, array{people: int, undeliverable_before: int, undeliverable_after: int, unconfirmed: int}>
+     * @var array<string, array{people: int, undeliverable_before: int, undeliverable_after: int, unconfirmed: int, inbox_stopped: int, inbox_repeated: int}>
      */
     public array $lists = [];
 

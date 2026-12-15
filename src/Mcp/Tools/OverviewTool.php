@@ -116,7 +116,7 @@ class OverviewTool extends CampaignsTool
                 'is_default' => $schema->boolean()->required()->description(Schemas::DEFAULT_LIST),
                 'double_opt_in' => $schema->boolean()->required(),
                 ...$statusCounts,
-                'mailable' => $schema->integer()->required()->description('Subscribed people who aren\'t opted out, blocked or sunset.'),
+                'mailable' => $schema->integer()->required()->description(Schemas::MAILABLE),
                 'tiers' => $schema->object($tierCounts)->required()->description('Subscribed people by engagement tier.'),
             ])),
             'lists_total' => $schema->integer(),

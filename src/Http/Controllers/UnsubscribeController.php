@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Mozex\Campaigns\Actions\ResubscribeAction;
 use Mozex\Campaigns\Actions\UnsubscribeAction;
+use Mozex\Campaigns\Addresses\GmailInboxes;
 use Mozex\Campaigns\Enums\ConsentBasis;
 use Mozex\Campaigns\Jobs\EnforceStopLossJob;
 use Mozex\Campaigns\Models\CampaignMessage;
@@ -108,12 +109,16 @@ class UnsubscribeController extends PageController
         // Read again: the action may have changed it, or another request.
         $email->load('subscriber');
         $subscriber = $email->subscriber;
+        // What stops their mail, whichever spelling of their Gmail inbox
+        // holds it: someone who unsubscribed through another one must find
+        // the way back here too.
+        $stopped = $subscriber === null ? null : GmailInboxes::suppression($subscriber);
 
         return $this->render('campaigns::unsubscribe', [
             'state' => $state ?? match (true) {
-                $subscriber === null || $email->email === null => 'gone',
-                $subscriber->blocked_at !== null => 'blocked',
-                $subscriber->opted_out_at !== null => 'unsubscribed',
+                $stopped === null || $email->email === null => 'gone',
+                $stopped['blocked'] => 'blocked',
+                $stopped['opted_out'] => 'unsubscribed',
                 default => 'subscribed',
             },
             // The address this email went to, never the person's current

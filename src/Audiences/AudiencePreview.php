@@ -11,14 +11,16 @@ use Mozex\Campaigns\Addresses\Forecast;
  * The breakdowns count the recipients; a person on two target lists counts
  * once in each list's number. The dropped reasons don't overlap: someone
  * blocked counts as blocked whatever else holds, then opted out, then
- * sunset, so recipients and the dropped add up to the targeted. The sunset
+ * sunset, then undeliverable, then left out for another address of their
+ * Gmail inbox (opted out, blocked, or mailed already), so recipients and the
+ * dropped add up to the targeted. The sunset
  * splits by its reason the same way, and the two add up to it. The
  * forecast is of a campaign not started yet; null for one that has.
  */
 readonly class AudiencePreview
 {
     /**
-     * @param  array{blocked: int, opted_out: int, sunset: int}  $dropped
+     * @param  array{blocked: int, opted_out: int, sunset: int, undeliverable: int, shared_inbox: int}  $dropped
      * @param  array<string, int>  $byList  by list key
      * @param  array<string, int>  $byLocale  by the subscriber's locale, "none" for none
      * @param  array<string, int>  $byTier
@@ -41,7 +43,7 @@ readonly class AudiencePreview
     ) {}
 
     /**
-     * @return array{recipients: int, targeted: int, dropped: array{blocked: int, opted_out: int, sunset: int}, sunset_by: array{time: int, ignored_emails: int}, by_list: array<string, int>, by_locale: array<string, int>, by_tier: array<string, int>, by_provider: array<string, int>, by_verdict: array<string, int>, unmatched_emails: int, forecast: ?array<string, mixed>}
+     * @return array{recipients: int, targeted: int, dropped: array{blocked: int, opted_out: int, sunset: int, undeliverable: int, shared_inbox: int}, sunset_by: array{time: int, ignored_emails: int}, by_list: array<string, int>, by_locale: array<string, int>, by_tier: array<string, int>, by_provider: array<string, int>, by_verdict: array<string, int>, unmatched_emails: int, forecast: ?array<string, mixed>}
      */
     public function toArray(): array
     {

@@ -20,7 +20,8 @@ use stdClass;
  * a check would read and look up now.
  *
  * Everyone not opted out, blocked or sunset is counted, the undeliverable
- * included, since what can't be reached is what the numbers are for. One
+ * included, since what can't be reached is what the numbers are for; only
+ * the expected bounces go without them while campaigns leave them out. One
  * pass over plain rows, each domain's half of the verdict worked out once:
  * asking the database for each number apart would work out who is sunset
  * again every time.
@@ -67,6 +68,7 @@ class ListHealth
         $small = ['domains' => 0, 'people' => 0];
         $reasons = [];
         $rates = BounceRates::current();
+        $leavesOut = Verdicts::leavesOut();
         $expected = 0;
 
         /** @var list<array{domain: string, people: int, verdict: string, reasons: list<string>, typo_of: ?string}> $domains */
@@ -93,7 +95,7 @@ class ListHealth
                 $verdicts[$verdict->value] += $people;
                 $due['addresses'] += $group['unread'] ? $people : 0;
                 $against = $verdict === AddressVerdict::Unchecked ? [] : Verdicts::reasons($group['reasons'], $domain);
-                $expected += $people * ($rates->risk($provider, $verdict, $against, $noMail)->chance ?? 0);
+                $expected += $leavesOut && $verdict === AddressVerdict::Undeliverable ? 0 : $people * ($rates->risk($provider, $verdict, $against, $noMail)->chance ?? 0);
 
                 foreach ($against as $reason) {
                     $reasons[$reason] = ($reasons[$reason] ?? 0) + $people;

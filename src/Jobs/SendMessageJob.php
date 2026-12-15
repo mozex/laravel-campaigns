@@ -98,25 +98,33 @@ class SendMessageJob implements ShouldQueue
         $driver = $drivers->active();
 
         // Read before the claim too, so a settings table the app hasn't
-        // migrated yet fails the job with nothing taken: the sunset check
-        // after it reads them, and a failure there would leave the email
-        // sending, never sent again.
+        // migrated yet fails the job with nothing taken: the checks after
+        // it read them.
         Settings::current()->load();
-        // Asked now, and kept for the process, so a refusal's write after the
-        // send can't fail on asking.
+        // Asked now, and kept for the process, so neither those checks nor a
+        // refusal's write after the send can fail on asking.
         Stubs::ran('1.1');
 
         if (! $this->take($token, $trackingToken, $name)) {
             return;
         }
 
-        $message = CampaignMessage::query()->with(['campaign.frozenRevision', 'subscriber'])->find($this->messageId);
+        try {
+            $message = CampaignMessage::query()->with(['campaign.frozenRevision', 'subscriber'])->find($this->messageId);
+            $sendable = $message !== null && $this->mayStillBeSent($message);
+        } catch (Throwable $exception) {
+            // Nothing went: without this the failed job would leave it
+            // unknown, never sent.
+            $this->backToPending(MessageStatus::Sending);
+
+            throw $exception;
+        }
 
         if ($message === null) {
             return;
         }
 
-        if (! $this->mayStillBeSent($message)) {
+        if (! $sendable) {
             $this->finish(MessageStatus::Skipped, ['token_hash' => null, 'tracking_token_hash' => null]);
 
             return;
@@ -206,8 +214,10 @@ class SendMessageJob implements ShouldQueue
     /**
      * The send-time checks: the person still holds the address the message
      * was frozen for (a deletion or an address change since leaves it), may
-     * still be mailed (not opted out, blocked or sunset), and is still
-     * subscribed on one of the lists it qualified through.
+     * still be mailed (Subscriber::isMailable(): an opt-out of another
+     * spelling of their Gmail inbox counts, and an address found
+     * undeliverable since), and is still subscribed on one of the lists it
+     * qualified through.
      */
     protected function mayStillBeSent(CampaignMessage $message): bool
     {

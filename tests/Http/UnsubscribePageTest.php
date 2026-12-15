@@ -165,6 +165,35 @@ it('subscribes the person again, even while a double opt-in waits, and leaves th
         ->meta->toBe(['message' => $message->uuid]);
 });
 
+it('tells what another address of the same Gmail inbox stopped, and lets the person back in', function (string $driver): void {
+    useDatabase($driver);
+    $list = CampaignList::factory()->create();
+    $person = subscriberOn([$list], ['email' => 'ann.lee@gmail.com']);
+    $other = Subscriber::factory()->optedOut()->create(['email' => 'annlee@gmail.com']);
+    [, $token] = sentMessage(['subscriber_id' => $person->id, 'list_ids' => [$list->id], 'email' => $person->email]);
+
+    $this->get("/campaigns/u/{$token}")
+        ->assertSee("You're unsubscribed")
+        ->assertSee('ann.lee@gmail.com')
+        ->assertDontSee('annlee@gmail.com')
+        ->assertSee('/subscribe"', false);
+    $this->post("/campaigns/u/{$token}/subscribe")->assertSee("You're subscribed again");
+
+    expect($person->refresh()->isMailable())->toBeTrue()
+        ->and($other->refresh()->opted_out_at)->toBeNull();
+
+    // A block on the other is not theirs to lift, and nothing says they are
+    // subscribed.
+    $other->update(['opted_out_at' => now(), 'blocked_at' => now(), 'blocked_reason' => BlockReason::Complaint]);
+
+    $this->get("/campaigns/u/{$token}")->assertSee("We've stopped emailing this address")->assertDontSee('<form', false);
+    $this->post("/campaigns/u/{$token}/subscribe")->assertSee("We've stopped emailing this address");
+    $this->post("/campaigns/u/{$token}", ['List-Unsubscribe' => 'One-Click'])->assertOk()->assertSeeText('Unsubscribed.');
+
+    expect($other->refresh()->opted_out_at)->not->toBeNull()
+        ->and($person->refresh()->opted_out_at)->not->toBeNull();
+})->with('databases');
+
 it('never lets an old, forgotten or blocked address sign the person back up', function (Closure $makeMessage, string $heading, ?string $shownAddress): void {
     /** @var CampaignMessage $message */
     $message = $makeMessage();

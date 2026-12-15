@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -217,7 +219,12 @@ describe('the list_health check', function (): void {
         expect($skipped('deaf'))->sequence('skipped', fn ($message) => $message->toContain('driver hears of few bounces'));
 
         forecastDraft('broken', proven: 1, others: 0);
-        Schema::drop('campaign_domains');
+        // The query only the forecast makes, which names the domains.
+        DB::beforeExecuting(function (string $query, array $bindings): void {
+            if (str_starts_with($query, 'select "domain", "check_after"')) {
+                throw new QueryException('testing', $query, $bindings, new PDOException('no such table'));
+            }
+        });
         expect($skipped('broken'))->toBe(['skipped', 'Its recipients couldn\'t be read.']);
         Exceptions::assertReported(fn (DatabaseFailedException $exception): bool => ! str_contains($exception->getMessage(), 'company.io'));
     });
@@ -270,7 +277,8 @@ it('answers the longest forecast under the limit', function (): void {
     // More reasons than the groups shown, each at its longest, of an app's
     // own checks.
     $reasons = array_map(fn (int $n): string => str_pad("r{$n}_", 32, 'r'), range(1, ForecastCampaignTool::GROUPS + 10));
-    config(['campaigns.addresses.rates.reasons' => array_fill_keys($reasons, 60.123)]);
+    // The undeliverable, mailed here, are a group and an advice more.
+    config(['campaigns.addresses.rates.reasons' => array_fill_keys($reasons, 60.123), 'campaigns.addresses.leave_out_undeliverable' => false]);
     $campaign = forecastDraft('march', proven: 5, others: 300, facts: ['address_checked_at' => null]);
     $list = CampaignList::query()->sole();
 

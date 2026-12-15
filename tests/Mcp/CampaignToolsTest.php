@@ -384,7 +384,7 @@ describe('audiences', function (): void {
         expect($campaign)->toMatchArray([
             'recipients' => 1,
             'targeted' => 2,
-            'dropped' => ['blocked' => 0, 'opted_out' => 1, 'sunset' => 0],
+            'dropped' => ['blocked' => 0, 'opted_out' => 1, 'sunset' => 0, 'undeliverable' => 0, 'shared_inbox' => 0],
             'sunset_by' => ['time' => 0, 'ignored_emails' => 0],
             'by_list' => ['buyers' => 1, 'readers' => 1],
             'by_list_total' => 2,

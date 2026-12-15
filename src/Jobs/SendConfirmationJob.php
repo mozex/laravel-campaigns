@@ -8,6 +8,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Foundation\Queue\Queueable;
+use Mozex\Campaigns\Addresses\GmailInboxes;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Mail\ConfirmSubscriptionMail;
@@ -59,7 +60,7 @@ class SendConfirmationJob implements ShouldQueue
             return;
         }
 
-        if ($subscription === null || $subscription->status !== SubscriptionStatus::Pending || $subscription->subscriber->blocked_at !== null) {
+        if ($subscription === null || $subscription->status !== SubscriptionStatus::Pending || GmailInboxes::suppression($subscription->subscriber)['blocked']) {
             return;
         }
 

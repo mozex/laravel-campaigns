@@ -38,6 +38,7 @@ use Mozex\Campaigns\Commands\SyncListCommand;
 use Mozex\Campaigns\Commands\TokenCommand;
 use Mozex\Campaigns\Commands\WebhooksCommand;
 use Mozex\Campaigns\Contracts\CampaignDriver;
+use Mozex\Campaigns\Events\AddressesUndeliverableEvent;
 use Mozex\Campaigns\Events\CampaignFirstComplaintEvent;
 use Mozex\Campaigns\Events\CampaignPausedEvent;
 use Mozex\Campaigns\Events\CampaignQueueStalledEvent;
@@ -224,6 +225,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
         Event::listen(CampaignQueueStalledEvent::class, [SendCampaignAlert::class, 'stalled']);
         Event::listen(QueueStalledEvent::class, [SendCampaignAlert::class, 'queueStalled']);
         Event::listen(SettingsChangedEvent::class, [SendCampaignAlert::class, 'settingsChanged']);
+        Event::listen(AddressesUndeliverableEvent::class, [SendCampaignAlert::class, 'undeliverable']);
 
         // A link's POSTs, counted per link: enough for a person and their
         // mail app, too few to hammer one address's consent records.

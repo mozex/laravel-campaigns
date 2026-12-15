@@ -27,6 +27,35 @@ use Mozex\Campaigns\Support\Stubs;
  */
 class ForgetSubscriberAction
 {
+    /**
+     * A row's details about the person, as a forgotten one has them.
+     */
+    protected const FORGOTTEN = [
+        'name' => null,
+        'first_name' => null,
+        'locale' => null,
+        'timezone' => null,
+        'country' => null,
+        'custom_fields' => null,
+        'last_opened_at' => null,
+        'last_clicked_at' => null,
+        'last_active_at' => null,
+        'first_mailed_at' => null,
+        'confirmation_sent_at' => null,
+    ];
+
+    /**
+     * Whether the row is there only to keep an opt-out or a block, as
+     * forgetting its person leaves one and an import of an address with no
+     * list makes one: no app record, no list and nothing about a person.
+     */
+    public static function isKeptOnly(Subscriber $subscriber): bool
+    {
+        return $subscriber->subscribable_type === null
+            && array_filter(array_intersect_key($subscriber->getAttributes(), static::FORGOTTEN), fn (mixed $detail): bool => $detail !== null) === []
+            && ! Subscription::query()->where('subscriber_id', $subscriber->id)->exists();
+    }
+
     public function execute(Subscriber $subscriber): void
     {
         $subscriber->getConnection()->transaction(function () use ($subscriber): void {
@@ -56,17 +85,7 @@ class ForgetSubscriberAction
 
             $fresh->subscribable()->dissociate();
             $fresh->forceFill([
-                'name' => null,
-                'first_name' => null,
-                'locale' => null,
-                'timezone' => null,
-                'country' => null,
-                'custom_fields' => null,
-                'last_opened_at' => null,
-                'last_clicked_at' => null,
-                'last_active_at' => null,
-                'first_mailed_at' => null,
-                'confirmation_sent_at' => null,
+                ...static::FORGOTTEN,
                 // What showed a person read it is about the person who left.
                 ...Stubs::ran('1.1', $fresh->getConnection()) ? Subscriber::UNPROVEN : [],
             ])->save();

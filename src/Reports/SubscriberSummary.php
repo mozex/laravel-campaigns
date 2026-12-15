@@ -7,8 +7,10 @@ namespace Mozex\Campaigns\Reports;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use Mozex\Campaigns\Addresses\BounceRates;
+use Mozex\Campaigns\Addresses\GmailInboxes;
 use Mozex\Campaigns\Addresses\Risks;
 use Mozex\Campaigns\Addresses\Verdicts;
+use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\ConsentRecord;
 use Mozex\Campaigns\Models\Subscriber;
@@ -61,9 +63,10 @@ class SubscriberSummary
         $keys = static::listKeys($subscribers->flatMap(fn (Subscriber $subscriber): Collection => $subscriber->subscriptions->pluck('list_id'))->all());
         $ignored = Engagement::ignoredEmails($subscribers);
         $verdicts = Verdicts::of($subscribers);
+        $stopped = GmailInboxes::stoppedByAnother($subscribers);
 
         return $subscribers->map(fn (Subscriber $subscriber): array => [
-            ...static::basics($subscriber, $ignored[$subscriber->id] ?? 0, static::NAME_LENGTH),
+            ...static::basics($subscriber, $ignored[$subscriber->id] ?? 0, $verdicts[$subscriber->id]['verdict'], isset($stopped[$subscriber->id]), static::NAME_LENGTH),
             'verdict' => $verdicts[$subscriber->id]['verdict']->value,
             'lists' => $subscriber->subscriptions
                 ->sortBy('list_id')
@@ -105,7 +108,7 @@ class SubscriberSummary
         $keys = static::listKeys([...$subscriptions->pluck('list_id')->all(), ...$records->pluck('list_id')->filter()->all()]);
 
         return [
-            ...static::basics($subscriber, Engagement::ignoredEmails([$subscriber])[$subscriber->id] ?? 0),
+            ...static::basics($subscriber, Engagement::ignoredEmails([$subscriber])[$subscriber->id] ?? 0, $address['verdict'], GmailInboxes::stoppedByAnother([$subscriber]) !== []),
             'address' => [
                 'verdict' => $address['verdict']->value,
                 'reasons' => array_slice($address['reasons'], 0, static::REASONS),
@@ -164,13 +167,14 @@ class SubscriberSummary
     /**
      * Whether the subscriber may be mailed, and why not.
      *
-     * @return array{email: string, mailable: bool, opted_out_at: ?string, blocked_at: ?string, blocked_reason: ?string}
+     * @return array{email: string, mailable: bool, inbox_stopped: bool, opted_out_at: ?string, blocked_at: ?string, blocked_reason: ?string}
      */
     public static function state(Subscriber $subscriber): array
     {
         return [
             'email' => $subscriber->email,
             'mailable' => $subscriber->isMailable(),
+            'inbox_stopped' => GmailInboxes::stoppedByAnother([$subscriber]) !== [],
             'opted_out_at' => static::date($subscriber->opted_out_at),
             'blocked_at' => static::date($subscriber->blocked_at),
             'blocked_reason' => $subscriber->blocked_reason?->value,
@@ -178,10 +182,10 @@ class SubscriberSummary
     }
 
     /**
-     * @param  int  $ignored  the person's ignored emails, read once for a whole page of them
+     * @param  int  $ignored  the person's ignored emails, read once for a whole page of them, as the verdict on their address is, and whether another row of their Gmail inbox stops it
      * @return array<string, mixed>
      */
-    protected static function basics(Subscriber $subscriber, int $ignored, ?int $nameLength = null): array
+    protected static function basics(Subscriber $subscriber, int $ignored, AddressVerdict $verdict, bool $inboxStopped, ?int $nameLength = null): array
     {
         $sunset = Engagement::sunsetReason($subscriber, $ignored);
 
@@ -196,7 +200,10 @@ class SubscriberSummary
             'sunset' => $sunset !== null,
             'sunset_reason' => $sunset?->value,
             'ignored_emails' => $ignored,
-            'mailable' => ! $subscriber->isSuppressed() && $sunset === null,
+            // As Subscriber::isMailable() says, without its queries.
+            'mailable' => ! $subscriber->isSuppressed() && $sunset === null && ! $inboxStopped
+                && ! ($verdict === AddressVerdict::Undeliverable && Verdicts::leavesOut()),
+            'inbox_stopped' => $inboxStopped,
             'opted_out_at' => static::date($subscriber->opted_out_at),
             'blocked_at' => static::date($subscriber->blocked_at),
             'blocked_reason' => $subscriber->blocked_reason?->value,

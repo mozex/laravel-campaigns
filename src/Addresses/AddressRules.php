@@ -70,7 +70,11 @@ class AddressRules
     }
 
     /**
-     * @return array{state: AddressState, reasons: list<string>}
+     * What the address's own text says: whether it can have a mailbox, the
+     * reasons against it, and which of them fails it, the first when several
+     * do.
+     *
+     * @return array{state: AddressState, reasons: list<string>, failed_by: ?string}
      *
      * @throws CampaignsException when the app's list names something that isn't a check
      */
@@ -78,6 +82,7 @@ class AddressRules
     {
         $state = AddressState::Pass;
         $reasons = [];
+        $failedBy = null;
 
         foreach ($this->checks() as $check) {
             try {
@@ -94,12 +99,16 @@ class AddressRules
 
             $reasons[] = $finding->reason;
 
+            if ($finding->state === AddressState::Fail) {
+                $failedBy ??= $finding->reason;
+            }
+
             if ($state !== AddressState::Fail && $finding->state !== null) {
                 $state = $finding->state;
             }
         }
 
-        return ['state' => $state, 'reasons' => array_values(array_unique($reasons))];
+        return ['state' => $state, 'reasons' => array_values(array_unique($reasons)), 'failed_by' => $failedBy];
     }
 
     /**

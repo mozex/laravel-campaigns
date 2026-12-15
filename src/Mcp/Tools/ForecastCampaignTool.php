@@ -50,7 +50,7 @@ class ForecastCampaignTool extends CampaignsTool
 
         return [
             'forecast' => Schemas::forecast($schema),
-            'by_verdict' => $schema->object($verdicts)->description('Recipients by the verdict on their address.'),
+            'by_verdict' => $schema->object($verdicts)->description('Recipients by the verdict on their address: undeliverable is 0 while campaigns leave them out.'),
             'groups' => $schema->array()->items($schema->object([
                 ...Schemas::bounceGroup($schema),
                 'people' => $schema->integer()->required(),

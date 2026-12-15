@@ -9,6 +9,7 @@ use Illuminate\Database\DeadlockException;
 use Mozex\Campaigns\Actions\CheckAddressesAction;
 use Mozex\Campaigns\Addresses\AddressScope;
 use Mozex\Campaigns\Addresses\CheckResult;
+use Mozex\Campaigns\Addresses\Verdicts;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\DatabaseFailedException;
 use Mozex\Campaigns\Enums\AddressState;
@@ -210,11 +211,12 @@ class CheckAddressesCommand extends Command
         ));
 
         if ($result->lists !== []) {
-            $this->table(['List', 'People', 'Undeliverable before', 'After', 'At most, after a second check'], array_map(
-                fn (string $key, array $list): array => [$key, $list['people'], $list['undeliverable_before'], $list['undeliverable_after'], $list['undeliverable_after'] + $list['unconfirmed']],
+            $this->table(['List', 'People', 'Undeliverable before', 'After', 'At most, after a second check', 'Gmail inbox opted out or blocked', 'Repeats of a Gmail inbox'], array_map(
+                fn (string $key, array $list): array => [$key, $list['people'], $list['undeliverable_before'], $list['undeliverable_after'], $list['undeliverable_after'] + $list['unconfirmed'], $list['inbox_stopped'], $list['inbox_repeated']],
                 array_map(strval(...), array_keys($result->lists)),
                 $result->lists,
             ));
+            $this->line('Campaigns '.(Verdicts::leavesOut() ? 'leave the undeliverable out' : 'mail the undeliverable like the rest (addresses.leave_out_undeliverable is off)').'. They also leave out the people in the last two columns: another spelling of their Gmail address opted out or was blocked, or another one gets the campaign already.');
         }
 
         $this->line("Undeliverable by this run, on any list: {$result->newlyUndeliverable}. On domains that said once they take no mail, which a check 20 hours later confirms or clears: {$result->unconfirmed}.");

@@ -62,7 +62,7 @@ class GetSettingsTool extends CampaignsTool
             'setting' => $schema->string(),
             'history' => $schema->array()->items($schema->object([
                 'version' => $schema->integer()->required(),
-                'value' => $schema->union(['string', 'integer', 'number', 'array'])->nullable()->required()->description('The value this version stored, typed as the setting is; the house rules\' text, null where they were cleared.'),
+                'value' => $schema->union(['string', 'integer', 'number', 'boolean', 'array'])->nullable()->required()->description('The value this version stored, typed as the setting is; the house rules\' text, null where they were cleared.'),
                 'reset' => $schema->boolean()->required()->description('This version gave the setting back to the config: value is the config\'s value now.'),
                 'changed_by' => $schema->string()->nullable()->required(),
                 'changed_at' => $schema->string()->required(),
