@@ -230,6 +230,7 @@ class ApplyFeedbackAction
         $code = $event->payload['code'] ?? null;
         $severity = $event->payload['severity'] ?? null;
         $status = static::enhancedStatus($event->payload['status'] ?? null);
+        $noMail = ($event->payload['no_mail'] ?? false) === true;
         $migrated = Stubs::ran('1.1');
 
         $failedNow = CampaignMessage::query()
@@ -241,12 +242,11 @@ class ApplyFeedbackAction
                 'failure_severity' => is_string($severity) ? mb_substr($severity, 0, 32) : null,
                 'failure_reason' => $failure->value,
                 'failure_code' => is_int($code) && $code >= 0 && $code <= 65535 ? $code : null,
-                ...$migrated ? ['failure_status' => $status] : [],
+                ...$migrated ? ['failure_status' => $status, 'failure_no_mail' => $noMail ?: null] : [],
                 'updated_at' => now(),
             ]) > 0;
 
         if ($migrated) {
-            $noMail = ($event->payload['no_mail'] ?? false) === true;
             $this->failedAddress($message, $failure, $status, $noMail, $at);
             $this->failedDomain($message, $failure, $noMail, $at);
         }
@@ -310,11 +310,15 @@ class ApplyFeedbackAction
                 ->update(['proven_at' => $at, 'proven_by' => $by->value]);
         }
 
-        if ($address->domain === null) {
+        // The email's own, which a row from before the 1.1 migration doesn't
+        // hold until a check reads it.
+        $name = Address::parse((string) $message->email)->storedDomain();
+
+        if ($name === null) {
             return;
         }
 
-        $domain = Domain::query()->toBase()->where('domain', $address->domain)->first(['id', 'state', 'dead_at']);
+        $domain = Domain::query()->toBase()->where('domain', $name)->first(['id', 'state', 'dead_at']);
         $deadAt = $domain === null ? null : (string) $domain->dead_at;
 
         // Read first, as almost every domain takes mail, and gmail.com's row

@@ -85,9 +85,11 @@ return new class extends Migration
             $table->unique(['driver', 'domain']);
         });
 
-        // The enhanced status code of a final failure (5.1.1).
+        // The enhanced status code of a final failure (5.1.1), and whether
+        // it said the recipient's domain takes no mail at all.
         Schema::table('campaign_messages', function (Blueprint $table): void {
             $table->string('failure_status', 16)->nullable();
+            $table->boolean('failure_no_mail')->nullable();
         });
 
         Schema::table('campaign_subscribers', function (Blueprint $table) use ($binary): void {

@@ -300,23 +300,24 @@ class SendMessageJob implements ShouldQueue
         $now = now();
         // A hard bounce is the one a send can tell; anything else a driver
         // names (a soft bounce, a deferral) would mean a later retry, which
-        // a refusal for good has none of. A refusal saying the domain takes
-        // no mail says nothing about the sender, so it is no rejection.
+        // a refusal for good has none of.
         $bounce = $failed->deliveryFailure === DeliveryFailure::HardBounce ? DeliveryFailure::HardBounce : null;
-        $domainsOwn = $bounce === null && $failed->noMail;
 
         $this->finish(MessageStatus::Failed, [
             'failed_at' => $now,
-            'failure_reason' => $bounce->value ?? ($domainsOwn ? DeliveryFailure::Other->value : SendFailure::Rejected->value),
+            'failure_reason' => $bounce->value ?? SendFailure::Rejected->value,
             'failure_code' => static::failureCode($failed->status),
             ...($bounce === null ? [] : ['sent_at' => $now]),
-            ...(Stubs::ran('1.1') ? ['failure_status' => ApplyFeedbackAction::enhancedStatus($failed->enhancedStatus)] : []),
+            ...(Stubs::ran('1.1') ? ['failure_status' => ApplyFeedbackAction::enhancedStatus($failed->enhancedStatus), 'failure_no_mail' => $failed->noMail ?: null] : []),
         ]);
 
         // A bounce, or a refusal saying the domain takes no mail, acts as
         // the service's own report would: one about the domain finds the
-        // message failed already, so it changes nothing else. Reported, not
-        // thrown: the email has failed all the same.
+        // message failed already, so it changes only the domain. The latter
+        // still counts toward the refusals that pause a campaign, as any
+        // refusal does: a relay that answers so for every recipient is
+        // refusing the campaign. Reported, not thrown: the email has failed
+        // all the same.
         if ($bounce !== null || $failed->noMail) {
             rescue(fn () => $record->execute(new Feedback(
                 providerEventId: (string) Str::uuid(),
@@ -334,10 +335,6 @@ class SendMessageJob implements ShouldQueue
         if ($bounce !== null) {
             $stopLoss->execute(new AppliedFeedback($message->campaign_id, failed: $bounce));
 
-            return;
-        }
-
-        if ($domainsOwn) {
             return;
         }
 

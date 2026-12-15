@@ -440,7 +440,7 @@ it('fails an email refused for a mailbox that doesn\'t exist as a hard bounce: s
         ->and($campaign->fresh()->status)->toBe(CampaignStatus::Sending);
 })->with('databases');
 
-it('keeps a refusal\'s enhanced code, and takes one saying the domain takes no mail as news about the domain, never a rejection', function (string $driver): void {
+it('keeps a refusal\'s enhanced code, and takes one saying the domain takes no mail as news about the domain too', function (string $driver): void {
     useDatabase($driver);
     $campaign = sendingCampaign(['a@quiet.io', 'b@quiet.io']);
     Domain::factory()->create(['domain' => 'quiet.io', 'state' => DomainState::Mail, 'checked_at' => now()->subDays(3), 'check_after' => now()->addDays(20)]);
@@ -458,8 +458,10 @@ it('keeps a refusal\'s enhanced code, and takes one saying the domain takes no m
 
     expect($refused)
         ->status->toBe(MessageStatus::Failed)
-        ->failure_reason->toBe('other')
+        // Still a refusal the pause counts: a relay may answer so for everyone.
+        ->failure_reason->toBe('rejected')
         ->failure_status->toBe('5.4.4')
+        ->failure_no_mail->toBeTrue()
         ->sent_at->toBeNull()
         ->and($refused->events()->sole()->payload)->toMatchArray(['failure' => 'other', 'status' => '5.4.4', 'no_mail' => true])
         ->and($refused->subscriber)->blocked_at->toBeNull()->failed_at->toBeNull()

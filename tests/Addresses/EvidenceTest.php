@@ -3,17 +3,24 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Queue;
 use Mozex\Campaigns\Actions\ChangeEmailAction;
 use Mozex\Campaigns\Actions\CheckAddressesAction;
 use Mozex\Campaigns\Actions\ForgetSubscriberAction;
+use Mozex\Campaigns\Actions\RecordFeedbackAction;
+use Mozex\Campaigns\Addresses\AddressScope;
 use Mozex\Campaigns\Addresses\Verdicts;
 use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\DeliveryFailure;
 use Mozex\Campaigns\Enums\DomainState;
+use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\MessageStatus;
+use Mozex\Campaigns\Jobs\ProcessFeedbackJob;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\Domain;
+use Mozex\Campaigns\Models\ProviderEvent;
 use Mozex\Campaigns\Models\Subscriber;
+use Mozex\Campaigns\Sending\Feedback;
 use Mozex\Campaigns\Support\ConsentContext;
 
 beforeEach(function (): void {
@@ -74,7 +81,7 @@ it('fills what an address\'s past mail proved, the same in a dry run, and never 
     mailedTo($lee, ['status' => MessageStatus::Failed, 'delivered_at' => null, 'failed_at' => now()->subMonth(), 'failure_reason' => DeliveryFailure::SoftBounce->value, 'failure_status' => '4.2.2']);
     // The domain's own failure, and the sender's: neither is the mailbox's.
     $ann = unreadSubscriber('ann@company.io');
-    mailedTo($ann, ['status' => MessageStatus::Failed, 'delivered_at' => null, 'failed_at' => now()->subMonth(), 'failure_reason' => DeliveryFailure::HardBounce->value, 'failure_status' => '5.1.10']);
+    mailedTo($ann, ['status' => MessageStatus::Failed, 'delivered_at' => null, 'failed_at' => now()->subMonth(), 'failure_reason' => DeliveryFailure::HardBounce->value, 'failure_status' => '5.1.10', 'failure_no_mail' => true]);
     mailedTo($ann, ['status' => MessageStatus::Failed, 'delivered_at' => null, 'failed_at' => now()->subWeek(), 'failure_reason' => DeliveryFailure::SenderBlocked->value]);
 
     $dry = app(CheckAddressesAction::class)->execute(write: false);
@@ -200,4 +207,63 @@ it('judges an address proven only while its provider keeps a mailbox nobody sign
 
     expect(verdictsByEmail()['mia@company.io'])->toBe('proven')
         ->and(Verdicts::where(Subscriber::query(), AddressVerdict::Proven)->count())->toBe(2);
+});
+
+it('fills nothing from an open after the email failed or from a failure the domain caused, and keeps a failure\'s code', function (string $driver): void {
+    useDatabase($driver);
+    resolveDomains(['company.io' => 'mx.company.io'], ['mx.company.io' => '93.184.216.34']);
+    $copy = unreadSubscriber('copy@company.io');
+    // Its copy opened in the provider's logs after it bounced.
+    mailedTo($copy, ['status' => MessageStatus::Failed, 'delivered_at' => null, 'failed_at' => now()->subWeek(), 'opened_at' => now()->subDay(), 'clicked_at' => now()->subDay(), 'failure_reason' => DeliveryFailure::SoftBounce->value, 'failure_status' => '5.2.2']);
+    $noMx = unreadSubscriber('nomx@company.io');
+    mailedTo($noMx, ['status' => MessageStatus::Failed, 'delivered_at' => null, 'failed_at' => now()->subWeek(), 'failure_reason' => DeliveryFailure::SoftBounce->value, 'failure_no_mail' => true]);
+
+    app(CheckAddressesAction::class)->execute(write: true);
+
+    expect($copy->refresh())->proven_at->toBeNull()->failure_status->toBe('5.2.2')
+        ->and($copy->failed_at?->toIso8601String())->toBe(now()->subWeek()->toIso8601String())
+        ->and($noMx->refresh())->failed_at->toBeNull()
+        ->and(verdictsByEmail())->toBe(['copy@company.io' => 'risky', 'nomx@company.io' => 'unknown']);
+})->with('databases');
+
+it('finds the same in a dry run as in the run when proof sits on a row a query moved, or comes only from its mail', function (string $driver): void {
+    useDatabase($driver);
+    $doubtful = ['state' => DomainState::DeadOnce, 'dead_at' => now()->subDays(2), 'checked_at' => now()->subDays(2), 'check_after' => now()->subHour()];
+    Domain::factory()->create(['domain' => 'x.io', ...$doubtful]);
+    Domain::factory()->create(['domain' => 'acme-mail.io', 'state' => DomainState::Mail]);
+    Domain::factory()->create(['domain' => 'acme-mial.io', ...$doubtful]);
+    resolveDomains(['x.io' => [], 'y.io' => 'mx.y.io', 'acme-mail.io' => 'mx.y.io', 'acme-mial.io' => []], ['x.io' => [], 'acme-mial.io' => [], 'mx.y.io' => '93.184.216.34']);
+
+    // Proven on x.io, then moved to y.io by a query: its proof is about x.io's address.
+    $moved = Subscriber::factory()->create(['email' => 'a@x.io']);
+    $moved->forceFill(['address_state' => 'pass', 'address_checked_at' => now()->subDays(3), 'proven_at' => now()->subDays(5)])->save();
+    app(CheckAddressesAction::class)->execute(write: true, scope: AddressScope::subscriber($moved->id));
+    Subscriber::query()->whereKey($moved->id)->toBase()->update(['email' => 'b@y.io']);
+    Subscriber::factory()->create(['email' => 'c@x.io']);
+    // Proven only by mail the run reads: no typo target until it is written.
+    foreach (range(1, 5) as $n) {
+        mailedTo(unreadSubscriber("p{$n}@acme-mail.io"), ['delivered_at' => now()->subWeek()]);
+    }
+    unreadSubscriber('sam@acme-mial.io');
+    Domain::query()->where('domain', 'x.io')->update($doubtful);
+
+    $dry = app(CheckAddressesAction::class)->execute(write: false);
+    $real = app(CheckAddressesAction::class)->execute(write: true);
+
+    expect($dry)->toEqual($real)
+        ->and(Domain::query()->where('domain', 'x.io')->value('state'))->toBe(DomainState::Dead)
+        ->and($moved->refresh()->proven_at)->toBeNull();
+})->with('databases');
+
+it('looks a dead domain up again when mail reaches an address on it that no check has read', function (): void {
+    $dead = Domain::factory()->dead()->create(['domain' => 'back.io', 'dead_at' => now()->subDays(2)]);
+    $subscriber = unreadSubscriber('sam@back.io');
+    $message = mailedTo($subscriber, ['status' => MessageStatus::Sent, 'delivered_at' => null, 'sent_at' => now()->subHour()]);
+    Queue::fake([ProcessFeedbackJob::class]);
+
+    app(RecordFeedbackAction::class)->execute(new Feedback(providerEventId: 'delivered', type: FeedbackType::Delivered, occurredAt: now()->subMinute(), messageUuid: $message->uuid), 'fake');
+    app()->call([new ProcessFeedbackJob(ProviderEvent::query()->sole()->id), 'handle']);
+
+    expect($dead->fresh()?->state)->toBe(DomainState::Unknown)
+        ->and($subscriber->refresh()->proven_by)->toBe('delivered');
 });

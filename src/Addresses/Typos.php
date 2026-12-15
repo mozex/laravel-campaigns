@@ -46,6 +46,16 @@ class Typos
     }
 
     /**
+     * Reads the app's own targets now, so a run that writes and one that
+     * doesn't both suggest from the table as it was before either wrote.
+     */
+    public function prepare(): void
+    {
+        $this->proven = null;
+        $this->proven();
+    }
+
+    /**
      * The app's commonest domains among addresses mail ever reached that
      * take mail and are neither throwaway nor parked, each on at least as
      * many proven addresses as a domain must be to be named anywhere

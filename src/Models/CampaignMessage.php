@@ -49,6 +49,7 @@ use Mozex\Campaigns\Enums\MessageStatus;
  * @property ?string $failure_reason
  * @property ?int $failure_code
  * @property ?string $failure_status
+ * @property ?bool $failure_no_mail
  * @property ?Carbon $created_at
  * @property ?Carbon $updated_at
  */
@@ -108,6 +109,7 @@ class CampaignMessage extends Model
         'failure_reason',
         'failure_code',
         'failure_status',
+        'failure_no_mail',
     ];
 
     protected $hidden = [
@@ -122,7 +124,7 @@ class CampaignMessage extends Model
     }
 
     /**
-     * @return array{list_ids: 'array', position: 'integer', status: class-string<MessageStatus>, opens_tracked: 'boolean', reads_back: 'boolean', claimed_at: 'datetime', sending_at: 'datetime', sent_at: 'datetime', delivered_at: 'datetime', opened_at: 'datetime', clicked_at: 'datetime', reading_unknown_at: 'datetime', unsubscribed_at: 'datetime', complained_at: 'datetime', failed_at: 'datetime', failure_code: 'integer'}
+     * @return array{list_ids: 'array', position: 'integer', status: class-string<MessageStatus>, opens_tracked: 'boolean', reads_back: 'boolean', claimed_at: 'datetime', sending_at: 'datetime', sent_at: 'datetime', delivered_at: 'datetime', opened_at: 'datetime', clicked_at: 'datetime', reading_unknown_at: 'datetime', unsubscribed_at: 'datetime', complained_at: 'datetime', failed_at: 'datetime', failure_code: 'integer', failure_no_mail: 'boolean'}
      */
     protected function casts(): array
     {
@@ -143,6 +145,7 @@ class CampaignMessage extends Model
             'complained_at' => 'datetime',
             'failed_at' => 'datetime',
             'failure_code' => 'integer',
+            'failure_no_mail' => 'boolean',
         ];
     }
 

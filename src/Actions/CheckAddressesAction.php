@@ -99,6 +99,14 @@ class CheckAddressesAction
      */
     protected array $provenOn = [];
 
+    /**
+     * The rows this run clears of proof another address left, whose stored
+     * proof says nothing about the domain they are read on.
+     *
+     * @var list<int>
+     */
+    protected array $cleared = [];
+
     public function __construct(
         protected AddressRules $rules,
         protected DomainCheck $check,
@@ -144,7 +152,8 @@ class CheckAddressesAction
     {
         $result = new CheckResult;
         $lists = $scope->lists();
-        $this->through = $this->corrections = $this->provenOn = [];
+        $this->through = $this->corrections = $this->provenOn = $this->cleared = [];
+        $this->marks->prepare();
 
         foreach ($lists as $key) {
             $result->lists[$key] = ['people' => 0, 'undeliverable_before' => 0, 'undeliverable_after' => 0, 'unconfirmed' => 0];
@@ -231,13 +240,18 @@ class CheckAddressesAction
                         'address_checked_at' => now(),
                         ...$stale ? Subscriber::UNPROVEN : [],
                     ];
+                    $proof = static::later($stale ? null : $row->proven_at, $found['proven_at'] ?? null);
                     $after = Verdicts::ofAddress((object) [
                         ...$values,
-                        'proven_at' => static::later($stale ? null : $row->proven_at, $found['proven_at'] ?? null),
+                        'proven_at' => $proof,
                         'failed_at' => static::later($stale ? null : $row->failed_at, $found['failed_at'] ?? null),
                         'real_person_at' => $stale ? null : $row->real_person_at,
                     ], $tally->provider($domain));
-                    $this->proven($domain, $found['proven_at'] ?? null);
+                    $this->proven($domain, $proof);
+
+                    if ($stale && $row->proven_at !== null) {
+                        $this->cleared[] = (int) $row->id;
+                    }
 
                     $changes[] = [
                         'row' => $row,
@@ -291,7 +305,7 @@ class CheckAddressesAction
      * change left behind.
      *
      * @param  Collection<int, stdClass>  $rows
-     * @return array<int, array{proven_at?: string, proven_by?: string, failed_at?: string}>
+     * @return array<int, array{proven_at?: string, proven_by?: string, failed_at?: string, failure_status?: ?string}>
      */
     protected function mail(Collection $rows): array
     {
@@ -300,22 +314,19 @@ class CheckAddressesAction
         }
 
         $emails = $rows->mapWithKeys(fn (object $row): array => [(int) $row->id => (string) $row->email])->all();
-        $failures = array_map(fn (DeliveryFailure $failure): string => $failure->value, ApplyFeedbackAction::MAILBOX_FAILURES);
-        $places = fn (array $values): string => implode(', ', array_fill(0, count($values), '?'));
         $found = [];
 
-        // A person's opens and clicks only, as the feedback proves them; a
-        // failure saying the domain takes no mail is the domain's.
+        // A person's opens and clicks only, as the feedback proves them, and
+        // none on an email that had failed by then (someone reading its
+        // copy in the provider's logs).
         $latest = CampaignMessage::query()->toBase()
             ->whereIntegerInRaw('subscriber_id', array_keys($emails))
             ->whereNotNull('email')
             ->groupBy('subscriber_id', 'email')
             ->select(['subscriber_id', 'email'])
-            ->selectRaw('max(delivered_at) as delivered, max(opened_at) as opened, max(clicked_at) as clicked')
-            ->selectRaw(
-                'max(case when failure_reason in ('.$places($failures).') and (failure_status is null or failure_status not in ('.$places(Feedback::NO_MAIL_STATUSES).')) then failed_at end) as failed',
-                [...$failures, ...Feedback::NO_MAIL_STATUSES],
-            )
+            ->selectRaw('max(delivered_at) as delivered')
+            ->selectRaw('max(case when failed_at is null or opened_at < failed_at then opened_at end) as opened')
+            ->selectRaw('max(case when failed_at is null or clicked_at < failed_at then clicked_at end) as clicked')
             ->get();
 
         foreach ($latest as $messages) {
@@ -333,11 +344,24 @@ class CheckAddressesAction
                     $found[$id]['proven_by'] = $by->value;
                 }
             }
+        }
 
-            $failed = static::date($messages->failed);
+        // The latest failure about each mailbox with its code, one saying
+        // the domain takes no mail left to the domain.
+        $failed = CampaignMessage::query()->toBase()
+            ->whereIntegerInRaw('subscriber_id', array_keys($emails))
+            ->whereIn('failure_reason', array_map(fn (DeliveryFailure $failure): string => $failure->value, ApplyFeedbackAction::MAILBOX_FAILURES))
+            ->whereNotNull('failed_at')
+            ->where(fn (Builder $query): Builder => $query->whereNull('failure_no_mail')->orWhere('failure_no_mail', false))
+            ->get(['subscriber_id', 'email', 'failed_at', 'failure_status']);
 
-            if ($failed !== null) {
-                $found[$id]['failed_at'] = $failed;
+        foreach ($failed as $message) {
+            $id = (int) $message->subscriber_id;
+            $at = static::date($message->failed_at);
+
+            if (($emails[$id] ?? null) === $message->email && $at !== null && $at > ($found[$id]['failed_at'] ?? '')) {
+                $found[$id]['failed_at'] = $at;
+                $found[$id]['failure_status'] = $message->failure_status === null ? null : (string) $message->failure_status;
             }
         }
 
@@ -360,9 +384,9 @@ class CheckAddressesAction
     }
 
     /**
-     * Notes that mail reached an address on the domain then, which keeps
-     * it from being found dead while recent (DomainCheck::settle()): the
-     * run that writes nothing knows it only here.
+     * Notes that an address on the domain holds proof from then, which
+     * keeps it from being found dead while recent (DomainCheck::settle()):
+     * the run that writes nothing knows it only here.
      */
     protected function proven(?string $domain, ?string $at): void
     {
@@ -435,8 +459,8 @@ class CheckAddressesAction
      * Their updated_at stays, since nothing about the person changed.
      * Returns the changes written that made someone undeliverable.
      *
-     * @param  list<array{row: object, values: array<string, mixed>, stale: bool, mail: array{proven_at?: string, proven_by?: string, failed_at?: string}, left_out: bool, through: ?string}>  $block
-     * @return list<array{row: object, values: array<string, mixed>, stale: bool, mail: array{proven_at?: string, proven_by?: string, failed_at?: string}, left_out: bool, through: ?string}>
+     * @param  list<array{row: object, values: array<string, mixed>, stale: bool, mail: array{proven_at?: string, proven_by?: string, failed_at?: string, failure_status?: ?string}, left_out: bool, through: ?string}>  $block
+     * @return list<array{row: object, values: array<string, mixed>, stale: bool, mail: array{proven_at?: string, proven_by?: string, failed_at?: string, failure_status?: ?string}, left_out: bool, through: ?string}>
      */
     protected function writeAddresses(array $block): array
     {
@@ -469,7 +493,7 @@ class CheckAddressesAction
 
                 if (isset($mail['failed_at'])) {
                     $query()->where(fn (Builder $query): Builder => $query->whereNull('failed_at')->orWhere('failed_at', '<', $mail['failed_at']))
-                        ->update(['failed_at' => $mail['failed_at']]);
+                        ->update(['failed_at' => $mail['failed_at'], 'failure_status' => $mail['failure_status'] ?? null]);
                 }
 
                 if ($change['left_out']) {
@@ -591,8 +615,9 @@ class CheckAddressesAction
 
     /**
      * The domains among these that mail reached an address on within
-     * DomainCheck::PROVEN_DAYS, as the database says and as this run's
-     * read of the messages found.
+     * DomainCheck::PROVEN_DAYS: as each address this run read will hold it,
+     * and as the database says for the rest, never by proof this run
+     * clears, so a run that writes nothing finds the same.
      *
      * @param  list<string>  $domains
      * @return array<string, true>
@@ -610,7 +635,10 @@ class CheckAddressesAction
 
         $ask = array_values(array_filter($domains, fn (string $domain): bool => ! isset($proven[$domain])));
 
-        foreach ($ask === [] ? [] : Subscriber::query()->toBase()->whereIn('domain', $ask)->where('proven_at', '>=', $since)->distinct()->pluck('domain') as $domain) {
+        $query = Subscriber::query()->toBase()->whereIn('domain', $ask)->where('proven_at', '>=', $since)
+            ->when($this->cleared !== [], fn (Builder $query): Builder => $query->whereNotIn('id', $this->cleared));
+
+        foreach ($ask === [] ? [] : $query->distinct()->pluck('domain') as $domain) {
             $proven[(string) $domain] = true;
         }
 

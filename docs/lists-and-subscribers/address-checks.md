@@ -54,7 +54,7 @@ A verdict changes nothing about who a campaign mails. It's there for you and you
 | `gmail_name` | undeliverable | a Gmail name Google gives nobody: it needs 6 to 30 letters and digits, dots not counted |
 | `dead` | undeliverable | two lookups agreed that the domain takes no mail |
 | `reserved` | undeliverable | a domain kept for tests and examples, such as `example.com` |
-| `dead_once` | risky | one lookup said the domain takes no mail, and a second hasn't agreed yet |
+| `dead_once` | risky | a lookup or a bounce said the domain takes no mail, and a second lookup hasn't agreed yet |
 | `a_only` | risky | the domain names no mail server, only an address mail may be tried at |
 | `private_mx` | risky | its mail servers have private addresses only |
 | `throwaway` | risky | it hands out disposable addresses, by the [list](https://github.com/disposable-email-domains/disposable-email-domains) the package keeps up to date or by the mail server it shares with domains on it |
