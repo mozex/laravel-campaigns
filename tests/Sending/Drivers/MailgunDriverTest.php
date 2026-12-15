@@ -442,11 +442,15 @@ describe('reading Mailgun\'s logs and suppressions', function (): void {
 
         iterator_to_array($provider->deliveriesBetween('mg.example.com', now()->subDay(), now(), 'reader@example.org'), false);
 
-        expect(array_map(fn (Delivery $delivery): array => [$delivery->recipient, $delivery->delivered, $delivery->final, $delivery->failure, $delivery->enhancedStatus, $delivery->noMail], $read))->toBe([
-            ['Reader@Example.org', true, true, null, null, false],
-            ['gone@example.org', false, true, DeliveryFailure::HardBounce, '5.1.1', false],
-            ['nomx@example.org', false, true, DeliveryFailure::HardBounce, null, true],
-            ['later@example.org', false, false, DeliveryFailure::Deferred, null, false],
+        expect(array_map(fn (Delivery $delivery): array => [$delivery->recipient, $delivery->delivered, $delivery->final, $delivery->failure, $delivery->enhancedStatus, $delivery->noMail, $delivery->ignored], $read))->toBe([
+            ['Reader@Example.org', true, true, null, null, false, false],
+            ['gone@example.org', false, true, DeliveryFailure::HardBounce, '5.1.1', false, false],
+            ['nomx@example.org', false, true, DeliveryFailure::HardBounce, null, true, false],
+            ['later@example.org', false, false, DeliveryFailure::Deferred, null, false, false],
+            // Given, so a long read of them reaches the caller's time limit.
+            ['staging@example.org', true, true, null, null, false, true],
+            ['campaign@example.org', true, true, null, null, false, true],
+            ['test@example.org', true, true, null, null, false, true],
         ])
             ->and($posted[0]['events'])->toBe(['delivered', 'failed'])
             ->and($posted[0]['start'])->toBe(now()->subDays(5)->addMinute()->utc()->toRfc2822String())
@@ -547,6 +551,8 @@ describe('reading Mailgun\'s logs and suppressions', function (): void {
         iterator_to_array(app(MailgunDriver::class)->suppressions('example.com'));
         iterator_to_array(app(MailgunDriver::class)->eventsBetween('example.com', now()->subHour(), now()));
         iterator_to_array(app(MailgunDriver::class)->eventsBetween('other.example.org', now()->subHour(), now()));
+        // An evidence domain is named as Mailgun knows it, the marketing domain too.
+        iterator_to_array(app(MailgunDriver::class)->deliveriesBetween('example.com', now()->subHour(), now()));
 
         $domain = fn (ClientRequest $request): mixed => data_get($request->data(), 'filter.AND.0.values.0.value');
 
@@ -554,7 +560,10 @@ describe('reading Mailgun\'s logs and suppressions', function (): void {
         Http::assertSent(fn (ClientRequest $request): bool => $request->url() === 'https://api.eu.mailgun.net/v3/mg.example.com/unsubscribes?limit=1000');
         Http::assertSent(fn (ClientRequest $request): bool => $domain($request) === 'mg.example.com');
         Http::assertSent(fn (ClientRequest $request): bool => $domain($request) === 'other.example.org');
-        Http::assertNotSent(fn (ClientRequest $request): bool => str_contains($request->url(), '/v3/example.com/') || $domain($request) === 'example.com');
+        $deliveries = fn (ClientRequest $request): bool => data_get($request->data(), 'events') === ['delivered', 'failed'];
+
+        Http::assertNotSent(fn (ClientRequest $request): bool => str_contains($request->url(), '/v3/example.com/') || ($domain($request) === 'example.com' && ! $deliveries($request)));
+        Http::assertSent(fn (ClientRequest $request): bool => $deliveries($request) && $domain($request) === 'example.com');
     });
 
     it('reads from the region the config names, else the campaigns mailer\'s, else Laravel\'s Mailgun service\'s, else the US', function (array $config, string $host): void {

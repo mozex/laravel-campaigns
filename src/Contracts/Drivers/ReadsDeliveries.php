@@ -23,7 +23,9 @@ interface ReadsDeliveries
      * The deliveries and failures the service logged for a sending domain
      * in a period, oldest first, read a page at a time; with a recipient,
      * only that address's (matched as the service matches it, which the
-     * caller checks again).
+     * caller checks again). Mail the read leaves out comes as an ignored
+     * Delivery rather than not at all, so a long read of it still reaches
+     * the caller's time limit.
      *
      * @return iterable<Delivery>
      *

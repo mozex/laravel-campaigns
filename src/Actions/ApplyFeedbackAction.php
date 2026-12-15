@@ -334,6 +334,19 @@ class ApplyFeedbackAction
     }
 
     /**
+     * Whether mail reaching the domain then undoes its death: it was found
+     * dead, or dead once, before then.
+     *
+     * @param  object{id: int|string, state: string, dead_at: ?string}  $domain  a plain row
+     */
+    public static function reopens(object $domain, CarbonInterface $at): bool
+    {
+        $deadAt = (string) $domain->dead_at;
+
+        return in_array($domain->state, static::DEAD_STATES, true) && $deadAt !== '' && $deadAt < $at->format('Y-m-d H:i:s');
+    }
+
+    /**
      * A domain found to take no mail (dead, or dead once) that mail reached
      * after it was found so is unknown again, and due, so it is looked up
      * before anyone on it is left out: written only while the row is as
@@ -343,9 +356,7 @@ class ApplyFeedbackAction
      */
     public static function reopen(object $domain, CarbonInterface $at): bool
     {
-        $deadAt = (string) $domain->dead_at;
-
-        if (! in_array($domain->state, static::DEAD_STATES, true) || $deadAt === '' || $deadAt >= $at->format('Y-m-d H:i:s')) {
+        if (! static::reopens($domain, $at)) {
             return false;
         }
 

@@ -131,20 +131,23 @@ class AddressChecks
             return $exception->getMessage();
         }
 
-        $reads = DriverManager::ability($driver, ReadsDeliveries::class) !== null;
+        // Every configured driver that reads them, as the command reads
+        // them: the active one may send while another still reads.
+        $readers = app(ReadDeliveriesAction::class)->readers();
         $missing = DriverManager::missingSetup($driver, ReadsDeliveries::class);
 
         if ($domains === []) {
-            return $reads || $missing !== null
+            return $readers !== [] || $missing !== null
                 ? 'Only campaign mail proves addresses: campaigns.addresses.evidence_domains (CAMPAIGNS_EVIDENCE_DOMAINS) names none of the domains the app\'s other mail goes out through. With them, campaigns:read-deliveries proves every address a sign-in link or receipt reached, so fewer people read as unknown.'.Docs::see(Docs::EXTRAS)
                 : null;
         }
 
-        if ($reads) {
-            $started = DeliveryRead::query()->where('driver', $name)->whereIn('domain', $domains)->count();
+        if ($readers !== []) {
+            $started = DeliveryRead::query()->whereIn('driver', array_keys($readers))->whereIn('domain', $domains)->count();
+            $waiting = count($readers) * count($domains) - $started;
 
-            return $started < count($domains)
-                ? 'The daily deliveries read waits for a first run by a person on the server for '.(count($domains) - $started).' of the evidence domains: php artisan campaigns:read-deliveries, a dry run, then again with --force once its numbers look right. It proves the addresses the app\'s other mail reached.'.Docs::see(Docs::ADDRESSES)
+            return $waiting > 0
+                ? 'The daily deliveries read waits for a first run by a person on the server for '.$waiting.' of the evidence domains: php artisan campaigns:read-deliveries, a dry run, then again with --force once its numbers look right. It proves the addresses the app\'s other mail reached.'.Docs::see(Docs::ADDRESSES)
                 : null;
         }
 

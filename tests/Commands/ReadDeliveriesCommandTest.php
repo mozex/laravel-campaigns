@@ -13,6 +13,7 @@ use Mozex\Campaigns\Models\DeliveryRead;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Sending\Delivery;
+use Mozex\Campaigns\Sending\Drivers\DriverManager;
 use Mozex\Campaigns\Tests\Fixtures\Member;
 
 beforeEach(function (): void {
@@ -56,6 +57,16 @@ function deliveriesCount(string $output, string $row): int
     preg_match('/\|\s*'.preg_quote($row, '/').'\s*\|\s*(\d+)\s*\|/', $output, $match);
 
     return (int) ($match[1] ?? -1);
+}
+
+/**
+ * A row's counts summed over every domain's table.
+ */
+function deliveriesSum(string $output, string $row): int
+{
+    preg_match_all('/\|\s*'.preg_quote($row, '/').'\s*\|\s*(\d+)\s*\|/', $output, $matches);
+
+    return array_sum(array_map('intval', $matches[1]));
 }
 
 function listed(string $email, array $attributes = []): Subscriber
@@ -188,6 +199,31 @@ describe('proof from the app\'s other mail', function (): void {
     });
 });
 
+it('takes a delivery after a bounce the same day, read in one batch or under another domain', function (string $driver): void {
+    useDatabase($driver);
+    config()->set('campaigns.addresses.evidence_domains', ['mg.example.com', 'mail.example.com']);
+    $sameBatch = listed('same@example.org', ['proven_at' => now()->subHours(4), 'proven_by' => 'delivered']);
+    $later = listed('later@example.org', ['proven_at' => now()->subHours(4), 'proven_by' => 'delivered']);
+
+    fakeDriver()->deliver('mg.example.com',
+        // Proven today already: alone, these deliveries are no news.
+        bouncedAt('same@example.org', 3),
+        deliveredTo('same@example.org', 2.9),
+        deliveredTo('later@example.org', 2.8),
+    );
+    // Read next: an earlier bounce makes that delivery news.
+    fakeDriver()->deliver('mail.example.com', bouncedAt('later@example.org', 3.5));
+
+    $dry = readDeliveries();
+    readDeliveries(['--force' => true]);
+
+    expect($sameBatch->fresh()?->proven_at?->toIso8601String())->toBe(now()->subMinutes(174)->toIso8601String())
+        ->and($sameBatch->fresh()?->failed_at?->toIso8601String())->toBe(now()->subHours(3)->toIso8601String())
+        ->and($later->fresh()?->proven_at?->toIso8601String())->toBe(now()->subMinutes(168)->toIso8601String())
+        ->and($later->fresh()?->failed_at?->toIso8601String())->toBe(now()->subMinutes(210)->toIso8601String())
+        ->and(deliveriesSum($dry, 'Proof moved later'))->toBe(2);
+})->with('databases');
+
 describe('running it', function (): void {
     it('counts in a dry run what the run writes, writing nothing', function (): void {
         listed('a@example.org');
@@ -218,6 +254,51 @@ describe('running it', function (): void {
             ->toBe(array_map(fn (string $row): int => deliveriesCount($run, $row), $rows))
             ->and(deliveriesCount($run, 'Proven for the first time'))->toBe(2)
             ->and(deliveriesCount($run, 'Proof moved later'))->toBe(1);
+    });
+
+    it('counts the dead domains mail reached alike in a dry run and the run, each once', function (): void {
+        listed('someone@revived.example');
+        listed('another@revived.example');
+        listed('someone@older.example');
+        Domain::query()->create(['domain' => 'revived.example', 'state' => DomainState::Dead, 'dead_at' => now()->subDays(2), 'checked_at' => now()->subDay()]);
+        Domain::query()->create(['domain' => 'older.example', 'state' => DomainState::DeadOnce, 'dead_at' => now()->subHours(5), 'checked_at' => now()->subHours(5)]);
+        config()->set('campaigns.addresses.evidence_domains', ['mg.example.com', 'mail.example.com']);
+
+        $filler = array_map(fn (int $i): Delivery => deliveredTo("filler-{$i}@example.org", 9), range(1, 499));
+
+        fakeDriver()->deliver('mg.example.com', deliveredTo('someone@revived.example', 10), ...$filler, ...[deliveredTo('another@revived.example', 8), deliveredTo('someone@older.example', 10)]);
+        fakeDriver()->deliver('mail.example.com', deliveredTo('someone@revived.example', 7));
+
+        $dry = readDeliveries();
+        $run = readDeliveries(['--force' => true]);
+        expect(deliveriesSum($dry, 'Domains found dead that mail reached'))->toBe(1)
+            ->and(deliveriesSum($run, 'Domains found dead that mail reached'))->toBe(1)
+            ->and(Domain::query()->where('domain', 'older.example')->value('state'))->toBe(DomainState::DeadOnce);
+    });
+
+    it('moves on through mail it leaves out, and bookmarks each batch it handled', function (): void {
+        $reader = listed('reader@example.org');
+        $ignored = array_map(fn (int $i): Delivery => new Delivery("campaign-{$i}@example.org", true, now()->subHours(20), ignored: true), range(1, 500));
+
+        fakeDriver()->deliver('mg.example.com', ...$ignored, ...[deliveredTo('reader@example.org', 10), new Delivery('reader@example.org', true, now()->subHours(5), ignored: true)]);
+
+        $output = readDeliveries(['--force' => true]);
+
+        expect(deliveriesCount($output, 'Left out: test mode, or campaign and test emails'))->toBe(501)
+            ->and(deliveriesCount($output, 'Deliveries'))->toBe(1)
+            ->and($reader->fresh()?->proven_at?->toIso8601String())->toBe(now()->subHours(10)->toIso8601String());
+    });
+
+    it('reads the drivers it can build when another can\'t be built', function (): void {
+        Exceptions::fake();
+        app(DriverManager::class)->extend('broken', fn (): never => throw new RuntimeException('the creator broke'));
+        $reader = listed('reader@example.org');
+        fakeDriver()->deliver('mg.example.com', deliveredTo('reader@example.org', 10));
+
+        expect(Artisan::call('campaigns:read-deliveries', ['--force' => true]))->toBe(0)
+            ->and($reader->fresh()?->proven_by)->toBe('app_mail');
+
+        Exceptions::assertReported(fn (RuntimeException $exception): bool => $exception->getMessage() === 'the creator broke');
     });
 
     it('reads one subscriber with --id, making and moving no bookmark', function (): void {

@@ -463,7 +463,7 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsD
      */
     public function deliveriesBetween(string $domain, CarbonInterface $from, CarbonInterface $to, #[SensitiveParameter] ?string $recipient = null): iterable
     {
-        $domain = $this->mailgunDomain($domain);
+        // As given: an evidence domain is named as Mailgun knows it.
         $filter = [['attribute' => 'domain', 'comparator' => '=', 'values' => [['label' => $domain, 'value' => $domain]]]];
 
         if ($recipient !== null) {
@@ -1287,9 +1287,9 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsD
 
     /**
      * A Logs API item of the app's other mail as a delivery or a failure:
-     * null for any other event, one without a recipient or time, one sent in
-     * test mode, and the package's own campaign and test emails, which their
-     * own events settle (a domain may send both).
+     * null for any other event and one without a recipient or time; ignored
+     * for one sent in test mode and the package's own campaign and test
+     * emails, which their own events settle (a domain may send both).
      *
      * @param  array<mixed>  $item
      */
@@ -1304,8 +1304,12 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsD
         $variables = is_string($variables) ? json_decode($variables, true) : $variables;
         $ours = is_array($variables) && (isset($variables[OutgoingMessage::MESSAGE_KEY]) || isset($variables[OutgoingMessage::TEST_KEY]));
 
-        if (! in_array($name, ['delivered', 'failed'], true) || $recipient === null || $occurredAt === null || ($flags['is-test-mode'] ?? false) === true || $ours) {
+        if (! in_array($name, ['delivered', 'failed'], true) || $recipient === null || $occurredAt === null) {
             return null;
+        }
+
+        if (($flags['is-test-mode'] ?? false) === true || $ours) {
+            return new Delivery($recipient, $name === 'delivered', $occurredAt, ignored: true);
         }
 
         if ($name === 'delivered') {

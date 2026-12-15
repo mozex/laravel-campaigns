@@ -23,6 +23,7 @@ use Mozex\Campaigns\Support\DatabaseErrors;
 use Mozex\Campaigns\Support\EmailAddress;
 use Mozex\Campaigns\Support\Engagement;
 use Mozex\Campaigns\Support\Rows;
+use Throwable;
 
 /**
  * Reads the app's other mail (sign-in links, receipts, password resets)
@@ -78,6 +79,21 @@ class ReadDeliveriesAction
      */
     protected array $written = [];
 
+    /**
+     * The latest delivery to each subscriber that proof at most once a day
+     * left unwritten, by id: written once a bounce makes it news.
+     *
+     * @var array<int, string>
+     */
+    protected array $skipped = [];
+
+    /**
+     * The domains this run reopened (or, dry, would have), by name.
+     *
+     * @var array<string, true>
+     */
+    protected array $reopened = [];
+
     public function __construct(
         protected DriverManager $drivers,
     ) {}
@@ -132,7 +148,18 @@ class ReadDeliveriesAction
         $readers = [];
 
         foreach ($this->drivers->names() as $name) {
-            $driver = $this->drivers->configured($name);
+            // One that can't be built leaves the others read: a setting it
+            // refuses is its own note elsewhere, anything else a bug.
+            try {
+                $driver = $this->drivers->configured($name);
+            } catch (CampaignsException) {
+                continue;
+            } catch (Throwable $exception) {
+                report($exception);
+
+                continue;
+            }
+
             $reader = $driver === null ? null : DriverManager::ability($driver, ReadsDeliveries::class);
 
             if ($reader !== null) {
@@ -156,7 +183,7 @@ class ReadDeliveriesAction
     public function execute(array $domains, array $readers, bool $scheduled, bool $dryRun, ?Subscriber $only = null): array
     {
         $this->deadline = microtime(true) + static::RUN_SECONDS;
-        $this->written = [];
+        $this->written = $this->skipped = $this->reopened = [];
         $results = [];
 
         foreach ($readers as $name => $reader) {
@@ -209,6 +236,12 @@ class ReadDeliveriesAction
                 $this->handle($batch, $read, $dryRun, $only);
                 $batch = [];
 
+                // Each batch handled is read for good: a run killed later
+                // starts after it.
+                if ($only === null && ! $dryRun && $read->reachedBatch !== null) {
+                    DatabaseErrors::scrubbed('the deliveries read\'s bookmark', fn () => $this->bookmark($name, $domain, $read->reachedBatch));
+                }
+
                 if (microtime(true) >= $this->deadline) {
                     $read->stoppedEarly = true;
 
@@ -255,6 +288,12 @@ class ReadDeliveriesAction
         $latest = [];
 
         foreach ($batch as $delivery) {
+            if ($delivery->ignored) {
+                $read->ignored++;
+
+                continue;
+            }
+
             $address = EmailAddress::normalize($delivery->recipient);
 
             if ($address === null) {
@@ -331,28 +370,43 @@ class ReadDeliveriesAction
             $proven = $this->written[$id]['proven_at'] ?? ($row->proven_at === null ? null : (string) $row->proven_at);
             $failed = $this->written[$id]['failed_at'] ?? ($row->failed_at === null ? null : (string) $row->failed_at);
 
-            if (isset($news['delivered'])) {
-                $at = $news['delivered']->format('Y-m-d H:i:s');
-                $failedSince = $proven !== null && $failed !== null && $failed >= $proven;
-
-                if (($proven === null || ($at > $proven && ($proven < $today || $failedSince)))
-                    && ($dryRun || $this->write($id, $email, 'proven_at', $at, ['proven_at' => $at, 'proven_by' => ProofSource::AppMail->value]))) {
-                    if (! isset($read->newlyProven[$id])) {
-                        $proven === null ? $read->newlyProven[$id] = true : $read->proofMoved[$id] = true;
-                    }
-
-                    $this->written[$id]['proven_at'] = $at;
-                }
-            }
-
+            // The bounce first: a delivery after it is news the same day.
             if (isset($news['failed'])) {
                 $at = $news['failed']->format('Y-m-d H:i:s');
 
                 if (($failed === null || $at > $failed)
                     && ($dryRun || $this->write($id, $email, 'failed_at', $at, ['failed_at' => $at, 'failure_status' => $news['status'] ?? null]))) {
                     $read->bounces[$id] = true;
-                    $this->written[$id]['failed_at'] = $at;
+                    $this->written[$id]['failed_at'] = $failed = $at;
                 }
+            }
+
+            // This batch's delivery, or an earlier one the day's proof left
+            // unwritten, whichever is later.
+            $delivered = isset($news['delivered']) ? $news['delivered']->format('Y-m-d H:i:s') : null;
+            $at = max($delivered ?? '', $this->skipped[$id] ?? '');
+
+            if ($at === '') {
+                continue;
+            }
+
+            $failedSince = $proven !== null && $failed !== null && $failed >= $proven;
+
+            if ($proven !== null && ($at <= $proven || ($proven >= $today && ! $failedSince))) {
+                if ($at > $proven) {
+                    $this->skipped[$id] = $at;
+                }
+
+                continue;
+            }
+
+            if ($dryRun || $this->write($id, $email, 'proven_at', $at, ['proven_at' => $at, 'proven_by' => ProofSource::AppMail->value])) {
+                if (! isset($read->newlyProven[$id])) {
+                    $proven === null ? $read->newlyProven[$id] = true : $read->proofMoved[$id] = true;
+                }
+
+                $this->written[$id]['proven_at'] = $at;
+                unset($this->skipped[$id]);
             }
         }
     }
@@ -402,10 +456,16 @@ class ReadDeliveriesAction
             ->get(['id', 'domain', 'state', 'dead_at']);
 
         foreach ($domains as $domain) {
-            $at = $reached[(string) $domain->domain] ?? null;
+            $name = (string) $domain->domain;
+            $at = $reached[$name] ?? null;
 
-            if ($at !== null && ($dryRun || ApplyFeedbackAction::reopen($domain, $at))) {
+            if ($at === null || isset($this->reopened[$name]) || ! ApplyFeedbackAction::reopens($domain, $at)) {
+                continue;
+            }
+
+            if ($dryRun || ApplyFeedbackAction::reopen($domain, $at)) {
                 $read->domainsReopened++;
+                $this->reopened[$name] = true;
             }
         }
     }

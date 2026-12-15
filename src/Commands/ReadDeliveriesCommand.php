@@ -9,7 +9,6 @@ use Illuminate\Database\DeadlockException;
 use Mozex\Campaigns\Actions\ReadDeliveriesAction;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Contracts\Drivers\ReadsDeliveries;
-use Mozex\Campaigns\DatabaseFailedException;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Sending\DeliveriesRead;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
@@ -109,7 +108,7 @@ class ReadDeliveriesCommand extends Command
         $failed = false;
 
         foreach ($results as $read) {
-            $failed = $this->print($read, $scheduled) || $failed;
+            $failed = $this->print($read) || $failed;
         }
 
         return $failed ? self::FAILURE : self::SUCCESS;
@@ -118,7 +117,7 @@ class ReadDeliveriesCommand extends Command
     /**
      * One driver's read of one domain; whether it failed.
      */
-    protected function print(DeliveriesRead $read, bool $scheduled): bool
+    protected function print(DeliveriesRead $read): bool
     {
         $this->newLine();
         $this->line("<info>{$read->domain}</info> through {$read->driver}");
@@ -139,6 +138,7 @@ class ReadDeliveriesCommand extends Command
             ['Deliveries', $read->delivered],
             ['Bounces that count against an address', $read->bounced],
             ['Other events', $read->other],
+            ['Left out: test mode, or campaign and test emails', $read->ignored],
             ['Addresses', count($read->addresses)],
             ['Addresses that can\'t be read', $read->unreadable],
             ['Subscribers among them', count($read->matched)],
@@ -156,8 +156,9 @@ class ReadDeliveriesCommand extends Command
             return false;
         }
 
-        // A run nobody watches reports it, and a database error always.
-        if ($read->exception !== null && ($scheduled || $read->exception instanceof DatabaseFailedException)) {
+        // To the error tracker too, whoever ran it: a refused key keeps
+        // failing every day until someone sees it.
+        if ($read->exception !== null) {
             report($read->exception);
         }
 

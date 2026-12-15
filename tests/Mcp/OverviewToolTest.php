@@ -546,12 +546,19 @@ it('says what the deliveries read would add, why it can\'t run, or that it waits
     app(DriverManager::class)->swap('fake', new FakeSendOnlyDriver);
     $cannot = $notes();
 
+    // Another driver still reads them while this one sends.
+    config()->set('campaigns.drivers.mailgun.api_key', 'key-reader');
+    $another = $notes();
+    config()->set('campaigns.drivers.mailgun.api_key', null);
+
     config()->set('campaigns.addresses.evidence_domains', []);
 
     expect($unset)->toBe(['Only campaign mail proves addresses: campaigns.addresses.evidence_domains (CAMPAIGNS_EVIDENCE_DOMAINS) names none of the domains the app\'s other mail goes out through. With them, campaigns:read-deliveries proves every address a sign-in link or receipt reached, so fewer people read as unknown. See '.Docs::url(Docs::EXTRAS).'.'])
         ->and($waiting)->toHaveCount(1)
         ->and($waiting[0])->toStartWith('The daily deliveries read waits for a first run by a person on the server for 2 of the evidence domains')
         ->and($started)->toBe([])
+        ->and($another)->toHaveCount(1)
+        ->and($another[0])->toStartWith('The daily deliveries read waits for a first run by a person on the server for 2 of the evidence domains')
         ->and($cannot)->toBe(['The campaigns driver "fake" can\'t read the app\'s other mail from its service\'s logs, so campaigns.addresses.evidence_domains proves no address. See '.Docs::url(Docs::EXTRAS).'.'])
         // A driver that could never read it: nothing to add.
         ->and($notes())->toBe([]);

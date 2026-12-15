@@ -42,6 +42,9 @@ class DeliveriesRead
 
     public int $other = 0;
 
+    /** Test-mode mail and the package's own emails, left out. */
+    public int $ignored = 0;
+
     public int $unreadable = 0;
 
     /** @var array<string, true> */
