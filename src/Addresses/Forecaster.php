@@ -52,7 +52,8 @@ class Forecaster
      * How often the campaign is played: often enough to land within about 3
      * points of the chance endless runs would give, 19 times in 20. Where a
      * large campaign's bounces would take longer to draw than a request
-     * should (DRAWS), fewer, down to LEAST_RUNS (7 points).
+     * should (DRAWS), fewer, down to LEAST_RUNS (7 points), or to what
+     * MOST_DRAWS leaves.
      */
     public const RUNS = 1000;
 
@@ -61,8 +62,10 @@ class Forecaster
     protected const DRAWS = 400_000;
 
     /**
-     * The bounces drawn at most, whatever the runs: so many are reached only
-     * by runs none of which pauses early, which a few of them show as well.
+     * The bounces drawn at most, whatever the runs, so a request ends. Only
+     * a list of hundreds of thousands under limits raised near what it
+     * brings gets there: it is played a few dozen times, and a chance near
+     * the middle is then good to about 20 points.
      */
     protected const MOST_DRAWS = 800_000;
 
