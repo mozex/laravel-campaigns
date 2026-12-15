@@ -177,7 +177,7 @@ class BlockByFilterAction
             throw CampaignsException::blockStarting();
         }
 
-        BlockBatchJob::dispatch($batch->id, false, $context)->afterCommit();
+        BlockBatchJob::dispatch($batch->id, false, $context->source)->afterCommit();
 
         // As it stands once queued, which a sync queue has already run.
         return $batch->refresh();

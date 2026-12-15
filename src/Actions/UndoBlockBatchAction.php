@@ -65,7 +65,7 @@ class UndoBlockBatchAction
         });
 
         if ($undone) {
-            BlockBatchJob::dispatch($batch->id, true, $context)->afterCommit();
+            BlockBatchJob::dispatch($batch->id, true, $context->source)->afterCommit();
         }
 
         $batch->refresh();

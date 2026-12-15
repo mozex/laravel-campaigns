@@ -298,7 +298,7 @@ it('answers every tool within its output schema, through a template\'s checks an
     $people = answered(BlockByFilterTool::class, $guest)['people'];
     $batch = answered(BlockByFilterTool::class, [...$guest, 'dry_run' => false, 'people' => $people])['batch'];
     answered(GetSubscriberTool::class, ['email' => 'guest@example.org']);
-    (new BlockBatchJob($batch['id'], true, new ConsentContext('agent')))->failed(new RuntimeException('Lost.'));
+    (new BlockBatchJob($batch['id'], true, 'agent'))->failed(new RuntimeException('Lost.'));
     answered(UndoBlockBatchTool::class, ['batch' => $batch['id']]);
     expect(answered(UndoBlockBatchTool::class, ['batch' => $batch['id'], 'dry_run' => false])['batch']['status'])->toBe('undone');
     app(SendConfirmationAction::class)->execute(Subscriber::findByEmail('guest@example.org')->subscriptions()->sole());

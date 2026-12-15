@@ -41,9 +41,10 @@ class BlockBatchJob implements ShouldQueue
     public int $timeout = 300;
 
     /**
-     * @param  ConsentContext  $context  who asked, for the consent records; it holds no token
+     * @param  string  $source  the consent records' source; who asked is read from the batch, so the payload a failed
+     *                          job leaves holds no name or address
      */
-    public function __construct(public int $batchId, public bool $undo, public ConsentContext $context)
+    public function __construct(public int $batchId, public bool $undo, public string $source)
     {
         $this->onConnection(config('campaigns.queue.connection'));
         $this->onQueue(config('campaigns.queue.name'));
@@ -66,20 +67,21 @@ class BlockBatchJob implements ShouldQueue
         }
 
         $until = microtime(true) + static::WORK_SECONDS;
+        $context = new ConsentContext($this->source, meta: ['by' => $this->undo ? $batch->undone_by : $batch->by]);
 
         try {
-            $more = $this->undo ? $undo->run($batch, $this->context, $until) : $block->run($batch, $this->context, $until);
+            $more = $this->undo ? $undo->run($batch, $context, $until) : $block->run($batch, $context, $until);
         } catch (DeadlockException) {
             // A freeze holds its recipients' rows until it commits, which
             // may take minutes: the chunk rolled back, so it waits its turn
             // as a job of its own rather than spending this one's tries.
-            static::dispatch($this->batchId, $this->undo, $this->context)->delay(static::LOCKED_DELAY);
+            static::dispatch($this->batchId, $this->undo, $this->source)->delay(static::LOCKED_DELAY);
 
             return;
         }
 
         if ($more) {
-            static::dispatch($this->batchId, $this->undo, $this->context);
+            static::dispatch($this->batchId, $this->undo, $this->source);
         }
     }
 

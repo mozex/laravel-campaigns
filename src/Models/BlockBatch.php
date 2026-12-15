@@ -140,9 +140,10 @@ class BlockBatch extends Model
 
         if (! array_is_list($value)) {
             ksort($value);
-        } elseif (! $ordered && array_filter($value, is_array(...)) === []) {
-            // A filter's values are a set, of text, numbers, true, false or null.
-            usort($value, fn (mixed $one, mixed $other): int => [gettype($one), $one] <=> [gettype($other), $other]);
+        } elseif (! $ordered) {
+            // A filter's values, dates and outcomes are sets. Compared as
+            // JSON, since "1" and "01" tie when compared as numbers.
+            usort($value, fn (mixed $one, mixed $other): int => strcmp((string) json_encode($one), (string) json_encode($other)));
         }
 
         return $value;

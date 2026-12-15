@@ -94,7 +94,7 @@ it('blocks nobody who joined after the approval', function (): void {
 
     Queue::assertPushed(BlockBatchJob::class, fn (BlockBatchJob $job): bool => $job->batchId === $batch->id && ! $job->undo);
 
-    app()->call([new BlockBatchJob($batch->id, false, bulkContext()), 'handle']);
+    app()->call([new BlockBatchJob($batch->id, false, 'agent'), 'handle']);
 
     expect($late->refresh()->blocked_at)->toBeNull()
         ->and($batch->refresh()->blocked)->toBe(1);
@@ -108,7 +108,7 @@ it('reads a saved audience as it was approved', function (): void {
     $batch = app(BlockByFilterAction::class)->execute(AddressScope::audience([], ['saved_audience' => 'traps']), 1, bulkContext());
     $saved->update(['filters' => ['locales' => ['yy']]]);
 
-    app()->call([new BlockBatchJob($batch->id, false, bulkContext()), 'handle']);
+    app()->call([new BlockBatchJob($batch->id, false, 'agent'), 'handle']);
 
     expect($trap->refresh()->blocked_reason)->toBe(BlockReason::Bulk)
         ->and($other->refresh()->blocked_at)->toBeNull();
@@ -183,7 +183,7 @@ it('notes why its job stopped, and queues a stopped undo again when asked', func
     Queue::fake([BlockBatchJob::class]);
 
     $this->travelTo(now());
-    $job = new BlockBatchJob($batch->id, false, bulkContext());
+    $job = new BlockBatchJob($batch->id, false, 'agent');
     app()->call([$job, 'handle']);
 
     expect($batch->refresh()->status())->toBe(BlockBatchStatus::Blocked);
@@ -255,6 +255,8 @@ it('carries on with the batch of the same people rather than starting a second o
 
     // The same values in another order are the same people.
     expect(BlockBatch::sameScope(['lists' => [], 'audience' => ['filters' => ['verdicts' => ['risky', 'unknown']]]], ['audience' => ['filters' => ['verdicts' => ['unknown', 'risky']]], 'lists' => []]))->toBeTrue()
+        ->and(BlockBatch::sameScope(['audience' => ['filters' => ['custom_fields' => ['code' => '1'], 'locales' => ['1', '01']]]], ['audience' => ['filters' => ['locales' => ['01', '1'], 'custom_fields' => ['code' => '1']]]]))->toBeTrue()
+        ->and(BlockBatch::sameScope(['audience' => ['filters' => ['custom_fields' => ['code' => '1']]]], ['audience' => ['filters' => ['custom_fields' => ['code' => '01']]]]))->toBeFalse()
         ->and(BlockBatch::sameScope(['audience' => ['audience' => ['name' => 'top', 'parameters' => ['order' => ['a', 'b']]]]], ['audience' => ['audience' => ['name' => 'top', 'parameters' => ['order' => ['b', 'a']]]]]))->toBeFalse()
         ->and($block->execute(byFilters(['locales' => ['en']]), 3, bulkContext())->id)->not->toBe($first->id)
         ->and($zero = $block->execute(byFilters(['custom_fields' => ['code' => '01']]), 1, bulkContext())->id)
@@ -276,7 +278,7 @@ it('carries on with an open batch only for the number it has left, and starts af
     expect($block->preview(byFilters(['locales' => ['xx']])))->people->toBe(2)->open_batch->id->toBe($first->id)
         ->and(fn () => $block->execute(byFilters(['locales' => ['xx']]), 3, bulkContext()))->toThrow(CampaignsException::class, 'now names 2 people not blocked yet, not the 3 approved');
 
-    app()->call([new BlockBatchJob($first->id, false, bulkContext()), 'handle']);
+    app()->call([new BlockBatchJob($first->id, false, 'agent'), 'handle']);
     $first->update(['finished_at' => null]);
 
     // Nobody left in it: the next run ends it and starts a batch of its own.
@@ -304,7 +306,7 @@ it('waits its turn when a freeze holds the rows it needs, without spending its t
         }
     });
 
-    app()->call([new BlockBatchJob($batch->id, false, bulkContext()), 'handle']);
+    app()->call([new BlockBatchJob($batch->id, false, 'agent'), 'handle']);
 
     Queue::assertPushed(BlockBatchJob::class, fn (BlockBatchJob $job): bool => $job->batchId === $batch->id && $job->delay === BlockBatchJob::LOCKED_DELAY);
 
