@@ -32,7 +32,8 @@ class NoLetterACheck implements AddressCheck
  * the run, list health before it, and the database after it. Days made up at
  * random (people joining, addresses moved by a query, rules coming and
  * going, domains dying and coming back, a run over one list or everyone)
- * hold them to one answer. The seeds make the days the same every time.
+ * hold them to one answer. The seeds make the days the same every time, and
+ * the two past the first twenty caught people counted twice.
  */
 it('counts the same people in the dry run, the run, list health and the database, whatever happened since', function (int $seed): void {
     mt_srand($seed);
@@ -88,4 +89,4 @@ it('counts the same people in the dry run, the run, list health and the database
             ->and(app(ListHealth::class)->of($scope)['by_verdict'])->toBe($inDatabase)
             ->and(count($inScope))->toBeLessThanOrEqual($due['undeliverable'] + $due['unconfirmed']);
     }
-})->with(range(1, 25));
+})->with([...range(1, 20), 165, 208]);

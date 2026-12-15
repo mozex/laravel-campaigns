@@ -459,6 +459,28 @@ it('prints the same number from a dry run when rows changed as well as a domain 
     }],
 ]);
 
+it('counts nobody again who was undeliverable all along, now for their domain instead of their address', function (string $driver): void {
+    useDatabase($driver);
+    config()->set('campaigns.addresses.checks.ours', ShortNameCheck::class);
+
+    foreach (['jd@gone.io', 'kd@gone.io', 'ann@gone.io'] as $email) {
+        olderSubscriber($email);
+    }
+
+    resolveDomains(['gone.io' => 'mx.gone.io'], ['mx.gone.io' => '93.184.216.34']);
+    checkAddresses(['--force' => true]);
+
+    // The app drops the rule that failed two of them, and their domain dies.
+    config()->set('campaigns.addresses.checks.ours', null);
+    Domain::query()->update(['state' => DomainState::DeadOnce, 'dead_at' => now()->subDays(2), 'check_after' => null]);
+    resolveDomains(['gone.io' => []], ['gone.io' => []]);
+    [, $dry] = checkAddresses();
+    checkAddresses(['--force' => true]);
+
+    expect($dry)->toContain('Undeliverable by this run, on any list: 1.')
+        ->and(AddressRun::query()->orderBy('id')->pluck('newly_undeliverable')->all())->toBe([2, 1]);
+})->with('databases');
+
 it('counts everyone on a domain that dies, whomever the run was about', function (string $driver): void {
     useDatabase($driver);
     $list = CampaignList::factory()->create(['key' => 'readers']);
