@@ -116,7 +116,9 @@ class BlockBatch extends Model
     /**
      * Whether two stored scopes name the same people, compared strictly
      * ("1" and "01" are two custom field values) whatever order the
-     * database gave a map's keys in.
+     * database gave a map's keys in, or an agent gave a filter's values.
+     * A named audience's parameters keep their order, which the app's
+     * audience may read.
      *
      * @param  array<array-key, mixed>  $one
      * @param  array<array-key, mixed>  $other
@@ -126,16 +128,21 @@ class BlockBatch extends Model
         return static::canonical($one) === static::canonical($other);
     }
 
-    protected static function canonical(mixed $value): mixed
+    protected static function canonical(mixed $value, bool $ordered = false): mixed
     {
         if (! is_array($value)) {
             return $value;
         }
 
-        $value = array_map(static::canonical(...), $value);
+        foreach ($value as $key => $item) {
+            $value[$key] = static::canonical($item, $ordered || $key === 'parameters');
+        }
 
         if (! array_is_list($value)) {
             ksort($value);
+        } elseif (! $ordered && array_filter($value, is_array(...)) === []) {
+            // A filter's values are a set, of text, numbers, true, false or null.
+            usort($value, fn (mixed $one, mixed $other): int => [gettype($one), $one] <=> [gettype($other), $other]);
         }
 
         return $value;

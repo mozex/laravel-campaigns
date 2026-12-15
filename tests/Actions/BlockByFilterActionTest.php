@@ -253,7 +253,10 @@ it('carries on with the batch of the same people rather than starting a second o
     subscriberOn([], ['locale' => 'en', 'custom_fields' => ['code' => '01']]);
     subscriberOn([], ['locale' => 'en', 'custom_fields' => ['code' => '1']]);
 
-    expect($block->execute(byFilters(['locales' => ['en']]), 3, bulkContext())->id)->not->toBe($first->id)
+    // The same values in another order are the same people.
+    expect(BlockBatch::sameScope(['lists' => [], 'audience' => ['filters' => ['verdicts' => ['risky', 'unknown']]]], ['audience' => ['filters' => ['verdicts' => ['unknown', 'risky']]], 'lists' => []]))->toBeTrue()
+        ->and(BlockBatch::sameScope(['audience' => ['audience' => ['name' => 'top', 'parameters' => ['order' => ['a', 'b']]]]], ['audience' => ['audience' => ['name' => 'top', 'parameters' => ['order' => ['b', 'a']]]]]))->toBeFalse()
+        ->and($block->execute(byFilters(['locales' => ['en']]), 3, bulkContext())->id)->not->toBe($first->id)
         ->and($zero = $block->execute(byFilters(['custom_fields' => ['code' => '01']]), 1, bulkContext())->id)
         ->not->toBe($block->execute(byFilters(['custom_fields' => ['code' => '1']]), 1, bulkContext())->id);
 });

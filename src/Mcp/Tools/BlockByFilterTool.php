@@ -15,6 +15,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Mozex\Campaigns\Actions\BlockByFilterAction;
 use Mozex\Campaigns\Enums\AddressVerdict;
+use Mozex\Campaigns\Enums\BlockBatchStatus;
 use Mozex\Campaigns\Mcp\Schemas;
 use Mozex\Campaigns\Mcp\Tools\Concerns\NamesPeople;
 use Mozex\Campaigns\Reports\BlockBatchSummary;
@@ -71,7 +72,9 @@ class BlockByFilterTool extends CampaignsTool
             $notes = $preview['shared_inbox'] > 0 ? ['A block stops every address of its Gmail inbox, so shared_inbox people outside it stop getting email too.'] : [];
 
             if ($open !== null) {
-                $notes[] = "Batch {$open->id} of these people hasn't ended: a run carries it on, for the people there when it was approved; anyone who joined since takes another run once it ends.";
+                $notes[] = $open->status() === BlockBatchStatus::Blocking
+                    ? "Batch {$open->id} of these people is still blocking them on the queue: wait for it to end, then ask again for anyone who joined since."
+                    : "Batch {$open->id} of these people stopped before it ended: a run carries it on, for the people there when it was approved; anyone who joined since takes another run once it ends.";
             }
 
             return Response::structured([
@@ -88,7 +91,7 @@ class BlockByFilterTool extends CampaignsTool
 
         return Response::structured([
             'dry_run' => false,
-            'people' => $batch->people,
+            'people' => (int) $input['people'],
             'batch' => BlockBatchSummary::of($batch),
             'notes' => ['It blocks on the queue, a chunk at a time. undo_block_batch with batch '.$batch->id.' lifts it; its dry run shows how far it got.'],
         ]);
