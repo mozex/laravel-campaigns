@@ -240,6 +240,10 @@ it('finds the same in a dry run as in the run when proof sits on a row a query m
     app(CheckAddressesAction::class)->execute(write: true, scope: AddressScope::subscriber($moved->id));
     Subscriber::query()->whereKey($moved->id)->toBase()->update(['email' => 'b@y.io']);
     Subscriber::factory()->create(['email' => 'c@x.io']);
+    // Never read by a check, proven, then moved by a query: its domain column still says x.io.
+    $unread = Subscriber::factory()->create(['email' => 'd@x.io']);
+    $unread->forceFill(['proven_at' => now()->subDays(4)])->save();
+    Subscriber::query()->whereKey($unread->id)->toBase()->update(['email' => 'd@y.io']);
     // Proven only by mail the run reads: no typo target until it is written.
     foreach (range(1, 5) as $n) {
         mailedTo(unreadSubscriber("p{$n}@acme-mail.io"), ['delivered_at' => now()->subWeek()]);

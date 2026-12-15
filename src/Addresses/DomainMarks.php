@@ -42,10 +42,6 @@ class DomainMarks
     ) {}
 
     /**
-     * Counts the domain's mail servers among those throwaway domains use,
-     * when the list names it.
-     */
-    /**
      * Reads what marking needs from the tables before a run writes to them.
      */
     public function prepare(): void
@@ -53,6 +49,10 @@ class DomainMarks
         $this->typos->prepare();
     }
 
+    /**
+     * Counts the domain's mail servers among those throwaway domains use,
+     * when the list names it.
+     */
     public function learn(Domain $domain): void
     {
         $listed = $this->isListed($domain->domain);

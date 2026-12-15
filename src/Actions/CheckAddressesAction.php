@@ -100,8 +100,8 @@ class CheckAddressesAction
     protected array $provenOn = [];
 
     /**
-     * The rows this run clears of proof another address left, whose stored
-     * proof says nothing about the domain they are read on.
+     * The rows whose stored proof this run clears or moves to another
+     * domain, which the database must not count under the one they held.
      *
      * @var list<int>
      */
@@ -249,7 +249,10 @@ class CheckAddressesAction
                     ], $tally->provider($domain));
                     $this->proven($domain, $proof);
 
-                    if ($stale && $row->proven_at !== null) {
+                    // Its stored proof is about to move with it, or go: the
+                    // database half of recentlyProven() must not find it
+                    // under the domain it held.
+                    if ($row->proven_at !== null && ($stale || ($row->domain !== null && $row->domain !== $domain))) {
                         $this->cleared[] = (int) $row->id;
                     }
 
@@ -636,7 +639,7 @@ class CheckAddressesAction
         $ask = array_values(array_filter($domains, fn (string $domain): bool => ! isset($proven[$domain])));
 
         $query = Subscriber::query()->toBase()->whereIn('domain', $ask)->where('proven_at', '>=', $since)
-            ->when($this->cleared !== [], fn (Builder $query): Builder => $query->whereNotIn('id', $this->cleared));
+            ->when($this->cleared !== [], fn (Builder $query): Builder => $query->whereIntegerNotInRaw('id', collect($this->cleared)));
 
         foreach ($ask === [] ? [] : $query->distinct()->pluck('domain') as $domain) {
             $proven[(string) $domain] = true;
