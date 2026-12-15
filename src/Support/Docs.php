@@ -36,6 +36,8 @@ class Docs
 
     public const ENGAGEMENT = 'lists-and-subscribers/engagement.md';
 
+    public const ADDRESSES = 'lists-and-subscribers/address-checks.md';
+
     /**
      * A page's address.
      */

@@ -29,7 +29,7 @@ use Mozex\Campaigns\Sending\Drivers\DriverManager;
 
 #[Name('get_overview')]
 #[Title('Get overview')]
-#[Description('Start here. The house rules the people running campaigns keep for agents (set_house_rules), which hold whatever their latest version says; each setting changed while the app runs (get_settings) with its value and source; how sending is set up and what is switched off, the addresses test emails may go to, the sending domain\'s standing (its last 24 hours from the app\'s own records, its daily cap and what is left of it, the provider\'s counts for its last 30 days, and Gmail\'s spam rate and bulk-sender checks from Postmaster Tools), what the provider account sent against its plan or quota, every list in use with its counts (by status, how many may be mailed, and by engagement tier) and whether it is a default list, the default lists first (archived lists through list_lists), the campaigns starting, scheduled, sending or paused, and the placeholders an email may hold with this app\'s values. At most '.Overview::LIMIT.' lists and '.Overview::LIMIT.' campaigns; lists_total and campaigns_total say how many there are.')]
+#[Description('Start here. The house rules the people running campaigns keep for agents (set_house_rules), which hold whatever their latest version says; each setting changed while the app runs (get_settings) with its value and source; how sending is set up and what is switched off, the addresses test emails may go to, the sending domain\'s standing (its last 24 hours from the app\'s own records, its daily cap and what is left of it, the provider\'s counts for its last 30 days, and Gmail\'s spam rate and bulk-sender checks from Postmaster Tools), what the provider account sent against its plan or quota, every list in use with its counts (by status, how many may be mailed, and by engagement tier) and whether it is a default list, the default lists first (archived lists through list_lists), where the address checks stand, the campaigns starting, scheduled, sending or paused, and the placeholders an email may hold with this app\'s values. At most '.Overview::LIMIT.' lists and '.Overview::LIMIT.' campaigns; lists_total and campaigns_total say how many there are.')]
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld]
@@ -127,6 +127,11 @@ class OverviewTool extends CampaignsTool
                 'sunset_months' => $schema->integer()->nullable()->required()->description('Null: time alone sunsets nobody.'),
                 'sunset_emails' => $schema->integer()->nullable()->required()->description('Null: ignored emails sunset nobody.'),
             ])->description('What makes someone engaged, active or (anyone else) silent, and when a silent person is sunset: whichever of the two comes first.'),
+            'addresses' => $schema->object([
+                'unchecked' => $schema->integer()->required()->description('Subscribers whose address no check has read.'),
+                'domains_due' => $schema->integer()->nullable()->required()->description('Their domains due a lookup; null before the first check.'),
+                'last_check' => Schemas::addressRun($schema)->nullable()->required(),
+            ])->nullable()->description('Where the address checks stand; get_list_health shows what they found. Null until the app runs the migration they need (sending.notes says so).'),
             'campaigns' => $schema->array()->items($schema->object([
                 'uuid' => $schema->string()->required(),
                 'key' => $schema->string()->required(),

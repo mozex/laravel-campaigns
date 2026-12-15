@@ -12,6 +12,7 @@ use Mozex\Campaigns\Mcp\Tools\AddTestAddressTool;
 use Mozex\Campaigns\Mcp\Tools\ArchiveListTool;
 use Mozex\Campaigns\Mcp\Tools\ArchiveTemplateTool;
 use Mozex\Campaigns\Mcp\Tools\CampaignsTool;
+use Mozex\Campaigns\Mcp\Tools\CheckAddressesTool;
 use Mozex\Campaigns\Mcp\Tools\ResumeCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\RunContactsImportTool;
 use Mozex\Campaigns\Mcp\Tools\SendTestTool;
@@ -146,6 +147,7 @@ it('asks the person before exactly the risky calls', function (): void {
         AddTestAddressTool::class,
         ArchiveListTool::class,
         ArchiveTemplateTool::class,
+        CheckAddressesTool::class,
         ResumeCampaignTool::class,
         RunContactsImportTool::class,
         SendTestTool::class,

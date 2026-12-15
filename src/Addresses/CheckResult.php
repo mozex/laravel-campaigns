@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mozex\Campaigns\Addresses;
 
 use Mozex\Campaigns\Enums\AddressState;
+use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\DomainState;
 use Mozex\Campaigns\Models\Domain;
 
@@ -49,6 +50,29 @@ class CheckResult
     /** @var array{private_mx: array{domains: int, people: int}, throwaway: array{domains: int, people: int}, parked: array{domains: int, people: int}, typo_of: array{domains: int, people: int}} */
     public array $marks;
 
+    /**
+     * The people not opted out, blocked or sunset, by the verdict on them
+     * before the run and after it (a dry run's: as the run would leave
+     * them).
+     *
+     * @var array{before: array<value-of<AddressVerdict>, int>, after: array<value-of<AddressVerdict>, int>}
+     */
+    public array $verdicts;
+
+    /** How many of them this run made undeliverable. */
+    public int $newlyUndeliverable = 0;
+
+    /** How many more a second check would, their domain having said once that it takes no mail. */
+    public int $unconfirmed = 0;
+
+    /**
+     * The same for each list the run can tell whole (AddressScope::lists()),
+     * by its key.
+     *
+     * @var array<string, array{people: int, undeliverable_before: int, undeliverable_after: int, unconfirmed: int}>
+     */
+    public array $lists = [];
+
     public function __construct()
     {
         $none = ['domains' => 0, 'people' => 0];
@@ -56,6 +80,32 @@ class CheckResult
         $this->states = array_fill_keys(array_column(AddressState::cases(), 'value'), 0);
         $this->domainStates = array_fill_keys(array_column(DomainState::cases(), 'value'), $none);
         $this->marks = ['private_mx' => $none, 'throwaway' => $none, 'parked' => $none, 'typo_of' => $none];
+        $verdicts = array_fill_keys(array_column(AddressVerdict::cases(), 'value'), 0);
+        $this->verdicts = ['before' => $verdicts, 'after' => $verdicts];
+    }
+
+    /**
+     * Counts people whose verdict was one and is the other, on a list by
+     * its key or, without one, among everyone.
+     *
+     * @param  bool  $unconfirmed  whether their domain has said once, not twice, that it takes no mail
+     */
+    public function verdict(AddressVerdict $before, AddressVerdict $after, bool $unconfirmed, int $people, ?string $list): void
+    {
+        $unconfirmed = $unconfirmed && ! in_array($after, [AddressVerdict::Undeliverable, AddressVerdict::Unchecked], true);
+
+        if ($list === null) {
+            $this->verdicts['before'][$before->value] += $people;
+            $this->verdicts['after'][$after->value] += $people;
+            $this->unconfirmed += $unconfirmed ? $people : 0;
+
+            return;
+        }
+
+        $this->lists[$list]['people'] += $people;
+        $this->lists[$list]['undeliverable_before'] += $before === AddressVerdict::Undeliverable ? $people : 0;
+        $this->lists[$list]['undeliverable_after'] += $after === AddressVerdict::Undeliverable ? $people : 0;
+        $this->lists[$list]['unconfirmed'] += $unconfirmed ? $people : 0;
     }
 
     /**

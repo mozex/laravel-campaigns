@@ -79,7 +79,7 @@ it('schedules the pump, the reconciler, pruning and the address checks without o
         $events = [];
 
         foreach (app(Schedule::class)->events() as $event) {
-            if (preg_match('/campaigns:([a-z-]+)/', (string) $event->command, $match) === 1) {
+            if (preg_match('/campaigns:([a-z-]+(?: --requested)?)/', (string) $event->command, $match) === 1) {
                 $events[$match[1]] = $event;
             }
         }
@@ -90,7 +90,7 @@ it('schedules the pump, the reconciler, pruning and the address checks without o
     config()->set('campaigns.cache_store', 'array');
     $events = $scheduled();
 
-    expect($events)->toHaveKeys(['pump', 'reconcile', 'prune', 'check-addresses', 'refresh-throwaway-domains'])->toHaveCount(5)
+    expect($events)->toHaveKeys(['pump', 'reconcile', 'prune', 'check-addresses', 'check-addresses --requested', 'refresh-throwaway-domains'])->toHaveCount(6)
         ->and($events['pump'])
         ->expression->toBe('* * * * *')
         ->withoutOverlapping->toBeTrue()
@@ -110,6 +110,11 @@ it('schedules the pump, the reconciler, pruning and the address checks without o
         ->and($events['check-addresses'])
         ->command->toContain('--force --scheduled')
         ->expression->toBe('0 0 * * *')
+        ->withoutOverlapping->toBeTrue()
+        ->expiresAt->toBe(70)
+        ->runInBackground->toBeTrue()
+        ->and($events['check-addresses --requested'])
+        ->expression->toBe('*/5 * * * *')
         ->withoutOverlapping->toBeTrue()
         ->expiresAt->toBe(70)
         ->runInBackground->toBeTrue()

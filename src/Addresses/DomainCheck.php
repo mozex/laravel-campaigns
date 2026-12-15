@@ -84,6 +84,15 @@ class DomainCheck
     }
 
     /**
+     * Whether nobody can register the domain, so no lookup is needed to
+     * know it takes no mail.
+     */
+    public static function isReserved(string $domain): bool
+    {
+        return DomainLists::covers(static::RESERVED, $domain);
+    }
+
+    /**
      * What DNS says about each domain now. One the time ran out on is left
      * out of the answer.
      *
@@ -96,7 +105,7 @@ class DomainCheck
         $findings = $open = [];
 
         foreach ($domains as $domain) {
-            if (DomainLists::covers(static::RESERVED, $domain)) {
+            if (static::isReserved($domain)) {
                 $findings[$domain] = new DomainFinding(DomainState::Reserved, DomainReason::Reserved);
             } else {
                 $open[] = $domain;

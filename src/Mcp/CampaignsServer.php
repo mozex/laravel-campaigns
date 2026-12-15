@@ -21,6 +21,7 @@ use Mozex\Campaigns\Mcp\Tools\ArchiveListTool;
 use Mozex\Campaigns\Mcp\Tools\ArchiveTemplateTool;
 use Mozex\Campaigns\Mcp\Tools\BlockContactTool;
 use Mozex\Campaigns\Mcp\Tools\CancelCampaignTool;
+use Mozex\Campaigns\Mcp\Tools\CheckAddressesTool;
 use Mozex\Campaigns\Mcp\Tools\CreateCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\CreateListTool;
 use Mozex\Campaigns\Mcp\Tools\CreateTemplateTool;
@@ -31,6 +32,7 @@ use Mozex\Campaigns\Mcp\Tools\GetCampaignStatusTool;
 use Mozex\Campaigns\Mcp\Tools\GetCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\GetCheckResultsTool;
 use Mozex\Campaigns\Mcp\Tools\GetGuideTool;
+use Mozex\Campaigns\Mcp\Tools\GetListHealthTool;
 use Mozex\Campaigns\Mcp\Tools\GetPreviewLinkTool;
 use Mozex\Campaigns\Mcp\Tools\GetSettingsTool;
 use Mozex\Campaigns\Mcp\Tools\GetSubscriberTool;
@@ -109,6 +111,8 @@ class CampaignsServer extends Server
         SetContactFieldsTool::class,
         ListSubscribersTool::class,
         GetSubscriberTool::class,
+        GetListHealthTool::class,
+        CheckAddressesTool::class,
         UnsubscribeContactTool::class,
         BlockContactTool::class,
         UnblockContactTool::class,

@@ -205,6 +205,18 @@ class Subscriber extends Model
      */
     public function scopeMailable(Builder $query): void
     {
+        $query->notStopped();
+    }
+
+    /**
+     * The subscribers neither opted out, blocked nor sunset: everyone a
+     * campaign could mean to mail, whatever the verdict on their address.
+     * What the address checks count is counted among these.
+     *
+     * @param  Builder<self>  $query
+     */
+    public function scopeNotStopped(Builder $query): void
+    {
         Engagement::whereSunset($query->whereNull('opted_out_at')->whereNull('blocked_at'), false);
     }
 

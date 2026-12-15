@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Carbon\Carbon;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Http\Client\Request as ClientRequest;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
@@ -32,6 +33,7 @@ use Mozex\Campaigns\Mcp\Tools\ArchiveListTool;
 use Mozex\Campaigns\Mcp\Tools\ArchiveTemplateTool;
 use Mozex\Campaigns\Mcp\Tools\BlockContactTool;
 use Mozex\Campaigns\Mcp\Tools\CancelCampaignTool;
+use Mozex\Campaigns\Mcp\Tools\CheckAddressesTool;
 use Mozex\Campaigns\Mcp\Tools\CreateCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\CreateListTool;
 use Mozex\Campaigns\Mcp\Tools\CreateTemplateTool;
@@ -42,6 +44,7 @@ use Mozex\Campaigns\Mcp\Tools\GetCampaignStatusTool;
 use Mozex\Campaigns\Mcp\Tools\GetCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\GetCheckResultsTool;
 use Mozex\Campaigns\Mcp\Tools\GetGuideTool;
+use Mozex\Campaigns\Mcp\Tools\GetListHealthTool;
 use Mozex\Campaigns\Mcp\Tools\GetPreviewLinkTool;
 use Mozex\Campaigns\Mcp\Tools\GetSettingsTool;
 use Mozex\Campaigns\Mcp\Tools\GetSubscriberTool;
@@ -207,8 +210,8 @@ function readInBrowser(OutgoingMessage $email): void
 function neverFilled(): array
 {
     $shared = fn (string $path): string => (string) preg_replace(
-        ['/^\.campaigns\[\]\./', '/^\.revisions\[\]\./', '/^\.campaign\.revision\./', '/^\.(readings|domain)\.gmail\./', '/^\.readings\.usage\./', '/^\.subscribers\[\]\./'],
-        ['.campaign.', '.revision.', '.revision.', '.gmail.', '.usage.', '.subscriber.'],
+        ['/^\.campaigns\[\]\./', '/^\.revisions\[\]\./', '/^\.campaign\.revision\./', '/^\.(readings|domain)\.gmail\./', '/^\.readings\.usage\./', '/^\.subscribers\[\]\./', '/^\.(check|last_check|addresses\.last_check)\./'],
+        ['.campaign.', '.revision.', '.revision.', '.gmail.', '.usage.', '.subscriber.', '.address_run.'],
         $path,
     );
 
@@ -296,6 +299,25 @@ it('answers every tool within its output schema, through a template\'s checks an
     answered(AddImageTool::class, ['data' => base64_encode(testImage()), 'name' => 'Logo']);
     answered(GetGuideTool::class);
     answered(GetGuideTool::class, ['resource' => 'members']);
+    answered(GetGuideTool::class, ['topic' => 'addresses']);
+
+    // Their addresses: a list of misspelled ones asked about, checked by the
+    // schedule, then a check whose audience the app dropped meanwhile.
+    answered(GetListHealthTool::class);
+    answered(CreateListTool::class, ['key' => 'old-shop', 'name' => 'Old shop']);
+    answered(AddContactsTool::class, ['list' => 'old-shop', 'basis' => 'imported', 'contacts' => array_map(fn (int $i): array => ['email' => "buyer-{$i}@gmal.com"], range(1, 5))]);
+    resolveDomains(['gmal.com' => []], ['gmal.com' => '93.184.216.40']);
+    answered(CheckAddressesTool::class, ['lists' => ['old-shop']]);
+    answered(OverviewTool::class);
+    Artisan::call('campaigns:check-addresses', ['--requested' => true]);
+    expect(answered(GetListHealthTool::class, ['lists' => ['old-shop']])['domains'][0]['typo_of'])->toBe('gmail.com');
+    answered(GetSubscriberTool::class, ['email' => 'buyer-1@gmal.com']);
+    answered(CheckAddressesTool::class, ['audience' => ['audience' => ['name' => 'in-country', 'parameters' => ['country' => 'TR']]]]);
+    config(['campaigns.audiences' => []]);
+    Artisan::call('campaigns:check-addresses', ['--requested' => true]);
+    config(['campaigns.audiences' => ['in-country' => MembersInCountry::class]]);
+    expect(answered(GetListHealthTool::class)['last_check']['status'])->toBe('failed');
+    answered(OverviewTool::class);
 
     // A template, its checks none, queued, done with a failure and a
     // skip, then a run that died.

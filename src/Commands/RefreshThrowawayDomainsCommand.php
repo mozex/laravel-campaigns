@@ -26,7 +26,7 @@ class RefreshThrowawayDomainsCommand extends Command
         // Nothing reads the list until there is somewhere to write what it
         // says.
         if (! Stubs::ran('1.1')) {
-            $this->line('Not fetched: the address checks need the 1.1 migration. Run php artisan campaigns:install, then php artisan migrate.');
+            $this->line('Not fetched. '.CampaignsException::addressChecksNotMigrated()->getMessage());
 
             return self::SUCCESS;
         }

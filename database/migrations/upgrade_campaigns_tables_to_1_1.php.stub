@@ -46,22 +46,32 @@ return new class extends Migration
             $table->timestamps();
         });
 
-        // Each run of the address check that wrote, one record's aside: the
-        // schedule does nothing until a person has run it for everyone once,
-        // and a cache would forget that at its next flush.
+        // Each run of the address check that wrote, one record's aside, and
+        // each asked for through the MCP server, which the schedule starts:
+        // the daily check does nothing until a person has run the command
+        // for everyone once, and a cache would forget that at its next flush.
         Schema::create('campaign_address_runs', function (Blueprint $table): void {
             $table->id();
             $table->boolean('by_hand');
-            // Whom it was about: everyone, or one list.
+            // Whom it was about: everyone, one list, or an audience.
             $table->string('scope', 16);
+            // Set on a run an agent asked for, with whom it is about (the
+            // lists' ids and a stored audience) until it ends.
+            $table->timestamp('requested_at')->nullable();
+            $table->jsonb('audience')->nullable();
             $table->unsignedInteger('addresses')->default(0);
             $table->unsignedInteger('domains')->default(0);
             // Due, but not looked up before the run's time ran out.
             $table->unsignedInteger('domains_left')->default(0);
             // The resolver didn't answer the lookup that proves it works.
             $table->boolean('canary_failed')->default(false);
-            $table->timestamp('started_at')->useCurrent();
+            // People not opted out, blocked or sunset whom it made
+            // undeliverable.
+            $table->unsignedInteger('newly_undeliverable')->default(0);
+            $table->timestamp('started_at')->nullable();
             $table->timestamp('finished_at')->nullable();
+            // Why it ended early, in the package's words.
+            $table->string('error', 500)->nullable();
         });
 
         Schema::table('campaign_subscribers', function (Blueprint $table) use ($binary): void {

@@ -7,10 +7,12 @@ namespace Mozex\Campaigns\Commands;
 use Illuminate\Console\Command;
 use Illuminate\Database\DeadlockException;
 use Mozex\Campaigns\Actions\CheckAddressesAction;
+use Mozex\Campaigns\Addresses\AddressScope;
 use Mozex\Campaigns\Addresses\CheckResult;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\DatabaseFailedException;
 use Mozex\Campaigns\Enums\AddressState;
+use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\DomainState;
 use Mozex\Campaigns\Models\AddressRun;
 use Mozex\Campaigns\Models\CampaignList;
@@ -25,7 +27,10 @@ use Mozex\Campaigns\Support\Stubs;
  *
  * The schedule runs it daily with --force and --scheduled, which does
  * nothing until a person has run it for everyone: what it writes will leave
- * people out of campaigns, so someone reads a dry run first.
+ * people out of campaigns, so someone reads a dry run first. It also runs
+ * it every few minutes with --requested, for a check a person approved
+ * through the MCP server; the daily run starts one too, so an app that
+ * schedules only that still gets to it.
  */
 class CheckAddressesCommand extends Command
 {
@@ -33,6 +38,7 @@ class CheckAddressesCommand extends Command
         {--list= : Check only the subscribers on the list with this key}
         {--id= : Check only the subscriber with this id}
         {--scheduled : Run as the daily schedule does: do nothing until someone has run it for everyone with --force}
+        {--requested : Run the check asked for through the MCP server, when one waits; it writes what it finds}
         {--force : Write what is found; without it nothing is written}';
 
     protected $description = 'Check which subscribers\' addresses can exist and whose domains take mail';
@@ -40,28 +46,40 @@ class CheckAddressesCommand extends Command
     public function handle(): int
     {
         $scheduled = (bool) $this->option('scheduled');
+        $requested = (bool) $this->option('requested');
         $dryRun = ! $this->option('force');
 
         if (! Stubs::ran('1.1')) {
-            $text = 'The address checks need the 1.1 migration. Run php artisan campaigns:install, then php artisan migrate.';
-            $scheduled ? $this->line($text) : $this->error($text);
+            $text = CampaignsException::addressChecksNotMigrated()->getMessage();
+            $scheduled || $requested ? $this->line($text) : $this->error($text);
 
-            return $scheduled ? self::SUCCESS : self::FAILURE;
-        }
-
-        if ($scheduled && ! AddressRun::startedByHand()) {
-            $this->line('Nothing checked: run php artisan campaigns:check-addresses yourself first, then again with --force once its numbers look right. The schedule keeps it up from then on.');
-
-            return self::SUCCESS;
+            return $scheduled || $requested ? self::SUCCESS : self::FAILURE;
         }
 
         $key = $this->text('list');
         $id = $this->text('id');
 
-        if ($key !== null && $id !== null) {
-            $this->error('Give --list or --id, not both.');
+        if (($key !== null && $id !== null) || (($scheduled || $requested) && ($key !== null || $id !== null))) {
+            $this->error($scheduled || $requested ? '--scheduled and --requested take no --list or --id.' : 'Give --list or --id, not both.');
 
             return self::FAILURE;
+        }
+
+        if ($requested) {
+            return $this->checkRequested() ?? $this->nothingWaits();
+        }
+
+        if ($scheduled) {
+            // Whatever became of it, the daily check still runs.
+            $asked = $this->checkRequested() ?? self::SUCCESS;
+
+            if (! AddressRun::startedByHand()) {
+                $this->line('Nothing checked: run php artisan campaigns:check-addresses yourself first, then again with --force once its numbers look right. The schedule keeps it up from then on.');
+
+                return $asked;
+            }
+
+            return max($asked, $this->check(write: ! $dryRun, scope: AddressScope::everyone(), byHand: false, unseen: true));
         }
 
         $list = $key === null ? null : CampaignList::query()->where('key', $key)->first();
@@ -79,21 +97,55 @@ class CheckAddressesCommand extends Command
             return self::FAILURE;
         }
 
+        return $this->check(
+            write: ! $dryRun,
+            scope: match (true) {
+                $list !== null => AddressScope::list($list),
+                $id !== null => AddressScope::subscriber((int) $id),
+                default => AddressScope::everyone(),
+            },
+            byHand: true,
+            unseen: false,
+        );
+    }
+
+    /**
+     * Runs the check that was asked for, or returns null when none waits.
+     */
+    protected function checkRequested(): ?int
+    {
+        $run = AddressRun::claim();
+
+        return $run === null ? null : $this->check(write: true, scope: $run->about(), byHand: true, unseen: true, run: $run);
+    }
+
+    protected function nothingWaits(): int
+    {
+        $this->line('No check is waiting.');
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * @param  bool  $unseen  whether nobody reads what it prints
+     */
+    protected function check(bool $write, AddressScope $scope, bool $byHand, bool $unseen, ?AddressRun $run = null): int
+    {
         try {
             // Built here rather than handed to handle(), so a resolver the
             // config can't name is refused in words like any other setting.
             $result = DatabaseErrors::scrubbed('the address check', fn (): CheckResult => app(CheckAddressesAction::class)->execute(
-                write: ! $dryRun,
-                list: $list,
-                subscriberId: $id === null ? null : (int) $id,
-                byHand: ! $scheduled,
+                write: $write,
+                scope: $scope,
+                byHand: $byHand,
+                run: $run,
                 progress: fn (int $done, int $due) => $this->line("Looked up {$done} of {$due} domains."),
             ));
         } catch (CampaignsException|DeadlockException $exception) {
             // A setting it can't use is the operator's to read; a database
             // error goes to the error tracker too, and everything that stops
             // a scheduled run does, since its output is lost.
-            if ($scheduled || ! $exception instanceof CampaignsException || $exception instanceof DatabaseFailedException) {
+            if ($unseen || ! $exception instanceof CampaignsException || $exception instanceof DatabaseFailedException) {
                 report($exception);
             }
 
@@ -102,7 +154,7 @@ class CheckAddressesCommand extends Command
             return self::FAILURE;
         }
 
-        $this->show($result, $dryRun);
+        $this->show($result, ! $write);
 
         // Nothing was judged on a resolver that can't be trusted, which a
         // monitor should hear about.
@@ -133,6 +185,20 @@ class CheckAddressesCommand extends Command
             ['  Probably misspelled', ...array_values($result->marks['typo_of'])],
         ]);
 
+        $this->table(['People not opted out, blocked or sunset', 'Before', 'After'], array_map(
+            fn (AddressVerdict $verdict): array => [static::verdictLabel($verdict), $result->verdicts['before'][$verdict->value], $result->verdicts['after'][$verdict->value]],
+            AddressVerdict::cases(),
+        ));
+
+        if ($result->lists !== []) {
+            $this->table(['List', 'People', 'Undeliverable before', 'After', 'At most, after a second check'], array_map(
+                fn (string $key, array $list): array => [$key, $list['people'], $list['undeliverable_before'], $list['undeliverable_after'], $list['undeliverable_after'] + $list['unconfirmed']],
+                array_map(strval(...), array_keys($result->lists)),
+                $result->lists,
+            ));
+        }
+
+        $this->line("Undeliverable by this run: {$result->newlyUndeliverable}. On domains that said once they take no mail, which a check 20 hours later confirms or clears: {$result->unconfirmed}.");
         $this->line("Looked up {$result->lookedUp} domains now".($result->left > 0 ? ", and left {$result->left} that are due." : '.'));
 
         if ($result->canaryFailed) {
@@ -152,6 +218,18 @@ class CheckAddressesCommand extends Command
             DomainState::DeadOnce => 'Take no mail, told once (a second check confirms it)',
             DomainState::Reserved => 'Reserved names nobody has',
             DomainState::Unknown => 'Not looked up, or no lookup could tell',
+        };
+    }
+
+    protected static function verdictLabel(AddressVerdict $verdict): string
+    {
+        return match ($verdict) {
+            AddressVerdict::Proven => 'Proven: mail reached them not long ago',
+            AddressVerdict::Likely => 'Likely: a real person, though no mail proves the address',
+            AddressVerdict::Unknown => 'Unknown: nothing for or against them',
+            AddressVerdict::Risky => 'Risky: a sign that goes with bounces',
+            AddressVerdict::Undeliverable => 'Undeliverable: no mail can reach them',
+            AddressVerdict::Unchecked => 'Unchecked',
         };
     }
 

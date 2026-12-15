@@ -8,6 +8,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Exceptions;
 use Mozex\Campaigns\Actions\SetCustomFieldsAction;
 use Mozex\Campaigns\CampaignsException;
+use Mozex\Campaigns\Enums\AddressState;
 use Mozex\Campaigns\Enums\BlockReason;
 use Mozex\Campaigns\Enums\ConsentAction;
 use Mozex\Campaigns\Enums\ConsentBasis;
@@ -162,6 +163,11 @@ function longestSubscriber(int $number, Collection $lists): Subscriber
         'blocked_reason' => BlockReason::SoftBounces,
         'confirmation_sent_at' => now(),
     ]);
+    $subscriber->forceFill([
+        'address_state' => AddressState::Fail,
+        'address_reasons' => array_map(fn (int $n): string => str_pad("r{$n}_", 32, 'r'), range(1, SubscriberSummary::REASONS + 5)),
+        'address_checked_at' => now(),
+    ])->save();
 
     Subscription::query()->insert($lists->map(fn (CampaignList $list): array => [
         'list_id' => $list->id,
@@ -244,6 +250,8 @@ it('answers the fullest lookup at its longest', function (): void {
     expect($answer)
         ->lists->toHaveCount(SubscriberSummary::DETAIL_LISTS)
         ->ledger->toHaveCount(SubscriberSummary::LEDGER_ENTRIES)
+        ->address->verdict->toBe('undeliverable')
+        ->address->reasons->toHaveCount(SubscriberSummary::REASONS)
         ->and($answer['custom_fields'][str_pad('f2', 64, '_')])->toBe(str_repeat('"', SubscriberSummary::FIELD_LENGTH).'...')
         ->and(json_encode($answer))->not->toContain('\u0001');
 });

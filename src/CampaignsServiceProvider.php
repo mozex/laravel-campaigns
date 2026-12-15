@@ -253,8 +253,9 @@ class CampaignsServiceProvider extends PackageServiceProvider
 
     /**
      * The pump every minute, the reconciler every 15 minutes, pruning and
-     * the address check daily and the throwaway domains' list weekly,
-     * unless the app schedules them itself. Each overlap lock lives on
+     * the address check daily, an address check an agent asked for within 5
+     * minutes and the throwaway domains' list weekly, unless the app
+     * schedules them itself. Each overlap lock lives on
      * campaigns.cache_store, a store the app's deploys don't flush, through a
      * mutex of its own so the app's other scheduled commands keep theirs; each
      * expires a little after the command's longest run. All but the pump
@@ -274,6 +275,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
             $schedule->command(ReconcileCommand::class)->everyFifteenMinutes()->withoutOverlapping(20)->runInBackground(),
             $schedule->command(PruneCommand::class)->daily()->withoutOverlapping(120)->runInBackground(),
             $schedule->command(CheckAddressesCommand::class, ['--force', '--scheduled'])->daily()->withoutOverlapping(CheckAddressesAction::minutes() + 10)->runInBackground(),
+            $schedule->command(CheckAddressesCommand::class, ['--requested'])->everyFiveMinutes()->withoutOverlapping(CheckAddressesAction::minutes() + 10)->runInBackground(),
             $schedule->command(RefreshThrowawayDomainsCommand::class, ['--force'])->weekly()->withoutOverlapping(10)->runInBackground(),
         ];
 

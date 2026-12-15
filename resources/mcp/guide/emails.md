@@ -1,0 +1,34 @@
+# Writing and keeping emails
+
+A part of the guide for running this app's email campaigns: read it before you upload, write or change an email. The main guide's rules hold here too.
+
+## Writing an email
+
+- An upload is one HTML file, or a zip holding `email.html` (the default language), an optional `email.txt`, `translations/<locale>.html` with an optional `translations/<locale>.txt` for each other language, and an `images/` folder. One folder wrapping everything is stepped into, and `__MACOSX/`, `.DS_Store` and `Thumbs.db` are skipped. A name given twice, or a translation in the default language beside `email.html`, is refused. At most 200 files and 50 MB unpacked, and 1 MB for each HTML or text file.
+- Without a `zip` command: `python -m zipfile -c email.zip email.html email.txt translations images`, or on Windows `tar.exe -a -cf email.zip email.html email.txt translations images` in PowerShell or cmd, naming only the files and folders you have. In Git Bash, `tar` is GNU tar, which ignores `-a` and writes a tar archive whatever the file is called: call Windows' own, `/c/Windows/System32/tar.exe`. Not Windows PowerShell's `Compress-Archive`: it writes folder paths with backslashes, which the upload refuses. A zip's first two bytes are `PK`, and `unzip -l email.zip` or `python -m zipfile -l email.zip` lists it.
+- Images referenced by a relative path (`images/hero.png`) join the asset library and their paths become its public addresses, so the working folder previews the same way locally. That holds wherever the email loads them (Outlook's conditional comments and VML, `<picture>`, `background`, CSS `image-set()`). `add_image` adds one from an image upload, inline as base64 (up to 4 MB), or from an https address; `list_assets` finds them. Every image must be on https, and none is ever deleted, since delivered mail keeps loading them. Images every email repeats (a logo) can use their `list_assets` addresses, so no zip carries them again.
+- Each language's subject is the one you pass for its locale, else the HTML's `<title>`. A preheader is only the one you pass. Subjects and preheaders aren't files: `get_template` names them, and an edit passes them again.
+- At most 20 languages. The default language must be there. A translation goes to everyone in its language: add one only when asked. Elements may nest at most 200 deep.
+- Placeholders are a fixed set in double braces; `get_overview` lists them with this app's values. Anything else in double braces is refused, since it would reach every inbox as written. A subject or preheader holds only `{{first_name}}`, `{{name}}` and `{{email}}`. `{{first_name|there}}` gives a fallback; translate the fallback too. `{{footer}}` puts in who the email went to and the unsubscribe link, with the privacy link and the postal address where they are set (`get_overview` shows their values), in the email's language where the app has the package's strings in it, else in the app's language. `{{preheader}}` places the preheader; without it, the preheader goes in a hidden block at the start of the body. `{{web_version_url}}` is the email as a web page.
+- Every email needs an unsubscribe link in its HTML and its text (`{{footer}}`, `{{unsubscribe_url}}` or `{{preferences_url}}`).
+- At most 90 KB of HTML once filled in, its links wrapped for click tracking and its open pixel added, since Gmail clips longer emails.
+- Links are tracked unless the campaign's `track_clicks` is off: each `http` or `https` link goes out wrapped in a redirect through the app, and, unless `track_opens` is off, an open pixel goes in after the preheader. A link whose address holds a placeholder, whose text is its address, or that carries `data-campaigns-no-track` (social icons should) goes out as written.
+- Label the links you may want to follow up: `data-campaigns-label="speed"` on the link itself (lower-case letters, digits, dots, dashes and underscores, 64 characters at most) names it in the report and in an audience. Two links to one address are one link, with one label; one label may stand on several links, in every language and on an Outlook button. It is taken off before the email goes out, and `run_checks` names a label on a link whose clicks aren't tracked.
+- A plain text you write travels in the zip; one you leave out is generated from the HTML each time, so leave `email.txt` out unless the person wrote one.
+- For mail apps everywhere (Outlook included): tables 600 pixels wide, inline styles, a system font stack (web fonts fail in Outlook), no scripts or forms, alt text on every image, and links that work without tracking.
+
+## Files: uploads and downloads
+
+- `create_upload_link` gives a one-time address for one file, its `max_file_size` for that purpose, and the curl command that sends it: `curl --fail-with-body --upload-file '<file>' '<url>'`. A curl older than 7.76 needs `--fail` instead; in Windows PowerShell type `curl.exe`, since a bare `curl` there is another command. The file name may hold no quote.
+- Purposes: `email` (an HTML file or a zip, for `create_template`, `create_campaign` and `add_revision`), `image` (JPEG, PNG, GIF or WebP, for `add_image`) and `contacts` (a CSV).
+- The link takes one file within 15 minutes, and the file then waits a day for the tool that uses it. A refusal before the file is stored (too large, say) leaves the link usable until it expires; once a tool reads the upload it is used up, accepted or refused, so a refused file goes up again through a new link.
+- `get_template` and `get_campaign` give links, valid 60 minutes, to download an email as `email.zip` (the layout an upload takes) or its default language's `email.html`. They are always downloads, never pages.
+
+## Templates and revisions
+
+- `list_templates` lists the package's starter templates first, then the app's (archived ones only when asked). A template's key reads, revises and copies it even when archived.
+- The starter template's button has a second link inside an Outlook-only block (`<!--[if mso]>`), which only Outlook for Windows draws (it ignores a link's padding and rounded corners): change both links. The checks, the UTM tags and the click tracking read both.
+- `create_template` makes one from an upload, inline content, another template or a starter. A starter is read-only: copy it with `create_template` (its `from`) before testing or revising it; `create_campaign` takes it directly. `update_template` changes its name, description or default mark.
+- Every upload or edit is a new revision (`add_revision`, for a template or a draft campaign); nothing is overwritten. `list_revisions` and `restore_revision` bring an older one back as a new revision.
+- The edit loop: `get_template` (or `get_campaign`), download the zip or the HTML within the hour, edit it, and send it back to `add_revision` with the subjects and preheaders `get_template` named.
+- `archive_template` hides a template from the list.

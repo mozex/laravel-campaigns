@@ -32,8 +32,9 @@ use Mozex\Campaigns\Support\TestAddresses;
  * while the app runs (Settings), how sending is set up and what is switched
  * off, the sending domain's standing (DomainSummary), what the account
  * sent against its plan or quota (ProviderUsage), the lists with their
- * counts and the windows behind their tiers and the sunset, the campaigns running or waiting, and the placeholders an email
- * may hold with this app's values.
+ * counts and the windows behind their tiers and the sunset, where the
+ * address checks stand (AddressChecks), the campaigns running or waiting,
+ * and the placeholders an email may hold with this app's values.
  */
 class Overview
 {
@@ -163,6 +164,7 @@ class Overview
             'lists_total' => CampaignList::query()->active()->count(),
             'lists_note' => null,
             'engagement' => Engagement::settings(),
+            'addresses' => AddressChecks::overview(),
             'campaigns' => static::campaigns(),
             'campaigns_total' => Campaign::query()->whereIn('status', static::OPEN_STATUSES)->count(),
             'placeholders' => static::placeholders(),
@@ -316,6 +318,10 @@ class Overview
 
         if (($sunset = Engagement::note()) !== null) {
             $notes[] = $sunset;
+        }
+
+        if (($addresses = AddressChecks::note()) !== null) {
+            $notes[] = $addresses;
         }
 
         if (($queue = CampaignsQueue::note()) !== null) {

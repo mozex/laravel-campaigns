@@ -21,11 +21,14 @@ use Mozex\Campaigns\Http\Controllers\WebhookController;
 use Mozex\Campaigns\Jobs\SendMessageJob;
 use Mozex\Campaigns\Mcp\CampaignsServer;
 use Mozex\Campaigns\Mcp\Tools\OverviewTool;
+use Mozex\Campaigns\Models\AddressRun;
 use Mozex\Campaigns\Models\ApiToken;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
+use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\TestAddress;
+use Mozex\Campaigns\Reports\AddressChecks;
 use Mozex\Campaigns\Reports\DomainSummary;
 use Mozex\Campaigns\Reports\GmailReading;
 use Mozex\Campaigns\Reports\Overview;
@@ -82,6 +85,9 @@ it('reads every list\'s counts, the open campaigns and the placeholders with the
     config()->set('campaigns.alert_address', 'alerts@acme.example');
     config()->set('campaigns.engagement.sunset_emails', 3);
     config()->set('campaigns.mcp.guards', ['campaigns', 'api']);
+    $run = AddressRun::factory()->create(['domains_left' => 3, 'newly_undeliverable' => 2]);
+    Domain::factory()->due()->create();
+    Domain::factory()->create();
 
     $overview = mcpServer()->actingAs(ApiToken::factory()->readOnly()->create(), 'campaigns')
         ->tool(OverviewTool::class)
@@ -156,6 +162,15 @@ it('reads every list\'s counts, the open campaigns and the placeholders with the
         ])
         ->and($content['lists_total'])->toBe(2)
         ->and($content['engagement'])->toBe(['engaged_days' => 90, 'active_days' => 365, 'sunset_months' => 12, 'sunset_emails' => 3])
+        ->and($content['addresses'])->toBe(['unchecked' => 7, 'domains_due' => 1, 'last_check' => [
+            'status' => 'finished',
+            'since' => $run->finished_at?->toIso8601String(),
+            'scope' => 'everyone',
+            'newly_undeliverable' => 2,
+            'domains_left' => 3,
+            'canary_failed' => false,
+            'error' => null,
+        ]])
         ->and(array_column($content['campaigns'], 'key'))->toBe(['november', 'october'])
         ->and($content['campaigns'][1])->toMatchArray([
             'uuid' => $sending->uuid,
@@ -254,14 +269,23 @@ it('stays under the answer limit with every column at its longest', function (st
 
     fakeGoogle(postmasterStats($days), ['complianceData' => $checks, 'subdomainComplianceData' => $checks]);
 
+    // The last address check refused, its reason the longest shown.
+    Domain::factory()->due()->create();
+    AddressRun::factory()->create([
+        'requested_at' => now(), 'scope' => AddressRun::AUDIENCE, 'canary_failed' => true,
+        'newly_undeliverable' => 4_000_000_000, 'domains_left' => 4_000_000_000, 'error' => mb_substr(str_repeat($character, 500), 0, 500),
+    ]);
+
     $content = structuredContent(mcpServer()->actingAs(ApiToken::factory()->readOnly()->create(), 'campaigns')
         ->tool(OverviewTool::class)
         ->assertOk()
         ->assertHasNoErrors());
 
-    expect($content['sending']['notes'])->toHaveCount(7)
+    expect($content['sending']['notes'])->toHaveCount(8)
+        ->and($content['sending']['notes'][5])->toContain('waits for a first run by a person')
+        ->and(mb_strlen($content['addresses']['last_check']['error']))->toBe(AddressChecks::ERROR_LENGTH + 3)
         ->and($content['sending']['notes'][0])->toContain('reached its webhook route')
-        ->and($content['sending']['notes'][5])->toContain('can\'t say how long its jobs wait')
+        ->and($content['sending']['notes'][6])->toContain('can\'t say how long its jobs wait')
         ->and($content['sending']['test_addresses'])->toHaveCount(AddTestAddressAction::MAX)
         ->and($content['domain']['provider']['days'])->toHaveCount(DomainSummary::DAYS)
         ->and($content['domain']['gmail']['warning'])->toContain('stop line')
@@ -303,7 +327,7 @@ it('says what is switched off or missing, and what a driver without each ability
     expect($sending['enabled'])->toBeFalse()
         ->and($sending['driver'])->toBe(['name' => 'fake', 'abilities' => []])
         ->and($sending['domain'])->toBeNull()
-        ->and($sending['notes'])->toHaveCount(9)
+        ->and($sending['notes'])->toHaveCount(10)
         ->and($sending['notes'][0])->toStartWith('No sending domain is configured')
         // One warning for neither webhooks nor logs.
         ->and($sending['notes'][1])->toStartWith('The campaigns driver "fake" reads nothing back from its service (no webhooks, no logs), so')
@@ -317,7 +341,8 @@ it('says what is switched off or missing, and what a driver without each ability
         ->and($sending['notes'][6])->toStartWith('The spam score check is off')
         ->and($sending['notes'][6])->toEndWith('https://mozex.dev/docs/laravel-campaigns/v1/campaigns/emails.')
         ->and($sending['notes'][7])->toBe('Nobody is dropped for the emails they ignore (engagement.sunset_emails isn\'t set): with it, 3 say, a silent person who ignored that many campaign emails is no longer mailed, well before sunset_months. update_settings sets it. See '.Docs::url(Docs::ENGAGEMENT).'.')
-        ->and($sending['notes'][8])->toBe('Chat apps (claude.ai, Claude\'s apps, ChatGPT, Claude Code) can\'t sign in here: the user model doesn\'t implement HasCampaignRights, which says who may use the campaigns server, so only the package\'s tokens sign in. See https://mozex.dev/docs/laravel-campaigns/v1/getting-started/connecting-agents.');
+        ->and($sending['notes'][8])->toBe('The daily address check waits for a first run by a person on the server: php artisan campaigns:check-addresses, a dry run, then again with --force once its numbers look right. It finds the addresses no mail can reach. See '.Docs::url(Docs::ADDRESSES).'.')
+        ->and($sending['notes'][9])->toBe('Chat apps (claude.ai, Claude\'s apps, ChatGPT, Claude Code) can\'t sign in here: the user model doesn\'t implement HasCampaignRights, which says who may use the campaigns server, so only the package\'s tokens sign in. See https://mozex.dev/docs/laravel-campaigns/v1/getting-started/connecting-agents.');
 
     // Webhooks without logs: each missing ability on its own.
     app(DriverManager::class)->swap('fake', new FakeWebhookDriver);
@@ -339,7 +364,7 @@ it('says what is switched off or missing, and what a driver without each ability
         ->and($noCounts['sending']['notes'])->toContain('The campaigns driver "fake" counts nothing by day, so domain.provider is null.')
         ->and($unknown['sending']['driver'])->toBe(['name' => 'postmark', 'abilities' => []])
         ->and($unknown['domain']['provider'])->toBeNull()
-        ->and($unknown['sending']['notes'])->toHaveCount(5)
+        ->and($unknown['sending']['notes'])->toHaveCount(6)
         ->and($unknown['sending']['notes'][0])->toStartWith('No campaigns driver is called "postmark"')
         ->and($unknown['usage']['read'])->toBeFalse()
         ->and($unknown['usage']['note'])->toStartWith('No campaigns driver is called "postmark"');

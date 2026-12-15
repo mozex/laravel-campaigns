@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mozex\Campaigns\Mcp\Tools;
 
 use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Illuminate\Validation\Rule;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
@@ -20,7 +21,7 @@ use Mozex\Campaigns\Reports\ResourcePage;
 
 #[Name('get_guide')]
 #[Title('Get the guide')]
-#[Description('The full workflow for running this app\'s campaigns, from writing an email to its report, as the campaigns://guide resource gives it, and the app\'s own read-only resources (a brand guide, its products and the like) by name. Given a resource, it reads that resource a page at a time instead. Read the guide before writing or sending a campaign.')]
+#[Description('The full workflow for running this app\'s campaigns, from writing an email to its report, as the campaigns://guide resource gives it, and the app\'s own read-only resources (a brand guide, its products and the like) by name. Given a topic, it answers that part of the guide instead, which some tasks need; given a resource, that resource a page at a time. Read the guide before writing or sending a campaign.')]
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
@@ -41,6 +42,7 @@ class GetGuideTool extends CampaignsTool
     public function schema(JsonSchema $schema): array
     {
         return [
+            'topic' => $schema->string()->enum(GuideResource::TOPICS)->description('A part of the guide some tasks need, instead of the guide: emails (files, writing an email, templates), people (lists and the people on them, imports) or addresses (which can be reached, and the address check).'),
             'resource' => $schema->string()->description('One of the app\'s resources by name, to read it instead of the guide.'),
             'page' => $schema->integer()->description('The resource\'s page; 1 by default.'),
         ];
@@ -49,11 +51,11 @@ class GetGuideTool extends CampaignsTool
     protected function output(JsonSchema $schema): array
     {
         return [
-            'guide' => $schema->string()->nullable()->description('The guide, as Markdown; null when a resource was read.'),
+            'guide' => $schema->string()->nullable()->description('The guide or the topic asked for, as Markdown; null when a resource was read.'),
             'resources' => $schema->array()->items($schema->object([
                 'name' => $schema->string()->required(),
                 'description' => $schema->string()->nullable()->required(),
-            ]))->nullable()->description('The app\'s own resources, the first '.static::RESOURCES.'; null when a resource was read.'),
+            ]))->nullable()->description('The app\'s own resources, the first '.static::RESOURCES.'; null when a topic or a resource was read.'),
             'resources_total' => $schema->integer()->nullable(),
             'page' => $schema->object([
                 'resource' => $schema->string()->required(),
@@ -68,6 +70,7 @@ class GetGuideTool extends CampaignsTool
     public function perform(Request $request): ResponseFactory
     {
         $input = $request->validate([
+            'topic' => ['nullable', 'string', Rule::in(GuideResource::TOPICS), 'prohibits:resource'],
             'resource' => ['nullable', 'string'],
             'page' => static::PAGE_RULES,
         ]);
@@ -82,6 +85,18 @@ class GetGuideTool extends CampaignsTool
                 'resources' => null,
                 'resources_total' => null,
                 'page' => ResourcePage::read($resource, (int) ($input['page'] ?? 1)),
+            ]);
+        }
+
+        /** @var ?value-of<GuideResource::TOPICS> $topic */
+        $topic = $input['topic'] ?? null;
+
+        if ($topic !== null) {
+            return Response::structured([
+                'guide' => GuideResource::topic($topic),
+                'resources' => null,
+                'resources_total' => null,
+                'page' => null,
             ]);
         }
 

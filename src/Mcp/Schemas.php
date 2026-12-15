@@ -6,6 +6,8 @@ namespace Mozex\Campaigns\Mcp;
 
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
+use Mozex\Campaigns\Enums\AddressRunStatus;
+use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\BlockReason;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\ConsentBasis;
@@ -15,6 +17,7 @@ use Mozex\Campaigns\Enums\ListKind;
 use Mozex\Campaigns\Enums\MessageStatus;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Enums\SunsetReason;
+use Mozex\Campaigns\Models\AddressRun;
 use Mozex\Campaigns\Reports\AssetSummary;
 use Mozex\Campaigns\Reports\CampaignSummary;
 use Mozex\Campaigns\Reports\ListActivity;
@@ -163,12 +166,37 @@ class Schemas
     }
 
     /**
+     * A run of the address check (AddressChecks::row()).
+     */
+    public static function addressRun(JsonSchema $schema): Type
+    {
+        return $schema->object([
+            'status' => $schema->string()->enum(array_column(AddressRunStatus::cases(), 'value'))->required()->description('requested: the app\'s scheduler starts it within 5 minutes; unclaimed: the scheduler never did, so it isn\'t running; running; finished; failed: error says why; stopped: it never ended, as when a deploy killed it, and may be asked for again.'),
+            'since' => $schema->string()->required()->description('When it was asked for, started or ended, as its status says.'),
+            'scope' => $schema->string()->enum(AddressRun::SCOPES)->required(),
+            'newly_undeliverable' => $schema->integer()->required()->description('People not opted out, blocked or sunset it made undeliverable, so far while it runs.'),
+            'domains_left' => $schema->integer()->required()->description('Domains it had no time to look up, which the next check takes first.'),
+            'canary_failed' => $schema->boolean()->required()->description('True when the server\'s resolver couldn\'t be trusted, so no further domain was judged.'),
+            'error' => $schema->string()->nullable()->required(),
+        ]);
+    }
+
+    /**
+     * The verdict on an address, as a row and a person's whole carry it.
+     */
+    public static function verdict(JsonSchema $schema): Type
+    {
+        return $schema->string()->enum(array_column(AddressVerdict::cases(), 'value'))->description('How reachable the address is: undeliverable (no mail can reach it), risky (a sign that goes with bounces), unknown (nothing for or against it), likely, proven, or unchecked (no check has read it).');
+    }
+
+    /**
      * A subscriber in a page of them (SubscriberSummary::rows()).
      */
     public static function subscriberRow(JsonSchema $schema): Type
     {
         return $schema->object([
             ...static::subscriberBasics($schema),
+            'verdict' => static::verdict($schema)->required(),
             'lists' => $schema->array()->items($schema->object([
                 'key' => $schema->string()->nullable()->required(),
                 'status' => $schema->string()->enum(array_column(SubscriptionStatus::cases(), 'value'))->required(),

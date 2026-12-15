@@ -23,7 +23,7 @@ use Mozex\Campaigns\Reports\SubscriberSummary;
 
 #[Name('get_subscriber')]
 #[Title('Look up a subscriber')]
-#[Description('One address whole: details, engagement, whether and why it can\'t be mailed, every list with how it joined, custom fields, and its consent history newest first (what changed, on which list, on what basis, from where). The IP address and browser a change came from stay on the server.')]
+#[Description('One address whole: details, engagement, whether and why it can\'t be mailed, whether mail can reach the address at all, every list with how it joined, custom fields, and its consent history newest first (what changed, on which list, on what basis, from where). The IP address and browser a change came from stay on the server.')]
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
@@ -39,6 +39,12 @@ class GetSubscriberTool extends CampaignsTool
     {
         return [
             ...Schemas::subscriberBasics($schema, required: false),
+            'address' => $schema->object([
+                'verdict' => Schemas::verdict($schema)->required(),
+                'reasons' => $schema->array()->items($schema->string())->required()->description('What is against it, the first '.SubscriberSummary::REASONS.': the addresses topic of get_guide says what each means.'),
+                'checked_at' => $schema->string()->nullable()->required()->description('When a check last read the address; its domain is looked up on a schedule of its own.'),
+                'typo_of' => $schema->string()->nullable()->required()->description('What its domain was probably meant to be. A suggestion: never change an address on it.'),
+            ])->description('Whether mail can reach the address, as far as anyone can know without sending it one.'),
             'timezone' => $schema->string()->nullable(),
             'soft_bounces' => $schema->integer()->description('Temporary failures in a row; three block the address.'),
             'last_opened_at' => $schema->string()->nullable(),

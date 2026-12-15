@@ -618,6 +618,16 @@ class CampaignsException extends RuntimeException
         return new self("The fetched list of throwaway domains was not used: {$reason}. The copy in use stays.");
     }
 
+    public static function addressChecksNotMigrated(): self
+    {
+        return new self('The address checks need the 1.1 migration. Run php artisan campaigns:install, then php artisan migrate.');
+    }
+
+    public static function addressCheckWaiting(string $status, string $since): self
+    {
+        return new self("An address check is already {$status} (since {$since}). get_list_health's last_check shows when it ends.");
+    }
+
     public static function unknownResolver(string $name): self
     {
         return new self('campaigns.addresses.resolver (CAMPAIGNS_ADDRESSES_RESOLVER) names "'.mb_strimwidth($name, 0, 40, '...').'": it is "system" or "https". To look domains up another way, bind '.Resolver::class.' in a service provider.');

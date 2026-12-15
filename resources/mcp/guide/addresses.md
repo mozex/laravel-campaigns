@@ -1,0 +1,45 @@
+# Address checks
+
+A part of the guide for running this app's email campaigns: read it before the first campaign to any list, and before you ask for a check. The main guide's rules hold here too.
+
+A check reads each address and looks up in DNS whether its domain takes mail. It mails nobody and asks no mail server about a person, so it finds the addresses that can't work, never whether a mailbox is still open: an old Gmail or Yahoo address nobody has mailed yet can pass every check and bounce. Say so when the person asks whether a list is clean.
+
+## Verdicts
+
+Every address has one, worked out from what the checks found each time it is read:
+
+- `undeliverable`: no mail can reach it. No mailbox can have the address, or its domain takes no mail. A domain counts only once two lookups at least 20 hours apart agreed, or when nobody can register it.
+- `risky`: something about the address or its domain goes with bounces. Most risky addresses are still real people, so never treat one as a reason to remove or block someone.
+- `unknown`: checked, with nothing for or against it.
+- `unchecked`: no check has read it.
+
+A verdict changes nothing about who a campaign mails: `preview_audience` counts these people like any others.
+
+## Reasons
+
+`get_list_health` counts them in `by_reason`, and `get_subscriber` shows one person's in `address.reasons`. The app may add its own.
+
+- The address itself, undeliverable: `malformed`, `ip_domain` (a bare IP address for a domain), `gmail_name` (a name Gmail gives nobody).
+- The address itself, risky: `short_name` (a 6-character Gmail name), `provider_name` (a name Yahoo's or AOL's sign-up form refuses today), `gibberish` (typed at random, by the look of it), `role` (`info@`, `sales@`), `test_name` (`test@`).
+- Its domain, undeliverable: `dead` or `reserved` (kept for tests and examples), with why: `no_records` or `nxdomain` (it doesn't exist, or has no mail server), `null_mx` (it says itself that it takes no mail), `mx_nowhere` and `mx_loopback` (its mail servers lead nowhere).
+- Its domain, risky: `dead_once` (one lookup said it takes no mail, and a second hasn't agreed yet), `a_only` (no mail server named, only an address mail may be tried at), `private_mx`, `throwaway` (it hands out disposable addresses), `parked` (for sale or unused), `typo` (a domain in trouble that is one letter from a big provider's).
+
+## A list's health
+
+`get_list_health` takes a campaign, or lists and an audience as `preview_audience` does, or nothing for everyone. Read it before proposing a first campaign to a list, and tell the person how many people are undeliverable, risky and unchecked.
+
+- Every number but `targeted` counts the people not opted out, blocked or sunset.
+- `shared_inboxes` are Gmail inboxes that several of the addresses reach, since Gmail ignores dots and anything after a `+`: those people get a campaign more than once.
+- `domains` names only domains that at least 5 of these people are on, with `typo_of` for what a misspelled one probably meant. Never change an address on that guess: only the person can correct theirs.
+- `due` is what a check would do now. Its `undeliverable` and `unconfirmed` together are the most people that check can make undeliverable.
+
+## Asking for a check
+
+The app checks new and changed addresses and the domains due again every day, once a person has run `campaigns:check-addresses` on the server, first as a dry run and then with `--force`. Until then `get_overview`'s notes say so: ask them to run it, since only its dry run shows how many people sit on domains that take no mail.
+
+`check_addresses` asks for one now, after the person's approval (clients that support it ask them; otherwise ask yourself). Use it for a list that just came in, or before a campaign to people whose domains are due. Name the same people you read `get_list_health` for, and give the person its `due`.
+
+- It answers at once. The app's scheduler starts the check within 5 minutes, and it may take up to an hour on many domains.
+- `last_check` in `get_list_health` (and `addresses.last_check` in `get_overview`) shows where it stands. `unclaimed` means the app's scheduler isn't running, which the person must fix. `failed` says why. After `stopped`, ask for it again.
+- `canary_failed` means the server's DNS can't be trusted, so no domain was judged: the person runs `campaigns:check --network` on the server.
+- A domain that said once that it takes no mail needs a second check at least 20 hours later before anyone on it is undeliverable.

@@ -10,39 +10,46 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Mozex\Campaigns\Addresses\Address;
 use Mozex\Campaigns\Addresses\AddressRules;
+use Mozex\Campaigns\Addresses\AddressScope;
 use Mozex\Campaigns\Addresses\CheckResult;
 use Mozex\Campaigns\Addresses\DomainCheck;
 use Mozex\Campaigns\Addresses\DomainMarks;
+use Mozex\Campaigns\Addresses\Verdicts;
+use Mozex\Campaigns\Addresses\VerdictTally;
 use Mozex\Campaigns\CampaignsException;
+use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Enums\Throwaway;
 use Mozex\Campaigns\Models\AddressRun;
-use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\Subscription;
+use Throwable;
 
 /**
  * Reads what can be known about subscribers' addresses without mailing
- * them, for everyone, one list's subscribers or one subscriber, and writes
- * it beside them: facts only, which say nothing yet about who is mailed.
+ * them, for whom the scope says, and writes it beside them: facts only,
+ * from which the verdict on each address follows (Addresses\Verdicts).
  *
  * Three passes. The addresses first, since they ask nothing of the network:
  * each one new, changed or read by other rules is read by the address
  * checks, and its row gets the domain and Gmail inbox it lacks. Every row
  * is held against its own address, so one changed by code that doesn't know
  * these columns (a query, a model loaded before they were written, a worker
- * still on an older version) is read again too. Then the domains due a lookup, in batches each behind a canary,
- * until the time runs out: what is left stays due. Then the marks the lists
- * give every domain, looked up now or not.
+ * still on an older version) is read again too. Then the domains due a
+ * lookup, in batches each behind a canary, until the time runs out: what is
+ * left stays due. Then the marks the lists give every domain, looked up now
+ * or not.
  *
- * Without $write it reads and looks up the same and keeps nothing: each
- * block of addresses is written and rolled back, the domains' answers stay
- * in memory. Every write is short and stands by itself, so a run may be
- * stopped anywhere and run again, and it lands only on the row as it was
- * read: an address or a domain that changed meanwhile is left for the next
- * run. No message here names an address, but a database error's does, so
- * callers pass it through DatabaseErrors::scrubbed().
+ * Without $write it reads and looks up the same and keeps nothing, the
+ * domains' answers in memory, and counts what the same run would. Every
+ * write is short and stands by itself, so a run may be stopped anywhere and
+ * run again, and it lands only on the row as it was read: an address or a
+ * domain that changed meanwhile is left for the next run. People made
+ * undeliverable are counted with the write that did it, so a run stopped
+ * half way keeps its count and two runs at once count nobody twice. No
+ * message here names an address, but a database error's does, so callers
+ * pass it through DatabaseErrors::scrubbed().
  */
 class CheckAddressesAction
 {
@@ -71,30 +78,57 @@ class CheckAddressesAction
     /**
      * @param  bool  $byHand  whether a person started it, rather than the schedule
      * @param  ?int  $seconds  how long it may look domains up (default: campaigns.addresses.minutes)
+     * @param  ?AddressRun  $run  the row of a run asked for, which this one fills in; else it makes its own
      * @param  ?Closure(int, int): void  $progress  told how many of the domains due were looked up, after each batch
      *
-     * @throws CampaignsException when campaigns.addresses holds something that can't be used
+     * @throws CampaignsException when campaigns.addresses holds something that can't be used, or a part of the audience is gone
      */
     public function execute(
         bool $write,
-        ?CampaignList $list = null,
-        ?int $subscriberId = null,
+        ?AddressScope $scope = null,
         bool $byHand = true,
         ?int $seconds = null,
+        ?AddressRun $run = null,
         ?Closure $progress = null,
     ): CheckResult {
-        $result = new CheckResult;
-        $run = $write && $subscriberId === null ? AddressRun::query()->create([
-            'by_hand' => $byHand,
-            'scope' => $list === null ? AddressRun::EVERYONE : AddressRun::ONE_LIST,
-            'started_at' => now(),
-        ]) : null;
+        $scope ??= AddressScope::everyone();
 
-        $people = $this->addresses($this->subscribers($list, $subscriberId), $write, $result);
-        $looked = $this->lookUp(array_map(strval(...), array_keys($people)), $write, $seconds ?? static::minutes() * 60, $result, $progress);
-        $this->mark($people, $looked, $write, $result);
+        if ($write && $scope->kind !== null) {
+            $run ??= AddressRun::query()->create(['by_hand' => $byHand, 'scope' => $scope->kind, 'started_at' => now()]);
+        }
+
+        try {
+            return $this->run($write, $scope, $seconds ?? static::minutes() * 60, $run, $progress);
+        } catch (Throwable $exception) {
+            // Its row would otherwise read as running for an hour.
+            rescue(fn () => $run?->fail($exception), report: false);
+
+            throw $exception;
+        }
+    }
+
+    /**
+     * @param  ?Closure(int, int): void  $progress
+     */
+    protected function run(bool $write, AddressScope $scope, int $seconds, ?AddressRun $run, ?Closure $progress): CheckResult
+    {
+        $result = new CheckResult;
+        $lists = $scope->lists();
+
+        foreach ($lists as $key) {
+            $result->lists[$key] = ['people' => 0, 'undeliverable_before' => 0, 'undeliverable_after' => 0, 'unconfirmed' => 0];
+        }
+
+        $tally = new VerdictTally($lists);
+        $people = $this->addresses($scope->query()->select([
+            'id', 'email', 'domain', 'inbox', 'address_rules', 'address_checksum', ...Verdicts::ADDRESS_COLUMNS,
+        ])->toBase(), array_keys($lists), $write, $tally, $result, $run);
+        $looked = $this->lookUp(array_map(strval(...), array_keys($people)), $write, $seconds, $tally, $result, $run, $progress);
+        $this->mark($people, $looked, $write, $tally, $result);
+        $tally->settleRest($result);
 
         $run?->update([
+            'audience' => null,
             'addresses' => $result->read,
             'domains' => $result->lookedUp,
             'domains_left' => $result->left,
@@ -116,63 +150,41 @@ class CheckAddressesAction
     }
 
     /**
-     * The rows the run is about.
-     */
-    protected function subscribers(?CampaignList $list, ?int $subscriberId): Builder
-    {
-        $query = Subscriber::query()->select(['id', 'email', 'domain', 'inbox', 'address_rules', 'address_checksum']);
-
-        if ($subscriberId !== null) {
-            $query->whereKey($subscriberId);
-        }
-
-        if ($list !== null) {
-            $query->whereIn('id', Subscription::query()
-                ->select('subscriber_id')
-                ->where('list_id', $list->id)
-                ->where('status', SubscriptionStatus::Subscribed));
-        }
-
-        // Plain rows: a model for each would cost more than the checks.
-        return $query->toBase();
-    }
-
-    /**
      * The people on each domain that can be looked up.
      *
+     * @param  list<int>  $listIds  the lists whose people are counted apart
      * @return array<string, int>
      */
-    protected function addresses(Builder $subscribers, bool $write, CheckResult $result): array
+    protected function addresses(Builder $subscribers, array $listIds, bool $write, VerdictTally $tally, CheckResult $result, ?AddressRun $run): array
     {
         $rules = $this->rules->fingerprint();
         $people = [];
 
-        $subscribers->chunkById(static::CHUNK, function (Collection $rows) use ($rules, $write, $result, &$people): void {
+        // Plain rows: a model for each would cost more than the checks.
+        $subscribers->chunkById(static::CHUNK, function (Collection $rows) use ($rules, $listIds, $write, $tally, $result, $run, &$people): void {
+            $addresses = $rows->mapWithKeys(fn (object $row): array => [(int) $row->id => Address::parse((string) $row->email)])->all();
+            $this->findDomains($addresses, $tally);
+            $counted = $this->counted(array_keys($addresses), $listIds);
             $changes = [];
 
             foreach ($rows as $row) {
-                $address = Address::parse((string) $row->email);
+                $address = $addresses[(int) $row->id];
                 $domain = $address->storedDomain();
                 $inbox = $address->inbox();
+                $before = $after = Verdicts::ofAddress($row);
                 $result->people++;
 
                 if ($domain !== null) {
                     $people[$domain] = ($people[$domain] ?? 0) + 1;
                 }
 
-                if ($row->address_rules !== null && (int) $row->address_rules === $rules
-                    && $row->address_checksum !== null && (int) $row->address_checksum === $address->checksum()
-                    && $row->domain === $domain && $row->inbox === $inbox) {
-                    continue;
-                }
+                if ($row->address_rules === null || (int) $row->address_rules !== $rules
+                    || $row->address_checksum === null || (int) $row->address_checksum !== $address->checksum()
+                    || $row->domain !== $domain || $row->inbox !== $inbox) {
+                    $read = $this->rules->read($address);
+                    $result->address($read['state'], $read['reasons']);
 
-                $read = $this->rules->read($address);
-                $result->address($read['state'], $read['reasons']);
-
-                $changes[] = [
-                    'id' => $row->id,
-                    'email' => $row->email,
-                    'values' => [
+                    $values = [
                         'domain' => $domain,
                         'inbox' => $inbox,
                         'address_state' => $read['state']->value,
@@ -180,12 +192,25 @@ class CheckAddressesAction
                         'address_rules' => $rules,
                         'address_checksum' => $address->checksum(),
                         'address_checked_at' => now(),
-                    ],
-                ];
+                    ];
+                    $after = Verdicts::ofAddress((object) $values);
+
+                    $changes[] = [
+                        'row' => $row,
+                        'values' => $values,
+                        'left_out' => isset($counted[(int) $row->id]) && $tally->leavesOut($domain, $before, $after),
+                    ];
+                }
+
+                if (isset($counted[(int) $row->id])) {
+                    $tally->add($domain, $before, $after, $counted[(int) $row->id]);
+                }
             }
 
             foreach (array_chunk($changes, static::WRITES) as $block) {
-                $this->writeAddresses($block, $write);
+                $this->leftOut($write
+                    ? $this->writeAddresses($block)
+                    : count(array_filter(array_column($block, 'left_out'))), $result, $run);
             }
         });
 
@@ -193,33 +218,100 @@ class CheckAddressesAction
     }
 
     /**
-     * Each row only while it still holds the address that was read: one
-     * changed meanwhile would keep the old address's facts for good. Their
-     * updated_at stays, since nothing about the person changed.
+     * Keeps what the domains on these addresses say now, before anything in
+     * this run changes them.
      *
-     * @param  list<array{id: int|string, email: string, values: array<string, mixed>}>  $block
+     * @param  array<int, Address>  $addresses
      */
-    protected function writeAddresses(array $block, bool $write): void
+    protected function findDomains(array $addresses, VerdictTally $tally): void
     {
-        $connection = (new Subscriber)->getConnection();
-        $update = function () use ($block): void {
-            foreach ($block as $change) {
-                Subscriber::query()->toBase()->where('id', $change['id'])->where('email', $change['email'])->update($change['values']);
+        $names = [];
+
+        foreach ($addresses as $address) {
+            $domain = $address->storedDomain();
+
+            if ($domain !== null && ! $tally->knows($domain)) {
+                $names[$domain] = true;
             }
-        };
-
-        if ($write) {
-            $connection->transaction($update, static::ATTEMPTS);
-
-            return;
         }
 
-        $connection->beginTransaction();
+        $names = array_map(strval(...), array_keys($names));
+        $domains = Verdicts::domains($names);
 
-        try {
-            $update();
-        } finally {
-            $connection->rollBack();
+        foreach ($names as $name) {
+            $tally->find($name, Verdicts::ofDomain($domains[$name] ?? null));
+        }
+    }
+
+    /**
+     * Which of the subscribers the verdicts are counted among, with the
+     * lists counted apart that each is on.
+     *
+     * @param  list<int>  $ids
+     * @param  list<int>  $listIds
+     * @return array<int, list<int>>
+     */
+    protected function counted(array $ids, array $listIds): array
+    {
+        $counted = [];
+
+        foreach (Subscriber::query()->whereIntegerInRaw('id', $ids)->notStopped()->toBase()->pluck('id') as $id) {
+            $counted[(int) $id] = [];
+        }
+
+        $subscriptions = $listIds === [] || $counted === [] ? [] : Subscription::query()
+            ->whereIn('list_id', $listIds)
+            ->where('status', SubscriptionStatus::Subscribed)
+            ->whereIntegerInRaw('subscriber_id', array_keys($counted))
+            ->toBase()
+            ->get(['subscriber_id', 'list_id']);
+
+        foreach ($subscriptions as $subscription) {
+            $counted[(int) $subscription->subscriber_id][] = (int) $subscription->list_id;
+        }
+
+        return $counted;
+    }
+
+    /**
+     * Each row only while it still holds the address that was read and
+     * nothing else has read it since: one changed meanwhile would keep the
+     * old address's facts for good. Their updated_at stays, since nothing
+     * about the person changed. Returns how many people it made
+     * undeliverable.
+     *
+     * @param  list<array{row: object, values: array<string, mixed>, left_out: bool}>  $block
+     */
+    protected function writeAddresses(array $block): int
+    {
+        return (int) (new Subscriber)->getConnection()->transaction(function () use ($block): int {
+            $leftOut = 0;
+
+            foreach ($block as ['row' => $row, 'values' => $values, 'left_out' => $leaves]) {
+                $written = Subscriber::query()->toBase()
+                    ->where('id', $row->id)
+                    ->where('email', $row->email)
+                    ->where('address_rules', $row->address_rules)
+                    ->where('address_checksum', $row->address_checksum)
+                    ->update($values);
+
+                $leftOut += $leaves && $written > 0 ? 1 : 0;
+            }
+
+            return $leftOut;
+        }, static::ATTEMPTS);
+    }
+
+    /**
+     * Counts people this run made undeliverable, in its row at once: a run
+     * stopped half way leaves them undeliverable, and no later one would
+     * count them.
+     */
+    protected function leftOut(int $people, CheckResult $result, ?AddressRun $run): void
+    {
+        if ($people > 0) {
+            $result->newlyUndeliverable += $people;
+            $run?->increment('newly_undeliverable', $people);
         }
     }
 
@@ -232,7 +324,7 @@ class CheckAddressesAction
      * @param  ?Closure(int, int): void  $progress
      * @return array<string, array<string, mixed>>
      */
-    protected function lookUp(array $domains, bool $write, int $seconds, CheckResult $result, ?Closure $progress): array
+    protected function lookUp(array $domains, bool $write, int $seconds, VerdictTally $tally, CheckResult $result, ?AddressRun $run, ?Closure $progress): array
     {
         $until = microtime(true) + $seconds;
         $outOfTime = fn (): bool => microtime(true) >= $until;
@@ -255,12 +347,16 @@ class CheckAddressesAction
 
             foreach ($findings as $name => $finding) {
                 $domain = $rows[$name] ?? Domain::unchecked((string) $name);
+                $before = Verdicts::ofDomain((object) $domain->getAttributes());
                 DomainCheck::settle($domain, $finding, now());
+                $died = $before !== AddressVerdict::Undeliverable && Verdicts::ofDomain((object) $domain->getAttributes()) === AddressVerdict::Undeliverable;
 
-                if ($write) {
-                    $this->writeDomain($domain);
-                } else {
+                if (! $write) {
                     $looked[(string) $name] = $domain->getAttributes();
+                }
+
+                if ((! $write || $this->writeDomain($domain)) && $died) {
+                    $this->leftOut($tally->onlyThrough((string) $name), $result, $run);
                 }
             }
 
@@ -317,19 +413,16 @@ class CheckAddressesAction
     /**
      * A domain's answer, only while its row says what it was held against:
      * a run beside this one, or news of a delivery, may have changed it.
+     * Returns whether it was written.
      */
-    protected function writeDomain(Domain $domain): void
+    protected function writeDomain(Domain $domain): bool
     {
-        if (! $domain->exists) {
-            return;
-        }
-
-        Domain::query()
+        return $domain->exists && Domain::query()
             ->whereKey($domain->id)
             ->where('state', $domain->getRawOriginal('state'))
             ->where('checked_at', $domain->getRawOriginal('checked_at'))
             ->where('dead_at', $domain->getRawOriginal('dead_at'))
-            ->update($domain->getDirty());
+            ->update($domain->getDirty()) > 0;
     }
 
     /**
@@ -340,7 +433,7 @@ class CheckAddressesAction
      * @param  array<string, int>  $people
      * @param  array<string, array<string, mixed>>  $looked
      */
-    protected function mark(array $people, array $looked, bool $write, CheckResult $result): void
+    protected function mark(array $people, array $looked, bool $write, VerdictTally $tally, CheckResult $result): void
     {
         $domains = array_map(strval(...), array_keys($people));
 
@@ -362,6 +455,7 @@ class CheckAddressesAction
             }
 
             $result->domain($domain, $people[$domain->domain]);
+            $tally->settle($domain->domain, (object) $domain->getAttributes(), $result);
         }
     }
 

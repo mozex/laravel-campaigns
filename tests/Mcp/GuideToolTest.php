@@ -80,9 +80,9 @@ beforeEach(function (): void {
  */
 function namedTools(string $file): array
 {
-    preg_match_all('/`((?:get|list|create|update|archive|add|remove|set|unsubscribe|block|unblock|preview|run|restore|send|start|pause|resume|slow|speed|cancel|duplicate|save)(?:_[a-z]+)+)`/', (string) file_get_contents($file), $matches);
+    preg_match_all('/`((?:get|list|create|update|archive|add|remove|set|unsubscribe|block|unblock|preview|run|restore|send|start|pause|resume|slow|speed|cancel|duplicate|save|check)(?:_[a-z]+)+)`/', (string) file_get_contents($file), $matches);
 
-    return array_values(array_diff(array_unique($matches[1]), ['start_error', 'list_sources', 'list_status', 'unsubscribe_rate', 'unsubscribe_min_sends']));
+    return array_values(array_diff(array_unique($matches[1]), ['start_error', 'list_sources', 'list_status', 'unsubscribe_rate', 'unsubscribe_min_sends', 'check_after', 'check_results']));
 }
 
 /**
@@ -132,6 +132,22 @@ it('gives the guide and the app\'s resources to a reader, and a resource a page 
     // A client that sends "" for an argument it leaves out gets the guide.
     expect(structuredContent(agent(Rights::Read)->tool(GetGuideTool::class, ['resource' => '', 'page' => ''])->assertOk())['guide'])
         ->toBe(GuideResource::text());
+});
+
+it('gives a topic of the guide on its own, and refuses one it doesn\'t have', function (): void {
+    foreach (GuideResource::TOPICS as $topic) {
+        $answer = structuredContent(agent(Rights::Read)->tool(GetGuideTool::class, ['topic' => $topic])->assertOk());
+
+        expect($answer)->toBe(['guide' => GuideResource::topic($topic), 'resources' => null, 'resources_total' => null, 'page' => null])
+            ->and($answer['guide'])->toStartWith('# ')
+            // The guide says when to read each.
+            ->and(GuideResource::text())->toContain("- `{$topic}`: ");
+    }
+
+    expect(GuideResource::TOPICS)->toBe(array_map(fn (string $path): string => basename($path, '.md'), glob(dirname(GuideResource::PATH).'/guide/*.md') ?: []));
+
+    agent(Rights::Read)->tool(GetGuideTool::class, ['topic' => 'nope'])->assertHasErrors(['topic']);
+    agent(Rights::Read)->tool(GetGuideTool::class, ['topic' => 'people', 'resource' => 'members'])->assertHasErrors(['resource']);
 });
 
 it('leaves out and reports a resource whose description fails, the guide still answering', function (): void {
@@ -186,12 +202,13 @@ it('keeps the guide beside the most resources it names under the answer limit', 
         ->and(mb_strlen((string) json_encode($guide, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)))->toBeLessThan(CampaignsTool::RESULT_LIMIT);
 })->with('costly characters');
 
-it('names in its guidance only tools the server has, and every tool in its guide', function (): void {
+it('names in its guidance only tools the server has, and every tool in its guide or a topic of it', function (): void {
     $root = dirname(__DIR__, 2).'/';
     $tools = serverTools();
     $files = [
         'resources/mcp/instructions.md',
         'resources/mcp/guide.md',
+        ...array_map(fn (string $topic): string => "resources/mcp/guide/{$topic}.md", GuideResource::TOPICS),
         'resources/boost/skills/laravel-campaigns/SKILL.md',
         'resources/boost/guidelines/core.blade.php',
         'README.md',
@@ -202,8 +219,10 @@ it('names in its guidance only tools the server has, and every tool in its guide
         expect(array_values(array_diff(namedTools($root.$file), $tools)))->toBe([], "{$file} names a tool the server doesn't have.");
     }
 
+    $guided = array_merge(...array_map(fn (string $file): array => namedTools($root.$file), array_filter($files, fn (string $file): bool => str_starts_with($file, 'resources/mcp/guide'))));
+
     expect(count($files))->toBeGreaterThan(20)
-        ->and(array_values(array_diff($tools, namedTools($root.'resources/mcp/guide.md'))))->toBe([], 'The guide never names these tools.');
+        ->and(array_values(array_diff($tools, $guided)))->toBe([], 'Neither the guide nor a topic of it names these tools.');
 });
 
 it('leaves an app room for its own instructions', function (): void {

@@ -6,6 +6,7 @@ namespace Mozex\Campaigns\Reports;
 
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
+use Mozex\Campaigns\Addresses\Verdicts;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\ConsentRecord;
 use Mozex\Campaigns\Models\Subscriber;
@@ -44,6 +45,8 @@ class SubscriberSummary
 
     public const META_LENGTH = 150;
 
+    public const REASONS = 10;
+
     /**
      * Rows for a page of subscribers, with their subscriptions loaded.
      *
@@ -55,9 +58,11 @@ class SubscriberSummary
         $subscribers = collect($subscribers)->values();
         $keys = static::listKeys($subscribers->flatMap(fn (Subscriber $subscriber): Collection => $subscriber->subscriptions->pluck('list_id'))->all());
         $ignored = Engagement::ignoredEmails($subscribers);
+        $verdicts = Verdicts::of($subscribers);
 
         return $subscribers->map(fn (Subscriber $subscriber): array => [
             ...static::basics($subscriber, $ignored[$subscriber->id] ?? 0, static::NAME_LENGTH),
+            'verdict' => $verdicts[$subscriber->id]['verdict']->value,
             'lists' => $subscriber->subscriptions
                 ->sortBy('list_id')
                 ->take(static::ROW_LISTS)
@@ -83,10 +88,17 @@ class SubscriberSummary
     {
         $subscriptions = $subscriber->subscriptions()->orderBy('list_id')->limit(static::DETAIL_LISTS)->get();
         $records = $subscriber->consentRecords()->orderByDesc('occurred_at')->orderByDesc('id')->limit(static::LEDGER_ENTRIES)->get();
+        $address = Verdicts::of([$subscriber])[$subscriber->id];
         $keys = static::listKeys([...$subscriptions->pluck('list_id')->all(), ...$records->pluck('list_id')->filter()->all()]);
 
         return [
             ...static::basics($subscriber, Engagement::ignoredEmails([$subscriber])[$subscriber->id] ?? 0),
+            'address' => [
+                'verdict' => $address['verdict']->value,
+                'reasons' => array_slice($address['reasons'], 0, static::REASONS),
+                'checked_at' => $address['checked_at'],
+                'typo_of' => $address['typo_of'],
+            ],
             'timezone' => ShownText::of($subscriber->timezone),
             'soft_bounces' => $subscriber->soft_bounces,
             'last_opened_at' => static::date($subscriber->last_opened_at),
