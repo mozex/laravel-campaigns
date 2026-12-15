@@ -625,7 +625,7 @@ class CampaignsException extends RuntimeException
 
     public static function addressCheckWaiting(string $status, string $since): self
     {
-        return new self("An address check is already {$status} (since {$since}). get_list_health's last_check shows when it ends.");
+        return new self("An address check is already {$status} (since {$since}). get_list_health's last_request shows when it ends.");
     }
 
     public static function unknownResolver(string $name): self

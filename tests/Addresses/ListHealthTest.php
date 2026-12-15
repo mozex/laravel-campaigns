@@ -10,7 +10,9 @@ use Mozex\Campaigns\Addresses\ListHealth;
 use Mozex\Campaigns\Addresses\Verdicts;
 use Mozex\Campaigns\Contracts\AddressCheck;
 use Mozex\Campaigns\Enums\AddressVerdict;
+use Mozex\Campaigns\Enums\DomainState;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
+use Mozex\Campaigns\Models\AddressRun;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Subscriber;
@@ -23,6 +25,17 @@ class OurOwnCheck implements AddressCheck
     public function check(Address $address): AddressFinding
     {
         return AddressFinding::warn('our_own');
+    }
+}
+
+/**
+ * Calls every address at one company impossible.
+ */
+class FailsCompany implements AddressCheck
+{
+    public function check(Address $address): AddressFinding
+    {
+        return $address->domain === 'company.io' ? AddressFinding::fail('company') : AddressFinding::pass();
     }
 }
 
@@ -134,6 +147,38 @@ it('counts a list\'s people by verdict and reason, and names only domains enough
         ->domains->toHaveCount(2)
         ->due->toMatchArray(['domains' => 0, 'unconfirmed' => 0]);
 })->with('databases');
+
+it('tells the most people a check can make undeliverable, and no fewer than it does', function (string $driver, Closure $change): void {
+    useDatabase($driver);
+
+    foreach (['ann@company.io', 'tom@company.io', 'mia@example.com'] as $email) {
+        Subscriber::factory()->create(['email' => $email]);
+    }
+
+    $dns = fn () => resolveDomains(['company.io' => 'mx.company.io'], ['mx.company.io' => '93.184.216.34']);
+    $dns();
+    Artisan::call('campaigns:check-addresses', ['--force' => true]);
+    $change();
+    $dns();
+    $due = app(ListHealth::class)->of(AddressScope::everyone())['due'];
+    Artisan::call('campaigns:check-addresses', ['--force' => true]);
+    $run = AddressRun::query()->orderByDesc('id')->firstOrFail();
+
+    expect($run->newly_undeliverable)->toBeGreaterThan(0)
+        ->and($due['undeliverable'] + $due['unconfirmed'])->toBe($run->newly_undeliverable)
+        ->and($due['addresses'])->toBe($run->addresses)
+        ->and($due['domains'])->toBe($run->domains);
+})->with('databases')->with([
+    'the rules changed' => [function (): void {
+        config()->set('campaigns.addresses.checks.ours', FailsCompany::class);
+    }],
+    'an address changed by a query' => [function (): void {
+        Subscriber::query()->where('email', 'ann@company.io')->toBase()->update(['email' => 'a..n@company.io']);
+    }],
+    'a reserved name its run couldn\'t settle' => [function (): void {
+        Domain::query()->where('domain', 'example.com')->update(['state' => DomainState::Unknown, 'reason' => null, 'check_after' => null]);
+    }],
+]);
 
 it('counts everyone, or only an audience\'s people', function (): void {
     $list = troubledList();

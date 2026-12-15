@@ -27,13 +27,14 @@ class AddressChecks
 
     /**
      * The latest run that wrote, whoever started it and whomever it was
-     * about; null when none has.
+     * about, or the latest asked for through check_addresses, which the
+     * daily run may come after; null when there is none.
      *
      * @return ?array{status: value-of<AddressRunStatus>, since: string, scope: value-of<AddressRun::SCOPES>, newly_undeliverable: int, domains_left: int, canary_failed: bool, error: ?string}
      */
-    public static function last(): ?array
+    public static function last(bool $requested = false): ?array
     {
-        $run = AddressRun::query()->orderByDesc('id')->first();
+        $run = AddressRun::query()->when($requested, fn (Builder $query): Builder => $query->whereNotNull('requested_at'))->orderByDesc('id')->first();
 
         return $run === null ? null : static::row($run);
     }
@@ -93,7 +94,7 @@ class AddressChecks
         $last = AddressRun::query()->whereNotNull('finished_at')->orderByDesc('id')->first();
 
         return $last?->canary_failed === true
-            ? 'The last address check judged no domain: the server\'s resolver didn\'t find the mail servers of campaigns.addresses.canary. php artisan campaigns:check --network shows what it answers.'.Docs::see(Docs::ADDRESSES)
+            ? 'The last address check stopped looking domains up: the server\'s resolver didn\'t find the mail servers of campaigns.addresses.canary, so it can\'t be trusted. php artisan campaigns:check --network shows what it answers.'.Docs::see(Docs::ADDRESSES)
             : null;
     }
 }

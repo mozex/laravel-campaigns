@@ -72,12 +72,13 @@ class GetListHealthTool extends CampaignsTool
                 'people' => $schema->integer()->required(),
             ])->description('Such domains with fewer people, never named: a small one may name its person.'),
             'due' => $schema->object([
-                'addresses' => $schema->integer()->required()->description('No check has read them yet.'),
-                'undeliverable' => $schema->integer()->required()->description('Of those, the ones no lookup can save: no mailbox can have them, or their domain is known to take no mail.'),
+                'addresses' => $schema->integer()->required()->description('Addresses no check has read as they stand, by today\'s rules.'),
+                'undeliverable' => $schema->integer()->required()->description('People it makes undeliverable whatever DNS answers: no mailbox can have their address, or their domain is known to take no mail.'),
                 'domains' => $schema->integer()->required()->description('Domains due a lookup.'),
                 'unconfirmed' => $schema->integer()->required()->description('People on domains due a lookup that said once they take no mail: if the lookup agrees, they become undeliverable. With undeliverable, the most people a check now can make undeliverable.'),
-            ])->description('What a check would do now.'),
-            'last_check' => Schemas::addressRun($schema)->nullable()->description('The latest address check, whomever it was about; null before the first.'),
+            ])->description('What a check would do now for these people; it reads the opted out, blocked and sunset of them too.'),
+            'last_check' => Schemas::addressRun($schema)->nullable()->description('The latest address check, whoever started it and whomever it was about; null before the first.'),
+            'last_request' => Schemas::addressRun($schema)->nullable()->description('The latest one asked for with check_addresses; null when none was.'),
         ];
     }
 
@@ -90,6 +91,7 @@ class GetListHealthTool extends CampaignsTool
         return Response::structured([
             ...$health->of(static::people($request)),
             'last_check' => AddressChecks::last(),
+            'last_request' => AddressChecks::last(requested: true),
         ]);
     }
 }

@@ -307,7 +307,7 @@ it('counts the verdicts before and after for everyone and each default list, amo
         ->toContain('| members | 2 | 0 | 1 | 2 |')
         ->toContain('| readers | 3 | 0 | 1 | 2 |')
         ->not->toContain('| other')
-        ->toContain('Undeliverable by this run: 3. On domains that said once they take no mail, which a check 20 hours later confirms or clears: 1.')
+        ->toContain('Undeliverable by this run, on any list: 3. On domains that said once they take no mail, which a check 20 hours later confirms or clears: 1.')
         ->and(str_replace("Dry run: nothing was written. Run it again with --force to keep what it found.\n", '', $dry))->toBe($real)
         ->and(AddressRun::query()->sole()->newly_undeliverable)->toBe(3);
 
@@ -323,7 +323,7 @@ it('counts the verdicts before and after for everyone and each default list, amo
     expect($numbers($dry))
         ->toContain('| Undeliverable: no mail can reach them | 3 | 4 |')
         ->toContain('| members | 2 | 1 | 2 | 2 |')
-        ->toContain('Undeliverable by this run: 1.')
+        ->toContain('Undeliverable by this run, on any list: 1.')
         ->and($numbers($real))->toContain('| members | 2 | 1 | 2 | 2 |')
         ->and($numbers($again))->toContain('| Undeliverable: no mail can reach them | 4 | 4 |')
         ->and(AddressRun::query()->orderBy('id')->pluck('newly_undeliverable')->all())->toBe([3, 1, 0]);
@@ -375,7 +375,111 @@ it('counts people another run made undeliverable meanwhile for that run alone, a
         ->and(AddressRun::startedByHand())->toBeTrue();
 })->with('databases');
 
+it('counts nobody as made undeliverable whose dead domain the same run finds alive', function (string $driver): void {
+    useDatabase($driver);
+    olderSubscriber('ann@back.io');
+    olderSubscriber('tom@back.io');
+    olderSubscriber('jd@gmail.com');
+    Domain::factory()->dead()->due()->create(['domain' => 'back.io']);
+    $dns = fn () => resolveDomains(['back.io' => 'mx.back.io'], ['mx.back.io' => '93.184.216.34']);
+
+    $dns();
+    [, $dry] = checkAddresses();
+    $dns();
+    [, $real] = checkAddresses(['--force' => true]);
+
+    expect($dry)->toContain('Undeliverable by this run, on any list: 1.')
+        ->and($real)->toContain('Undeliverable by this run, on any list: 1.')
+        ->and(AddressRun::query()->sole()->newly_undeliverable)->toBe(1);
+})->with('databases');
+
+it('counts everyone on a domain that dies, whomever the run was about', function (string $driver): void {
+    useDatabase($driver);
+    $list = CampaignList::factory()->create(['key' => 'readers']);
+    subscriberOn([$list], ['email' => 'ann@gone.io']);
+    subscriberOn([$list], ['email' => 'new@gone.io']);
+
+    foreach (['tom@gone.io', 'lee@gone.io'] as $email) {
+        olderSubscriber($email);
+    }
+
+    olderSubscriber('out@gone.io')->update(['opted_out_at' => now()]);
+    resolveDomains(['gone.io' => 'mx.gone.io'], ['mx.gone.io' => '93.184.216.34']);
+    checkAddresses(['--force' => true]);
+    // One signed up since, which this run reads as well.
+    Subscriber::query()->where('email', 'new@gone.io')->sole()->forceFill(Subscriber::UNCHECKED)->save();
+    Domain::query()->update(['state' => DomainState::DeadOnce, 'dead_at' => now()->subDays(2), 'check_after' => null]);
+    $dns = fn () => resolveDomains(['gone.io' => []], ['gone.io' => []]);
+
+    $dns();
+    [, $dry] = checkAddresses(['--list' => 'readers']);
+    $dns();
+    [, $real] = checkAddresses(['--list' => 'readers', '--force' => true]);
+
+    expect($dry)->toContain('Undeliverable by this run, on any list: 4.')
+        ->and($real)->toContain('Undeliverable by this run, on any list: 4.')
+        ->and(AddressRun::query()->orderByDesc('id')->first()?->newly_undeliverable)->toBe(4);
+})->with('databases');
+
 describe('a check asked for through the MCP server', function (): void {
+    it('ends as failed when the checks can\'t even be built, so another can be asked for', function (): void {
+        Exceptions::fake();
+        olderSubscriber('mia@company.io');
+        $run = app(RequestAddressCheckAction::class)->execute(AddressScope::everyone());
+        config()->set('campaigns.addresses.resolver', 'cloudflare');
+        (new CampaignsServiceProvider(app()))->packageRegistered();
+
+        expect(checkAddresses(['--requested' => true])[0])->toBe(1)
+            ->and($run->refresh())->status()->toBe(AddressRunStatus::Failed)->error->toContain('names "cloudflare"');
+
+        resolveDomains();
+        expect(app(RequestAddressCheckAction::class)->execute(AddressScope::everyone())->status())->toBe(AddressRunStatus::Requested);
+    });
+
+    it('never keeps the daily check from running, whatever an app\'s own code throws in it', function (): void {
+        Exceptions::fake();
+        $subscriber = olderSubscriber('mia@company.io');
+        AddressRun::factory()->create();
+        $run = app(RequestAddressCheckAction::class)->execute(AddressScope::everyone());
+        resolveDomains();
+        $first = true;
+        app()->bind(CheckAddressesAction::class, function ($app) use (&$first): CheckAddressesAction {
+            if ($first) {
+                $first = false;
+
+                throw new LogicException('The app\'s own.');
+            }
+
+            return $app->build(CheckAddressesAction::class);
+        });
+
+        expect(checkAddresses(['--force' => true, '--scheduled' => true])[0])->toBe(1)
+            ->and($run->refresh())->status()->toBe(AddressRunStatus::Failed)->error->toContain('LogicException')
+            ->and($subscriber->refresh()->address_state)->toBe(AddressState::Pass);
+        Exceptions::assertReported(LogicException::class);
+    });
+
+    it('waits through a scheduled dry run, which writes nothing', function (): void {
+        olderSubscriber('mia@company.io');
+        resolveDomains();
+        $run = app(RequestAddressCheckAction::class)->execute(AddressScope::everyone());
+
+        checkAddresses(['--scheduled' => true]);
+
+        expect($run->refresh()->status())->toBe(AddressRunStatus::Requested);
+    });
+
+    it('may be about one subscriber', function (): void {
+        $subscriber = olderSubscriber('mia@company.io');
+        olderSubscriber('sam@company.io');
+        resolveDomains();
+        app(RequestAddressCheckAction::class)->execute(AddressScope::subscriber($subscriber->id));
+
+        checkAddresses(['--requested' => true]);
+
+        expect(Subscriber::query()->whereNotNull('address_state')->pluck('id')->all())->toBe([$subscriber->id]);
+    });
+
     it('is taken by the schedule\'s next look, for the people it was asked for, and starts no daily check', function (): void {
         $list = CampaignList::factory()->create(['key' => 'readers']);
         subscriberOn([$list], ['email' => 'mia@company.io', 'locale' => 'fr']);

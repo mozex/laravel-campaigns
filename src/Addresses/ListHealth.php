@@ -71,7 +71,7 @@ class ListHealth
 
         foreach ($this->domains($names) as $name => $domain) {
             $half = Verdicts::ofDomain($domain);
-            $reserved = $name !== static::NO_DOMAIN && DomainCheck::isReserved($name);
+            $reserved = DomainCheck::isReserved($name);
             $isDue = $name !== static::NO_DOMAIN && ($domain === null || $domain->check_after === null || (string) $domain->check_after <= now()->format('Y-m-d H:i:s'));
             $due['domains'] += $isDue ? 1 : 0;
             $on = 0;
@@ -86,22 +86,21 @@ class ListHealth
                 $on += $people;
                 $verdict = Verdicts::combined($group['verdict'], $half);
                 $verdicts[$verdict->value] += $people;
-                $unread = $verdict === AddressVerdict::Unchecked;
-                // What it says whatever DNS does: the check reads it, or its
-                // domain is known for dead or can't be registered.
-                $lost = $group['fails'] || $half === AddressVerdict::Undeliverable || $reserved;
+                $due['addresses'] += $group['unread'] ? $people : 0;
 
-                if ($unread) {
-                    $due['addresses'] += $people;
-                    $due['undeliverable'] += $lost ? $people : 0;
-                } else {
+                if ($verdict !== AddressVerdict::Unchecked) {
                     foreach (Verdicts::reasons($group['reasons'], $domain) as $reason) {
                         $reasons[$reason] = ($reasons[$reason] ?? 0) + $people;
                     }
                 }
 
-                if ($isDue && ! $lost && $domain?->state === DomainState::DeadOnce->value) {
-                    $due['unconfirmed'] += $people;
+                // Those a check changes: whatever DNS answers, once it reads
+                // the address or settles a domain nobody can register, or
+                // only when the lookup agrees with the one before.
+                if ($verdict !== AddressVerdict::Undeliverable) {
+                    $lost = $group['fails'] || $half === AddressVerdict::Undeliverable || ($isDue && $reserved);
+                    $due['undeliverable'] += $lost ? $people : 0;
+                    $due['unconfirmed'] += ! $lost && $isDue && $domain?->state === DomainState::DeadOnce->value ? $people : 0;
                 }
             }
 
@@ -141,34 +140,28 @@ class ListHealth
      * The people by what their own address says and by domain, the domains'
      * names, and whether every row holds its Gmail inbox: one from before
      * the 1.1 migration holds neither domain nor inbox until a check reads
-     * it, so its domain is read from the address here.
+     * it, so its domain is read from the address here. An address a check
+     * would read (a new one, a changed one, or one other rules read) is read
+     * here too, for what it will say.
      *
-     * @return array{groups: array<string, array{verdict: AddressVerdict, fails: bool, reasons: list<string>, people: array<string, int>}>, names: list<string>, inboxes: bool}
+     * @return array{groups: array<string, array{verdict: AddressVerdict, unread: bool, fails: bool, reasons: list<string>, people: array<string, int>}>, names: list<string>, inboxes: bool}
      */
     protected function people(AddressScope $scope): array
     {
         $groups = $names = [];
         $inboxes = true;
 
-        $scope->query()->notStopped()->toBase()->select(['id', 'email', 'domain', 'inbox', 'address_reasons', ...Verdicts::ADDRESS_COLUMNS])->chunkById(static::ROW_CHUNK, function (Collection $rows) use (&$groups, &$names, &$inboxes): void {
+        $scope->query()->notStopped()->toBase()->select(['id', 'address_reasons', ...AddressRules::READ_COLUMNS, ...Verdicts::ADDRESS_COLUMNS])->chunkById(static::ROW_CHUNK, function (Collection $rows) use (&$groups, &$names, &$inboxes): void {
             foreach ($rows as $row) {
+                $address = Address::parse((string) $row->email);
                 $verdict = Verdicts::ofAddress($row);
-                $domain = $row->domain;
-                $reasons = '[]';
-                $fails = $verdict === AddressVerdict::Undeliverable;
-
-                if ($verdict === AddressVerdict::Unchecked) {
-                    $address = Address::parse((string) $row->email);
-                    $domain = $address->storedDomain();
-                    $inboxes = $inboxes && $row->inbox === $address->inbox();
-                    $fails = $this->rules->read($address)['state'] === AddressState::Fail;
-                } else {
-                    $reasons = (string) ($row->address_reasons ?? '[]');
-                }
-
-                $domain = (string) ($domain ?? static::NO_DOMAIN);
-                $key = "{$verdict->value}|{$fails}|{$reasons}";
-                $groups[$key] ??= ['verdict' => $verdict, 'fails' => $fails, 'reasons' => static::decoded($reasons), 'people' => []];
+                $unread = ! $this->rules->haveRead($row, $address);
+                $fails = $unread && $this->rules->read($address)['state'] === AddressState::Fail;
+                $reasons = $verdict === AddressVerdict::Unchecked ? '[]' : (string) ($row->address_reasons ?? '[]');
+                $inboxes = $inboxes && $row->inbox === $address->inbox();
+                $domain = $row->domain ?? $address->storedDomain() ?? static::NO_DOMAIN;
+                $key = "{$verdict->value}|{$unread}|{$fails}|{$reasons}";
+                $groups[$key] ??= ['verdict' => $verdict, 'unread' => $unread, 'fails' => $fails, 'reasons' => static::decoded($reasons), 'people' => []];
                 $groups[$key]['people'][$domain] = ($groups[$key]['people'][$domain] ?? 0) + 1;
                 $names[$domain] = true;
             }

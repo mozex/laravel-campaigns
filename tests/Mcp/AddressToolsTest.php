@@ -66,7 +66,7 @@ it('asks for a check of the people named, and shows where it stands', function (
 
     expect($answer['people'])->toBe(2)
         ->and($answer['check'])->toMatchArray(['status' => 'requested', 'scope' => 'list', 'error' => null])
-        ->and(listHealth()['last_check'])->toBe($answer['check']);
+        ->and(listHealth())->last_check->toBe($answer['check'])->last_request->toBe($answer['check']);
 
     agent()->tool(CheckAddressesTool::class)->assertHasErrors(['An address check is already requested']);
 
@@ -76,6 +76,11 @@ it('asks for a check of the people named, and shows where it stands', function (
         ->by_verdict->toMatchArray(['unknown' => 1, 'undeliverable' => 1, 'unchecked' => 0])
         ->last_check->toMatchArray(['status' => 'finished', 'scope' => 'list', 'newly_undeliverable' => 1])
         ->and(listHealth()['by_verdict']['unchecked'])->toBe(1);
+
+    // The daily run comes after it, and hides neither.
+    $daily = AddressRun::factory()->create(['by_hand' => false]);
+    expect(listHealth())->last_check->scope->toBe('everyone')->last_request->scope->toBe('list');
+    $daily->delete();
 
     // An audience that can't be read asks for nothing.
     agent()->tool(CheckAddressesTool::class, ['audience' => ['saved_audience' => 'gone']])->assertHasErrors(['saved_audience']);

@@ -3,9 +3,11 @@
 declare(strict_types=1);
 
 use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Schema;
 use Mozex\Campaigns\Actions\AddTestAddressAction;
 use Mozex\Campaigns\Actions\SetHouseRulesAction;
 use Mozex\Campaigns\CampaignsException;
@@ -40,6 +42,7 @@ use Mozex\Campaigns\Sending\Drivers\FakeSendOnlyDriver;
 use Mozex\Campaigns\Sending\Drivers\FakeWebhookDriver;
 use Mozex\Campaigns\Sending\Usage;
 use Mozex\Campaigns\Support\Docs;
+use Mozex\Campaigns\Support\Stubs;
 
 it('reads every list\'s counts, the open campaigns and the placeholders with the app\'s values', function (string $driver): void {
     useDatabase($driver);
@@ -368,6 +371,31 @@ it('says what is switched off or missing, and what a driver without each ability
         ->and($unknown['sending']['notes'][0])->toStartWith('No campaigns driver is called "postmark"')
         ->and($unknown['usage']['read'])->toBeFalse()
         ->and($unknown['usage']['note'])->toStartWith('No campaigns driver is called "postmark"');
+});
+
+it('says what keeps the address checks from running, one thing at a time', function (): void {
+    sendFromExample();
+    $read = fn (): array => structuredContent(agent(Rights::Read)->tool(OverviewTool::class)->assertOk()->assertHasNoErrors());
+    $notes = fn (array $overview): array => array_values(array_filter($overview['sending']['notes'], fn (string $note): bool => str_contains($note, 'address check')));
+
+    expect($notes($read()))->toHaveCount(1)->{0}->toContain('waits for a first run by a person');
+
+    // A run an agent asked for isn't that run.
+    $asked = AddressRun::factory()->create(['requested_at' => now()]);
+    expect($notes($read())[0])->toContain('waits for a first run by a person');
+
+    AddressRun::factory()->create();
+    expect($notes($read()))->toBe([]);
+
+    AddressRun::factory()->create(['canary_failed' => true, 'by_hand' => false]);
+    expect($notes($read()))->toHaveCount(1)->{0}->toContain('stopped looking domains up');
+
+    Schema::table('campaign_subscribers', fn (Blueprint $table) => $table->dropColumn('address_checked_at'));
+    app(Stubs::class)->forget();
+    $overview = $read();
+
+    expect($overview['addresses'])->toBeNull()
+        ->and($notes($overview))->toHaveCount(1)->{0}->toContain('need the 1.1 migration');
 });
 
 it('shows the sending domain\'s standing: its last 24 hours, its daily cap and the provider\'s counts', function (string $driver): void {

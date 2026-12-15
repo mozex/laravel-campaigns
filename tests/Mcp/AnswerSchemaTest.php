@@ -210,7 +210,7 @@ function readInBrowser(OutgoingMessage $email): void
 function neverFilled(): array
 {
     $shared = fn (string $path): string => (string) preg_replace(
-        ['/^\.campaigns\[\]\./', '/^\.revisions\[\]\./', '/^\.campaign\.revision\./', '/^\.(readings|domain)\.gmail\./', '/^\.readings\.usage\./', '/^\.subscribers\[\]\./', '/^\.(check|last_check|addresses\.last_check)\./'],
+        ['/^\.campaigns\[\]\./', '/^\.revisions\[\]\./', '/^\.campaign\.revision\./', '/^\.(readings|domain)\.gmail\./', '/^\.readings\.usage\./', '/^\.subscribers\[\]\./', '/^\.(check|last_check|last_request|addresses\.last_check)\./'],
         ['.campaign.', '.revision.', '.revision.', '.gmail.', '.usage.', '.subscriber.', '.address_run.'],
         $path,
     );

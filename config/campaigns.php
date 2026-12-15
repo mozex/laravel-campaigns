@@ -411,9 +411,9 @@ return [
 
     /*
      * The checks on subscribers' addresses, which campaigns:check-addresses
-     * runs (daily, once you have run it yourself): whether the address can
-     * exist, and whether its domain takes mail. No sign-up, send or request
-     * waits for them.
+     * runs (daily, once you have run it yourself, and within 5 minutes when
+     * an agent asks for one): whether the address can exist, and whether its
+     * domain takes mail. No sign-up, send or request waits for them.
      *
      * "checks" are the rules an address's own text is read with, by name.
      * Add one of yours (a class implementing
@@ -502,9 +502,11 @@ return [
     'testing_defaults' => (bool) env('CAMPAIGNS_TESTING_DEFAULTS', true),
 
     /*
-     * Whether the package registers its scheduled commands (the pump every
-     * minute, reconciliation every 15 minutes, pruning daily). Turn it off
-     * to schedule them yourself. Default: true.
+     * Whether the package registers its scheduled commands: the pump every
+     * minute, an address check an agent asked for every 5 minutes,
+     * reconciliation every 15 minutes, pruning and the address check daily,
+     * and the list of throwaway domains weekly. Turn it off to schedule
+     * them yourself. Default: true.
      */
     'schedule' => true,
 

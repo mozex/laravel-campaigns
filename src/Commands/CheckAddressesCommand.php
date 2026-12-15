@@ -19,6 +19,7 @@ use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Support\DatabaseErrors;
 use Mozex\Campaigns\Support\Stubs;
+use Throwable;
 
 /**
  * Checks subscribers' addresses and their domains (CheckAddressesAction),
@@ -70,8 +71,9 @@ class CheckAddressesCommand extends Command
         }
 
         if ($scheduled) {
-            // Whatever became of it, the daily check still runs.
-            $asked = $this->checkRequested() ?? self::SUCCESS;
+            // Whatever became of it, the daily check still runs. Its run
+            // writes, so only with --force.
+            $asked = $dryRun ? self::SUCCESS : $this->checkRequested() ?? self::SUCCESS;
 
             if (! AddressRun::startedByHand()) {
                 $this->line('Nothing checked: run php artisan campaigns:check-addresses yourself first, then again with --force once its numbers look right. The schedule keeps it up from then on.');
@@ -111,12 +113,26 @@ class CheckAddressesCommand extends Command
 
     /**
      * Runs the check that was asked for, or returns null when none waits.
+     * An app's own audience or check may throw anything, which is reported
+     * and ends this check alone.
      */
     protected function checkRequested(): ?int
     {
         $run = AddressRun::claim();
 
-        return $run === null ? null : $this->check(write: true, scope: $run->about(), byHand: true, unseen: true, run: $run);
+        if ($run === null) {
+            return null;
+        }
+
+        try {
+            return $this->check(write: true, scope: $run->about(), byHand: true, unseen: true, run: $run);
+        } catch (Throwable $exception) {
+            report($exception);
+            rescue(fn () => $run->fail($exception), report: false);
+            $this->error('The check that was asked for stopped with an error: '.class_basename($exception).'.');
+
+            return self::FAILURE;
+        }
     }
 
     protected function nothingWaits(): int
@@ -142,6 +158,9 @@ class CheckAddressesCommand extends Command
                 progress: fn (int $done, int $due) => $this->line("Looked up {$done} of {$due} domains."),
             ));
         } catch (CampaignsException|DeadlockException $exception) {
+            // The action ends its run itself, once it could be built.
+            rescue(fn () => $run?->fail($exception), report: false);
+
             // A setting it can't use is the operator's to read; a database
             // error goes to the error tracker too, and everything that stops
             // a scheduled run does, since its output is lost.
@@ -198,7 +217,7 @@ class CheckAddressesCommand extends Command
             ));
         }
 
-        $this->line("Undeliverable by this run: {$result->newlyUndeliverable}. On domains that said once they take no mail, which a check 20 hours later confirms or clears: {$result->unconfirmed}.");
+        $this->line("Undeliverable by this run, on any list: {$result->newlyUndeliverable}. On domains that said once they take no mail, which a check 20 hours later confirms or clears: {$result->unconfirmed}.");
         $this->line("Looked up {$result->lookedUp} domains now".($result->left > 0 ? ", and left {$result->left} that are due." : '.'));
 
         if ($result->canaryFailed) {

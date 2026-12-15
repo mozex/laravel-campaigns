@@ -65,13 +65,16 @@ readonly class AddressScope
 
     /**
      * The scope as a run asked for keeps it (AddressRun::$audience), and
-     * back.
+     * back; one subscriber as an audience of one.
      *
      * @return array{lists: list<int>, audience: ?array<string, mixed>}
      */
     public function toArray(): array
     {
-        return ['lists' => $this->listIds, 'audience' => $this->audience];
+        return [
+            'lists' => $this->listIds,
+            'audience' => $this->subscriberId === null ? $this->audience : ['subscribers' => [$this->subscriberId]],
+        ];
     }
 
     /**

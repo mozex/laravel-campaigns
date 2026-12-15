@@ -23,8 +23,15 @@ class AddressRules
      */
     public const VERSION = 1;
 
+    /**
+     * The subscriber's columns haveRead() holds an address against.
+     */
+    public const READ_COLUMNS = ['email', 'domain', 'inbox', 'address_rules', 'address_checksum'];
+
     /** @var ?array<string, AddressCheck> */
     protected ?array $checks = null;
+
+    protected ?int $fingerprint = null;
 
     /** @var array<string, true> */
     protected array $reported = [];
@@ -38,10 +45,28 @@ class AddressRules
      */
     public function fingerprint(): int
     {
+        if ($this->fingerprint !== null) {
+            return $this->fingerprint;
+        }
+
         $named = array_map(fn (AddressCheck $check): string => $check::class, $this->checks());
         ksort($named);
 
-        return crc32(static::VERSION.'|'.json_encode($named)) & 0x7FFFFFFF;
+        return $this->fingerprint = crc32(static::VERSION.'|'.json_encode($named)) & 0x7FFFFFFF;
+    }
+
+    /**
+     * Whether these rules read the address as it stands, so a check leaves
+     * the row alone: it was read by them, it is the address they read, and
+     * its domain and inbox are beside it.
+     *
+     * @param  object  $row  a subscriber's, holding READ_COLUMNS
+     */
+    public function haveRead(object $row, Address $address): bool
+    {
+        return $row->address_rules !== null && (int) $row->address_rules === $this->fingerprint()
+            && $row->address_checksum !== null && (int) $row->address_checksum === $address->checksum()
+            && $row->domain === $address->storedDomain() && $row->inbox === $address->inbox();
     }
 
     /**

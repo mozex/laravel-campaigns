@@ -86,17 +86,17 @@ class VerdictTally
     }
 
     /**
-     * How many people only their domain can make undeliverable: those whom
-     * their own address doesn't already.
+     * How many people on the domain no check had read before this run, whose
+     * own address doesn't make them undeliverable.
      */
-    public function onlyThrough(string $domain): int
+    public function unreadOn(string $domain): int
     {
         $count = 0;
 
         foreach ($this->people as $verdicts => $lists) {
-            [, $after] = static::verdicts($verdicts);
+            [$before, $after] = static::verdicts($verdicts);
 
-            if (! in_array($after, [AddressVerdict::Undeliverable, AddressVerdict::Unchecked], true)) {
+            if ($before === AddressVerdict::Unchecked && $after !== AddressVerdict::Undeliverable) {
                 $count += $lists[static::EVERYONE][$domain] ?? 0;
             }
         }

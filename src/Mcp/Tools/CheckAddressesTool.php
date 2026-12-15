@@ -20,7 +20,7 @@ use Mozex\Campaigns\Reports\AddressChecks;
 
 #[Name('check_addresses')]
 #[Title('Check addresses')]
-#[Description('Asks for a check of the addresses on lists, in an audience or of a campaign, or of everyone\'s: which no mailbox can have, and which are on domains that take no mail, looked up in DNS. Nobody is mailed and no mail server is asked about a person. It answers at once, and the app\'s scheduler starts the check within 5 minutes; get_list_health\'s last_check shows when it ends. Before asking for one, read get_list_health for the same people and tell the person its due: how many addresses and domains the check reads, and how many people it can make undeliverable. It never starts the app\'s daily check, which a person runs for the first time on the server.')]
+#[Description('Asks for a check of the addresses on lists, in an audience or of a campaign, or of everyone\'s: which no mailbox can have, and which are on domains that take no mail, looked up in DNS. Nobody is mailed and no mail server is asked about a person. It answers at once, and the app\'s scheduler starts the check within 5 minutes; get_list_health\'s last_request shows when it ends. Before asking for one, read get_list_health for the same people and tell the person its due: how many addresses and domains the check reads, and how many people it can make undeliverable. It never starts the app\'s daily check, which a person runs for the first time on the server.')]
 #[IsOpenWorld]
 #[IsDestructive(false)]
 class CheckAddressesTool extends CampaignsTool

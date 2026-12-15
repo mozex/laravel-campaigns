@@ -165,11 +165,15 @@ class AddressRun extends Model
     }
 
     /**
-     * Ends a run that can't go on. Only the package's own words are kept:
+     * Ends a run that can't go on, once. Only the package's own words are kept:
      * any other message may hold an address or a domain.
      */
     public function fail(Throwable $exception): void
     {
+        if ($this->finished_at !== null) {
+            return;
+        }
+
         $this->update([
             'audience' => null,
             'finished_at' => now(),

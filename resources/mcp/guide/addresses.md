@@ -40,6 +40,6 @@ The app checks new and changed addresses and the domains due again every day, on
 `check_addresses` asks for one now, after the person's approval (clients that support it ask them; otherwise ask yourself). Use it for a list that just came in, or before a campaign to people whose domains are due. Name the same people you read `get_list_health` for, and give the person its `due`.
 
 - It answers at once. The app's scheduler starts the check within 5 minutes, and it may take up to an hour on many domains.
-- `last_check` in `get_list_health` (and `addresses.last_check` in `get_overview`) shows where it stands. `unclaimed` means the app's scheduler isn't running, which the person must fix. `failed` says why. After `stopped`, ask for it again.
-- `canary_failed` means the server's DNS can't be trusted, so no domain was judged: the person runs `campaigns:check --network` on the server.
+- `last_request` in `get_list_health` shows where it stands; `last_check` there and in `get_overview` is the latest of all, the daily one included. `unclaimed` means the app's scheduler isn't running, which the person must fix. `failed` says why. After `stopped`, ask for it again.
+- `canary_failed` means the server's DNS can't be trusted, so it judged no further domain: the person runs `campaigns:check --network` on the server.
 - A domain that said once that it takes no mail needs a second check at least 20 hours later before anyone on it is undeliverable.

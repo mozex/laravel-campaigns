@@ -174,7 +174,7 @@ class Schemas
             'status' => $schema->string()->enum(array_column(AddressRunStatus::cases(), 'value'))->required()->description('requested: the app\'s scheduler starts it within 5 minutes; unclaimed: the scheduler never did, so it isn\'t running; running; finished; failed: error says why; stopped: it never ended, as when a deploy killed it, and may be asked for again.'),
             'since' => $schema->string()->required()->description('When it was asked for, started or ended, as its status says.'),
             'scope' => $schema->string()->enum(AddressRun::SCOPES)->required(),
-            'newly_undeliverable' => $schema->integer()->required()->description('People not opted out, blocked or sunset it made undeliverable, so far while it runs.'),
+            'newly_undeliverable' => $schema->integer()->required()->description('People not opted out, blocked or sunset it made undeliverable, so far while it runs: a domain that takes no mail counts everyone on it, not only those the check was about.'),
             'domains_left' => $schema->integer()->required()->description('Domains it had no time to look up, which the next check takes first.'),
             'canary_failed' => $schema->boolean()->required()->description('True when the server\'s resolver couldn\'t be trusted, so no further domain was judged.'),
             'error' => $schema->string()->nullable()->required(),
