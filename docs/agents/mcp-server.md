@@ -3,7 +3,7 @@ title: The MCP Server
 weight: 1
 ---
 
-The server has 53 tools. Each one calls a package action and holds no logic of its own, so a screen you build later can call the same actions and get the same answers and refusals. [Connecting Agents](../getting-started/connecting-agents.md) covers signing in.
+The server has 55 tools. Each one calls a package action and holds no logic of its own, so a screen you build later can call the same actions and get the same answers and refusals. [Connecting Agents](../getting-started/connecting-agents.md) covers signing in.
 
 ## Rights
 
@@ -19,8 +19,8 @@ A tool refuses an argument it doesn't take, naming the ones it does, so a mispla
 
 | Tool | | What it does |
 |---|---|---|
-| `get_overview` | R | the house rules and the settings with where each comes from, how sending is set up and what's switched off, the sending domain's standing (Gmail's spam rate among it), what the provider account sent against its plan or quota, every list with its counts, the default lists first, the campaigns running, and the placeholders an email may use |
-| `get_guide` | R | the full workflow agents follow, and your app's own resources a page at a time |
+| `get_overview` | R | the house rules and the settings with where each comes from, how sending is set up and what's switched off, where the address checks stand, the sending domain's standing (Gmail's spam rate among it), what the provider account sent against its plan or quota, every list with its counts, the default lists first, the campaigns running, and the placeholders an email may use |
+| `get_guide` | R | the full workflow agents follow, the parts of it only some tasks need (emails, people, addresses) by topic, and your app's own resources a page at a time |
 
 **Settings and house rules**
 
@@ -40,7 +40,9 @@ A tool refuses an argument it doesn't take, naming the ones it does, so a mispla
 | `add_contacts`, `remove_contacts` | W | up to 100 people on or off a static list |
 | `set_contact_fields` | W | a person's custom fields |
 | `list_subscribers` | R | people a page at a time, with filters, or only how many (`per_page` 0) |
-| `get_subscriber` | R | one person, their lists and their latest consent records |
+| `get_subscriber` | R | one person, whether mail can reach their address, their lists and their latest consent records |
+| `get_list_health` | R | how reachable a campaign's, a list's, an audience's or everyone's people are: counts by verdict and reason, shared Gmail inboxes, the domains behind the trouble, and what a check would do now |
+| `check_addresses` | W, asks | ask for a check of those addresses, which the app's scheduler starts within 5 minutes ([Address Checks](../lists-and-subscribers/address-checks.md)) |
 | `unsubscribe_contact`, `block_contact` | W | opt a person out of everything, or block an address |
 | `unblock_contact` | W, asks | clear a block, and say whether the sending service still holds the address |
 | `preview_contacts_import` | W | what a CSV import would do, without doing it |
@@ -100,14 +102,14 @@ Only Claude Code reads the approval flag. Every settings or house rules change i
 
 ## How agents work with it
 
-The server's instructions tell an agent to call `get_overview` first and read the guide before writing or sending anything. The guide (the `campaigns://guide` resource, or `get_guide` for clients that read no resources) walks through the whole loop:
+The server's instructions tell an agent to call `get_overview` first and read the guide before writing or sending anything. The guide (the `campaigns://guide` resource, or `get_guide` for clients that read no resources) walks through the whole loop, with writing emails, changing lists and checking addresses as topics of their own:
 
 1. Read the app's resources, a brand guide among them, and tell the person where what they ask for differs from it.
 2. Write the email in a working folder, or start from a template.
 3. Upload it and save it as a template or a campaign's email.
 4. Open the preview link after every new version.
 5. Send a test to the app's test addresses and check it went.
-6. Set the campaign's lists (left out, the default lists), audience, sender and pace, and count who it reaches.
+6. Set the campaign's lists (left out, the default lists), audience, sender and pace, and count who it reaches. Before a list's first campaign, read its health.
 7. Run the pre-send checks and read the results.
 8. Read the sending domain's standing.
 9. Ask the person to approve the exact recipient count and the pace, with the checks and the domain's numbers in hand.

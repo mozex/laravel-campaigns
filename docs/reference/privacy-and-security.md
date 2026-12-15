@@ -11,6 +11,7 @@ weight: 6
 - **Campaign messages:** one row per recipient with the address it went to, so a report and an old email's unsubscribe link keep working.
 - **Provider events:** what the sending service reported (delivered, bounced, complained) and the opens and clicks the package's own pixel and links recorded, without the address, the IP or the browser: an open or a click keeps only whether a machine made it. A clicked link keeps no part that holds an address or a link token. Events go after `campaigns.event_retention_days` (180), once their campaign's report is kept.
 - **Tracked links:** one row per address a campaign's links lead to, kept for good so an old email's links keep working. They hold the email's addresses as written, never a recipient's.
+- **Address checks:** beside each subscriber, their address's domain and Gmail inbox, what was read in the address (a state and short reasons) and when; one row per domain on your lists with its mail servers' names and what was found about them; and one row per run with its counts. A run an agent asked for keeps whom it is about, as list and subscriber ids, until it ends. `campaigns:prune` deletes a domain once nobody's address is on it.
 - **Pauses:** each time a campaign paused and resumed, with the name of the token or person who paused or resumed it through the MCP server, kept with the campaign.
 - **Test addresses:** the ones an agent adds with `add_test_address`, each with the name of the token or person who added it, until someone removes it with `remove_test_address`.
 - **Tokens:** MCP tokens and the tokens in an email's links are stored as SHA-256 hashes; the raw value exists only in the email or the command output that carries it.
@@ -187,6 +188,8 @@ SVG images are refused, since an SVG can carry script, and an image's type comes
 The pre-send checks fetch every link in an email, and an agent can add an image from an address. Every such request goes through one guard: each hop, redirects included, must name a host whose every address is public, the connection is pinned to the address that was checked, and no proxy is used. An address that points into your own network, such as `127.0.0.1` or a cloud metadata service, is refused, and the refusal never names the private address. A host name written in another script (`bücher.example`) is fetched only when PHP has the `intl` extension, which turns it into the form DNS reads; without it, such an address is refused until it is written in its `xn--` form.
 
 The Gmail reading calls only Google's own two hosts, `oauth2.googleapis.com` and `gmailpostmastertools.googleapis.com`, whatever the key file names, and follows no redirect.
+
+The address checks look up the domains on your lists, never an address, through your server's own resolver. With `addresses.resolver` set to `https` they ask the public resolvers you list instead, Cloudflare's and Google's by default, which then see those domains. Neither way contacts a subscriber's mail server. Once a week the package fetches the list of throwaway domains from GitHub, which sends nothing about your lists.
 
 ## Pages and links
 

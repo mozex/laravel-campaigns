@@ -79,7 +79,7 @@ The keys a person changes while campaigns run can also be stored in the database
 
 ## Address checks
 
-`campaigns:check-addresses` ([Commands](./commands.md#checking-addresses)) reads with these, all under `addresses`:
+[Address Checks](../lists-and-subscribers/address-checks.md) says what the checks find and what it means. These settings, all under `addresses`, shape them:
 
 | Key | Default | What it does |
 |---|---|---|

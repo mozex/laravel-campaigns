@@ -3,7 +3,7 @@ title: Optional Extras
 weight: 6
 ---
 
-Everything here is off until you set it up, and skipping any of it breaks nothing: no scheduled command, report or alert fails for want of it. While one is missing, `get_overview` says what it would add and where its page is, so an agent can tell you what you're going without: in `sending.notes`, or for a missing reading in its own note, `domain.gmail.note` for Gmail's spam rate and `usage.note` for your plan's volume.
+Everything here is off until you set it up, and skipping any of it breaks nothing: no scheduled command, report or alert fails for want of it. While one is missing, `get_overview` usually says what it would add and where its page is, so an agent can tell you what you're going without: in `sending.notes`, or for a missing reading in its own note, `domain.gmail.note` for Gmail's spam rate and `usage.note` for your plan's volume.
 
 | Extra | What it adds | Without it |
 |---|---|---|
@@ -13,6 +13,7 @@ Everything here is off until you set it up, and skipping any of it breaks nothin
 | [Gmail's spam rate](#gmails-spam-rate) | the sending domain's Gmail spam rate and Google's sender checks, before and after every start | Gmail's spam reports stay unseen, since Gmail sends them to nobody |
 | [The alert address](#the-alert-address) | an email when a campaign pauses itself, gets its first spam report, or its queue stalls | nobody is told; agents still see each in the campaign's status |
 | [A sunset by ignored emails](#a-sunset-by-ignored-emails) | people who never read stop getting campaigns after a few, instead of after a year | only the 12 months stop them |
+| [Faster domain lookups](#faster-domain-lookups) | the address checks' first run on a large list takes minutes instead of an hour | the server's own resolver answers one name at a time |
 | [The spam score check](#the-spam-score-check) | a SpamAssassin score among the pre-send checks | the other checks still run |
 | [Sign-in for chat apps](#sign-in-for-chat-apps) | claude.ai, ChatGPT, Claude's desktop app and Claude Code connect as a signed-in person | only clients that send a token's header connect |
 
@@ -52,6 +53,14 @@ An agent can set or change it with `update_settings` instead of the env value, a
 ```
 
 A silent person, someone with no open, click or activity in your app for a year, then stops getting campaigns once they've ignored three. It's off by default because turning it on takes people out of your next campaign: run `preview_audience` before and after to see how many. An agent can also set it with `update_settings`, with no deploy. [Engagement and the Sunset](../lists-and-subscribers/engagement.md#counting-ignored-emails) says what counts as ignored.
+
+## Faster domain lookups
+
+```dotenv
+CAMPAIGNS_ADDRESSES_RESOLVER=https
+```
+
+The [address checks](../lists-and-subscribers/address-checks.md) look up every domain on your lists through your server's own resolver, one at a time, so nobody else learns which domains those are. A failing domain can take seconds, and a list with thousands of them may need more than one run of `campaigns:check-addresses`. With `https`, the package asks Cloudflare's public resolver instead, 20 names at a time, and Google's where Cloudflare's couldn't tell. They see the domains, never an address. A family's or a one-person company's domain does name its person, so weigh that for your list. Name resolvers of your own in `campaigns.addresses.https_resolvers`. `get_overview` has no note about this one, since the checks work without it.
 
 ## The spam score check
 

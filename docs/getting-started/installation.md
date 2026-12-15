@@ -148,7 +148,7 @@ The longest jobs (freezing a large audience, running the checks) may take 300 se
 
 ## Run the scheduler
 
-The package schedules five commands itself:
+The package schedules six runs itself:
 
 | Command | When | What it does |
 |---|---|---|
@@ -156,17 +156,19 @@ The package schedules five commands itself:
 | `campaigns:reconcile` | every 15 minutes | settles sends and events that jobs and webhooks left open, from the service's logs when the driver reads them (Mailgun's does) |
 | `campaigns:prune` | daily | deletes old provider events and expired uploads |
 | `campaigns:check-addresses` | daily | reads new and changed addresses and looks up the domains due again, once you've [run it yourself](../reference/commands.md#checking-addresses); until then it does nothing |
+| `campaigns:check-addresses --requested` | every 5 minutes | starts the address check an agent asked for, if one waits |
 | `campaigns:refresh-throwaway-domains` | weekly | fetches the current list of throwaway domains from GitHub |
 
 They run as long as your server runs Laravel's scheduler (`php artisan schedule:run` from cron, or `schedule:work`). To schedule them yourself, set `campaigns.schedule` to `false`.
 
-If you watch your schedule with `spatie/laravel-schedule-monitor`, its sync takes these five in too, and a pump that runs every minute becomes a monitor of its own at a service such as Oh Dear. Schedule them yourself to leave them out; their locks then sit in your app's default cache store:
+If you watch your schedule with `spatie/laravel-schedule-monitor`, its sync takes these six in too, and a pump that runs every minute becomes a monitor of its own at a service such as Oh Dear. Schedule them yourself to leave them out; their locks then sit in your app's default cache store:
 
 ```php
 Schedule::command('campaigns:pump')->everyMinute()->withoutOverlapping(5)->doNotMonitor();
 Schedule::command('campaigns:reconcile')->everyFifteenMinutes()->withoutOverlapping(20)->runInBackground()->doNotMonitor();
 Schedule::command('campaigns:prune')->daily()->withoutOverlapping(120)->runInBackground()->doNotMonitor();
 Schedule::command('campaigns:check-addresses --force --scheduled')->daily()->withoutOverlapping(70)->runInBackground()->doNotMonitor();
+Schedule::command('campaigns:check-addresses --requested')->everyFiveMinutes()->withoutOverlapping(70)->runInBackground()->doNotMonitor();
 Schedule::command('campaigns:refresh-throwaway-domains --force')->weekly()->withoutOverlapping(10)->runInBackground()->doNotMonitor();
 ```
 

@@ -1,0 +1,82 @@
+---
+title: Address Checks
+weight: 5
+---
+
+Old lists and open sign-up forms collect addresses no email can reach: `jane@gmial.com`, a company that closed, a name Gmail would never give out. Every campaign that mails them collects the bounces, and the [stop-loss](../campaigns/feedback.md#the-stop-loss) pauses a campaign that collects too many. The address checks find these people before you send.
+
+A check reads each address and looks up in DNS whether its domain takes mail. It sends nothing to anyone, and it asks no mail server whether a person exists: Yahoo's says yes to every address and bounces the email later, and a server that keeps asking ends up on blocklists. So a check can't tell you that a mailbox has been closed. An old Gmail address that nobody has mailed in years can pass every check and still bounce.
+
+## The first run
+
+Run it once yourself, on the server your scheduler runs on:
+
+```bash
+php artisan campaigns:check --network          # can this server's resolver be trusted?
+php artisan campaigns:check-addresses          # a dry run: looks everything up, writes nothing
+php artisan campaigns:check-addresses --force  # the same, kept
+```
+
+The dry run prints how many people each verdict would hold before and after, and for each default list how many it would call undeliverable. When those numbers look right, run it with `--force`. From then on the schedule checks new and changed addresses every day, along with the domains due another look. [Commands](../reference/commands.md#checking-addresses) has the options and the time limits.
+
+## Verdicts
+
+Each address has a verdict, worked out from what the checks found whenever something asks for it:
+
+| Verdict | What it means |
+|---|---|
+| `undeliverable` | no mail can reach it: no mailbox can have the address, or its domain takes no mail |
+| `risky` | something about the address or its domain often goes with bounces, though most such people are real |
+| `unknown` | checked, with nothing for or against it |
+| `unchecked` | no check has read it yet |
+
+A wrong "undeliverable" would cost you a real reader, so only definite answers count. A lookup that times out never counts against a domain. A domain that says it takes no mail is `risky` at first, and its people become `undeliverable` only when a second lookup at least 20 hours later agrees. A domain that starts taking mail again is cleared at its next lookup.
+
+A verdict changes nothing about who a campaign mails. It's there for you and your agents to act on.
+
+## Reasons
+
+`get_list_health` counts people by what is against them, and `get_subscriber` lists one person's:
+
+| Reason | Verdict | What was found |
+|---|---|---|
+| `malformed`, `ip_domain` | undeliverable | not an address mail can go to, or an IP address in place of a domain |
+| `gmail_name` | undeliverable | a Gmail name Google gives nobody: it needs 6 to 30 letters and digits, dots not counted |
+| `dead` | undeliverable | two lookups agreed that the domain takes no mail |
+| `reserved` | undeliverable | a domain kept for tests and examples, such as `example.com` |
+| `dead_once` | risky | one lookup said the domain takes no mail, and a second hasn't agreed yet |
+| `a_only` | risky | the domain names no mail server, only an address mail may be tried at |
+| `private_mx` | risky | its mail servers have private addresses only |
+| `throwaway` | risky | it hands out disposable addresses, by the [list](https://github.com/disposable-email-domains/disposable-email-domains) the package keeps up to date or by the mail server it shares with domains on it |
+| `parked` | risky | its mail goes to a service for domains that are for sale or unused |
+| `typo` | with another | a domain in trouble one letter away from a big provider's, such as `gmal.com` |
+| `short_name` | risky | a Gmail name of exactly 6 characters |
+| `provider_name` | risky | a name Yahoo's or AOL's sign-up form refuses today |
+| `gibberish` | risky | a name that looks typed at random |
+| `role`, `test_name` | risky | `info@`, `sales@` and the like, or `test@` |
+
+A dead domain comes with why as well: `no_records` (no mail server and no address), `nxdomain` (no such domain), `null_mx` (it says itself that it takes no mail), `mx_nowhere` or `mx_loopback` (its mail servers lead nowhere).
+
+`campaigns.addresses.checks` lists the rules for the address itself. Drop one, or add [a rule of your own](../reference/configuration.md#address-checks), such as your students' numbered addresses.
+
+## What agents see
+
+`get_list_health` answers for a campaign, a list, an audience or everyone: the people by verdict and by reason, the Gmail inboxes that several of your addresses reach (`jane.doe@gmail.com` and `janedoe+shop@gmail.com` are one), and the domains behind the trouble with what a misspelled one was probably meant to be. It names a domain only when at least 5 of those people are on it, since a family's domain names the family. The server's guide tells an agent to read it before proposing a first campaign to any list.
+
+A suggestion stays a suggestion. Nothing in the package changes an address because it looks misspelled.
+
+An agent can ask for a check with `check_addresses`, after you approve, for a list that just came in or for a campaign's audience. Your app's scheduler starts it within 5 minutes, and `get_list_health` shows in `last_request` when it ends. It never takes the place of your own first run: an agent's request looks nothing up before you approve, so only the command's dry run shows how many people sit on domains that take no mail.
+
+## Seeing one person's facts
+
+The facts sit on the subscriber (`address_state`, `address_reasons`, `domain`, `inbox`) and on `Mozex\Campaigns\Models\Domain`, one row per domain. `Mozex\Campaigns\Addresses\Verdicts` turns them into a verdict, for subscribers in hand or for a query:
+
+```php
+use Mozex\Campaigns\Addresses\Verdicts;
+use Mozex\Campaigns\Enums\AddressVerdict;
+use Mozex\Campaigns\Models\Subscriber;
+
+Verdicts::of([$subscriber])[$subscriber->id]['verdict'];                       // AddressVerdict::Risky
+
+Verdicts::where(Subscriber::query(), AddressVerdict::Undeliverable)->count();  // 41
+```
