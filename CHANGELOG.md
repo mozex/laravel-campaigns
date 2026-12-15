@@ -2,6 +2,51 @@
 
 All notable changes to `laravel-campaigns` will be documented in this file.
 
+## 1.1.0 - 2026-12-15
+
+### What's Changed
+
+* `campaigns:check-addresses` reads every subscriber's address and looks up each domain in DNS through your server's own resolver. It never mails anyone or asks a mail server about a person. Each person then has a verdict on their address: `proven`, `likely`, `unknown`, `risky`, `undeliverable` or `unchecked`. [Address Checks](https://github.com/mozex/laravel-campaigns/blob/1.1.0/docs/lists-and-subscribers/address-checks.md) explains each one.
+* Campaigns leave out the `undeliverable` once a check has run. The stored setting `addresses.leave_out_undeliverable` (on by default) turns that off with no deploy, and `preview_audience` counts them in `dropped.undeliverable`.
+* Addresses Gmail delivers to one inbox (dots and `+tags` at gmail.com and googlemail.com) get one email per campaign, through the subscriber you've had longest. An opt-out or a block on any of them stops them all, until the person's own new consent lifts the opt-out (a ticked sign-up box only once its account can join). There's no switch. `preview_audience` counts them in `dropped.shared_inbox`, a list's `mailable` counts an inbox once, answers about a person give `inbox_stopped`, the unsubscribe page and confirmation emails read the whole inbox, and an address change takes such an opt-out along.
+* Mail proves addresses: deliveries, a person's opens and clicks, and confirmed sign-ups, with the first check reading your past campaigns. `campaigns:read-deliveries` reads the deliveries of your app's other mail at the provider for the domains in `campaigns.addresses.evidence_domains`. List sources can tell the package about proof and real people (`KnowsAddressEvidence`, `KnowsRealPeople`), `AccountList` proves confirmed accounts and takes your own proof through `otherProofAt()`, and an import takes `last_delivered_at`.
+* New tools: `get_list_health` (people by verdict and reason, shared inboxes, the domains behind the trouble and what a check would do now), `check_addresses` (asks for a check, which your scheduler starts within 5 minutes), `forecast_campaign`, `block_by_filter` and `undo_block_batch`. The server has 58 tools, and Claude Code asks the person before `check_addresses`, `block_by_filter` and `undo_block_batch`.
+* Bounce forecasts: `forecast_campaign` and `preview_audience`'s `forecast` say how many emails would bounce hard and how likely that is to pause the campaign. `preview_audience` adds `by_verdict`, `get_list_health` `expected_hard_bounces`, `get_subscriber` the address's `bounce_chance`, the report `bounces_by_group`, and a start's warnings name bounces that may pause it. A new `list_health` pre-send check reports the same. Every forecast reads "can't tell" until your first check. The rates are in `campaigns.addresses.rates`.
+* The audience filters take `verdicts` and `providers`, and `not_received` leaves out someone whose Gmail inbox got the campaign through another of its addresses.
+* `block_by_filter` blocks many people at once by lists, a saved audience or filters, after a dry run of the count, as one batch on your campaigns queue with the reason `bulk`. `undo_block_batch` lifts the batch, and leaves blocked anyone blocked since for another reason, such as a bounce.
+* A check that makes more than 100 people and more than 1% of those you could mail undeliverable mails the alert address the count with its reasons (`AddressesUndeliverableEvent`). Alert emails are written in `campaigns.locale`.
+* `get_subscriber` shows the facts about the address: its verdict and reasons, proof (`proven_at`, `proven_by`), the latest bounce with its enhanced status code, `real_person_at`, and the block by filter that blocked it (`blocked_batch`). `list_subscribers` rows carry the verdict.
+* `get_overview` shows where the address checks stand (`addresses`), with a note for each part not set up yet, and its notes link the docs on mozex.dev, as the README does.
+* `get_guide` takes a `topic` (`emails`, `people`, `addresses`), so the main guide stays short.
+* A bounce that says a domain takes no mail marks the domain, and failures keep their enhanced status code.
+* `preview_audience` counts the targeted, blocked and opted-out people in one pass, which takes seconds off a large audience with filters.
+* Mailgun's Logs API answers are censored for error trackers that record outgoing responses: they held recipients' addresses.
+* The fake driver takes `deliver()`, and drivers can read deliveries (`ReadsDeliveries`).
+
+### Upgrading
+
+Run `composer update mozex/laravel-campaigns`, then `php artisan campaigns:install` and `php artisan migrate` in the same deploy, while no campaign is `starting`: the migration adds columns to `campaign_subscribers` and `campaign_messages`, and four tables. Until it has run, everything works as in 1.0.
+
+Then, on the server that runs your scheduler:
+
+1. `php artisan campaigns:check --network` tries the server's resolver.
+2. `php artisan campaigns:check-addresses` is a dry run: it prints, per default list, how many people a check would make undeliverable and how many the Gmail inbox rule leaves out.
+3. `php artisan campaigns:check-addresses --force` runs it for everyone. The daily check does nothing until this run has finished. On an old list it may mail the alert address, which is expected the first time.
+
+The package schedules four more commands: `campaigns:check-addresses --force --scheduled` daily, `campaigns:check-addresses --requested` every 5 minutes, `campaigns:refresh-throwaway-domains --force` weekly (it fetches the throwaway domains list from GitHub) and `campaigns:read-deliveries --force --scheduled` daily. If your app schedules the package's commands itself, add them, or every `check_addresses` request ends `unclaimed`. Evidence from list sources is written only by `campaigns:sync-list`, so an app relying on it schedules that daily.
+
+Check these:
+
+- `Subscriber::isMailable()` and `Subscriber::query()->mailable()` also leave out the undeliverable and anyone their Gmail inbox stops. On MySQL, `mailable()` can't sit in an update or delete of the subscribers (error 1093): read the ids first.
+- `SyncRecordAction` and `ChangeEmailAction` take one more constructor argument each, `AddressRules::read()` answers `failed_by`, and a subclass overriding `FreezeCampaignAction`'s protected `freeze()` or `messages()` takes their new `Risks` parameter.
+- `BlockAction::execute()` and `UnblockAction::execute()` take an optional batch: a subclass that overrides either adds the parameter, or PHP refuses the class. Any other block reason replaces a `bulk` one, and the contacts import refuses `bulk`.
+- `BlockReason` has a new case, `Bulk`: a `match` on the reason without a default arm needs it.
+- `SubscriberBlockedEvent` fires once for each person a block by filter blocks, so a listener that does something per block runs that many times.
+- `campaigns:prune` deletes the domains nobody's address is on.
+- `config/campaigns.php` has a new `addresses` section. A published file gets it from the package's own, key by key.
+
+**Full Changelog**: https://github.com/mozex/laravel-campaigns/compare/1.0.0...1.1.0
+
 ## 1.0.0 - 2026-12-14
 
 ### What's Changed
