@@ -69,7 +69,7 @@ class ForecastCampaignTool extends CampaignsTool
                 'people' => $schema->integer()->required()->description('How many that leaves out.'),
                 'recipients' => $schema->integer()->required()->description('How many are left.'),
                 'expected_hard_bounces' => $schema->number()->required(),
-                'pause_chance' => $schema->integer()->required()->description('In percent, taking the rates as they are.'),
+                'pause_chance' => $schema->integer()->nullable()->required()->description('In percent; null when nobody can tell, as in forecast.'),
                 'worst_window' => Schemas::bounceWindow($schema)->nullable()->required(),
                 'days' => $schema->integer()->required(),
             ]))->description('While the campaign may pause: the same forecast without some of its recipients, one choice a row, the last all of them together. Empty otherwise.'),

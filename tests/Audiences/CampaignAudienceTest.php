@@ -143,6 +143,31 @@ describe('the audience', function (): void {
         expect($frozen)->toBe($forecast)->and(count($frozen))->toBeGreaterThan(12);
     })->with('databases');
 
+    it('forecasts at the pace its sending domain\'s cap leaves', function (): void {
+        $list = CampaignList::factory()->create();
+        subscriberOn([$list]);
+        subscriberOn([$list]);
+        subscriberOn([$list]);
+        $campaign = Campaign::factory()->create(['target_lists' => [$list->id], 'from_email' => 'news@news.example.com', 'pace' => ['first_day' => 100]]);
+        $capped = Campaign::factory()->create(['target_lists' => [$list->id], 'from_email' => 'news@news.example.com', 'pace' => ['first_day' => 100, 'daily_cap' => 1]]);
+        $days = fn (Campaign|array $of): ?int => ($of instanceof Campaign ? CampaignAudience::for($of) : new CampaignAudience($of, AudienceDefinition::fromStored(null)))->preview()->forecast?->days;
+
+        expect($days($campaign))->toBe(1)->and($days($capped))->toBe(3);
+
+        config()->set('campaigns.domain_daily_caps', ['news.example.com' => 2, 'elsewhere.com' => 1]);
+
+        expect($days($campaign))->toBe(2)
+            // A lower cap of its own stays, and lists without a campaign go
+            // by the app's domain.
+            ->and($days($capped))->toBe(3)
+            ->and($days([$list->id]))->toBe(2);
+
+        // No sender set up: no domain, and still a preview.
+        config()->set('campaigns.mail.from', ['address' => null, 'name' => null]);
+        config()->set('mail.from', ['address' => null, 'name' => null]);
+        expect($days([$list->id]))->toBe(1);
+    });
+
     it('has no forecast for a campaign that has started', function (): void {
         $list = CampaignList::factory()->create();
         subscriberOn([$list]);

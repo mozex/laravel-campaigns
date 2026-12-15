@@ -79,6 +79,13 @@ describe('a campaign', function (): void {
         'a share that rounds' => [2500, 3, ['hard_bounce_rate' => 0.08, 'hard_bounce_window' => 2500]],
     ]);
 
+    it('is never paused by a rate no share reaches', function (float $rate): void {
+        $limits = ['hard_bounce_rate' => $rate, 'early_hard_bounce_rate' => $rate, 'early_hard_bounces' => 1_000_000];
+
+        expect(StopLoss::pausingBounces(500, [...StopLoss::thresholds(), ...$limits]))->toBe(501)
+            ->and(StopLoss::pausingBounces(100, [...StopLoss::thresholds(), ...$limits]))->toBe(101);
+    })->with([101.0, 1e19, INF]);
+
     it('answers for no sends at all', function (): void {
         expect(StopLoss::pausingBounces(0, [...StopLoss::thresholds(), 'early_until' => 0]))->toBe(1)
             ->and(StopLoss::pausingBounces(0, [...StopLoss::thresholds(), 'early_min_sends' => 0]))->toBe(1);

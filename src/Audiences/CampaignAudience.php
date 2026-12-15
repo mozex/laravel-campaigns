@@ -23,10 +23,12 @@ use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\Subscription;
+use Mozex\Campaigns\Sending\Allowance;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
 use Mozex\Campaigns\Sending\Pace;
 use Mozex\Campaigns\Sending\StopLoss;
 use Mozex\Campaigns\Support\Engagement;
+use Mozex\Campaigns\Support\Sender;
 
 /**
  * The one query behind a campaign's audience, shared by the preview, the
@@ -272,7 +274,7 @@ class CampaignAudience
             $rates,
             StopLoss::thresholds($campaign),
             StopLoss::thresholds(),
-            Pace::resolve($campaign),
+            $this->pace($campaign),
             $drivers->readsBack($drivers->getDefaultDriver()),
         );
 
@@ -295,5 +297,25 @@ class CampaignAudience
         $forecaster->domainsDue($risks->domainsDue());
 
         return $forecaster;
+    }
+
+    /**
+     * The campaign's pace as its sending domain's own cap leaves it
+     * (campaigns.domain_daily_caps), which the pump holds it to.
+     *
+     * @return array{first_day: int, daily_growth: int|float, daily_cap: ?int, per_minute: int, sending_hours: ?array{0: string, 1: string}, timezone: string}
+     */
+    protected function pace(Campaign $campaign): array
+    {
+        $pace = Pace::resolve($campaign);
+
+        try {
+            $cap = Allowance::configuredCap($this->campaign?->sendingDomain() ?? Sender::domain());
+        } catch (CampaignsException) {
+            // No sender set up yet, so no domain to have a cap.
+            $cap = null;
+        }
+
+        return $cap === null ? $pace : [...$pace, 'daily_cap' => min($pace['daily_cap'] ?? $cap, $cap)];
     }
 }

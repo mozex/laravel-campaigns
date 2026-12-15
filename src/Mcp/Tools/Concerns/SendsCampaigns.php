@@ -139,16 +139,16 @@ trait SendsCampaigns
 
         try {
             $forecaster = CampaignAudience::for($campaign)->forecaster(static::FORECAST_SECONDS);
+
+            return $forecaster === null
+                ? 'Its hard bounces weren\'t forecast again here, since reading so many recipients takes too long: go by the forecast preview_audience gave before the start.'
+                : $forecaster->forecast()->warning;
         } catch (Throwable $exception) {
             // The query holds the domains it asked about.
             report($exception instanceof PDOException ? DatabaseErrors::scrub('forecasting a campaign\'s hard bounces', $exception) : $exception);
 
             return 'Its hard bounces couldn\'t be forecast ('.class_basename($exception).'): go by the forecast preview_audience gave before the start.';
         }
-
-        return $forecaster === null
-            ? 'Its hard bounces weren\'t forecast again here, since reading so many recipients takes too long: go by the forecast preview_audience gave before the start.'
-            : $forecaster->forecast()->warning;
     }
 
     /**

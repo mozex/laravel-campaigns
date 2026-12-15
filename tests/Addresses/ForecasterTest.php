@@ -228,9 +228,59 @@ it('can\'t tell while the driver hears nothing back', function (): void {
     expect(people(forecaster(heard: false), 1000, chanceOf(400))->forecast())
         ->pauseChance->toBeNull()
         ->expected->toBe(40.0)
-        ->warning->toContain('driver hears of few bounces')
+        ->warning->toContain('may pass the limits', 'driver hears of few bounces')
         ->and(people(forecaster(heard: false), 1000, chanceOf(10))->forecast())->pauseChance->toBeNull()->warning->toBeNull();
 });
+
+it('gives no chance in its advice either where nobody can tell', function (): void {
+    $rates = new BounceRates;
+    $mixed = fn (bool $heard): Forecaster => people(people(people(forecaster(heard: $heard), 1000, $rates->risk(MailboxProvider::Gmail, AddressVerdict::Proven)), 60, $rates->risk(MailboxProvider::Gmail, AddressVerdict::Undeliverable)), 500, $rates->risk(MailboxProvider::Yahoo, AddressVerdict::Unchecked));
+
+    expect(array_unique(array_column($mixed(false)->advice(), 'pause_chance')))->toBe([null]);
+
+    // Without the undeliverable, only the unchecked would pause it; without
+    // the unchecked, the undeliverable still would; without both, nobody.
+    expect(array_map(fn (array $choice): array => [array_column($choice['leave_out'], 'verdict'), $choice['pause_chance'] === null ? null : $choice['pause_chance'] >= Forecaster::MAY], $mixed(true)->advice()))->toBe([
+        [['undeliverable'], null],
+        [['unchecked'], true],
+        [['undeliverable', 'unchecked'], false],
+    ]);
+});
+
+it('plays the campaign once for its forecast and its advice, and stops drawing in the end', function (): void {
+    $counting = new class(new BounceRates, StopLoss::thresholds(), StopLoss::thresholds(), Pace::resolve((new Campaign)->forceFill(['status' => CampaignStatus::Draft]))) extends Forecaster
+    {
+        public int $whole = 0;
+
+        protected const MOST_DRAWS = 1;
+
+        protected function read(array $without = [], array $harmless = []): array
+        {
+            $this->whole += (int) ($without === [] && $harmless === []);
+
+            return parent::read($without, $harmless);
+        }
+    };
+    people($counting, 1000, chanceOf(150));
+
+    // One run alone tells yes or no.
+    expect($counting->forecast()->pauseChance)->toBeIn([0, 100]);
+    $counting->advice();
+    $counting->forecast();
+    expect($counting->whole)->toBe(1);
+
+    people($counting, 1, chanceOf(150));
+    expect($counting->forecast()->recipients)->toBe(1001);
+});
+
+it('plays a campaign as often as its bounces allow, however sure some of them are', function (int $runs, array $order): void {
+    expect((new ReflectionMethod(Forecaster::class, 'runs'))->invoke(forecaster(), $order))->toBe($runs);
+})->with([
+    'a small one' => [1000, array_fill(0, 2000, 100)],
+    'with a hundred certain to bounce' => [1000, [...array_fill(0, 2000, 100), ...array_fill(0, 100, 10_000)]],
+    'a large one' => [400, array_fill(0, 100_000, 100)],
+    'a huge one' => [200, array_fill(0, 500_000, 100)],
+]);
 
 it('says what leaving each group out would change', function (): void {
     $rates = new BounceRates;

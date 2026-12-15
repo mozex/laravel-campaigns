@@ -93,7 +93,7 @@ class Risks
         $new = [];
 
         foreach ($rows as $row) {
-            $domain = $row->domain ?? null;
+            $domain = static::domainOf($row);
 
             if ($domain !== null && ! isset($this->domains[$domain])) {
                 $new[$domain] = true;
@@ -132,7 +132,7 @@ class Risks
             return $this->risks[$provider->value] ??= $this->rates->risk($provider, AddressVerdict::Unchecked);
         }
 
-        $key = $this->domains[$row->domain ?? ''] ?? '';
+        $key = $this->domains[static::domainOf($row) ?? ''] ?? '';
         $reasons = $row->address_reasons ?? null;
         $domain = $this->facts[$key] ?? null;
         $address = ($this->verdict)($row, $domain->provider ?? null);
@@ -145,6 +145,15 @@ class Risks
             Verdicts::reasons(static::decoded($reasons), $domain, $row),
             static::noMail($domain),
         );
+    }
+
+    /**
+     * The domain beside the address, or for a row from before the 1.1
+     * migration, which holds none until a check reads it, the address's own.
+     */
+    protected static function domainOf(object $row): ?string
+    {
+        return $row->domain ?? Address::parse((string) $row->email)->storedDomain();
     }
 
     /**

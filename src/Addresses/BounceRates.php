@@ -46,11 +46,18 @@ class BounceRates
     public const PRIOR = 200;
 
     /**
-     * The newest campaigns are counted until they gave this many emails, so
-     * the count stays short however many the app has sent, and rests on what
-     * the providers do now.
+     * The newest campaigns are counted until they gave this many emails to
+     * learn from, so the count stays short however many the app has sent,
+     * and rests on what the providers do now.
      */
     public const ENOUGH = 200_000;
+
+    /**
+     * The most emails read for them, since an app may have sent any number
+     * that teach nothing (to the unchecked, or through a driver that reads
+     * nothing back) and a request waits for the day's first count.
+     */
+    protected const MOST_READ = 1_000_000;
 
     /** The most campaigns counted, however small. */
     protected const CAMPAIGNS = 500;
@@ -151,7 +158,7 @@ class BounceRates
 
         return $this->rates[$group] ??= $this->blend(
             static::configured($provider, $verdict),
-            $verdict === AddressVerdict::Unchecked ? null : $this->results[$group] ?? null,
+            $this->results[$group] ?? null,
         );
     }
 
@@ -272,7 +279,7 @@ class BounceRates
     {
         $today = Engagement::today()->format('Y-m-d H:i:s');
         $results = [];
-        $emails = 0;
+        $emails = $read = 0;
 
         $campaigns = Campaign::query()
             ->where('started_at', '<', $today)
@@ -282,21 +289,34 @@ class BounceRates
             ->pluck('id');
 
         foreach ($campaigns as $campaign) {
-            $groups = CampaignMessage::query()
-                ->where('campaign_id', $campaign)
+            $messages = CampaignMessage::query()->where('campaign_id', $campaign);
+
+            // The freeze groups all of a campaign's emails or, before the
+            // 1.1 migration, none, so one tells for a campaign of any size.
+            if ((clone $messages)->limit(1)->value('risk_group') === null) {
+                continue;
+            }
+
+            $groups = $messages
                 ->whereNotNull('sent_at')
                 ->whereNotNull('risk_group')
-                ->where('reads_back', true)
                 ->toBase()
-                ->groupBy('risk_group')
-                ->select('risk_group')
+                ->groupBy('risk_group', 'reads_back')
+                ->select(['risk_group', 'reads_back'])
+                ->selectRaw('count(*) as emails')
                 ->selectRaw('sum(case when failure_reason is null and delivered_at < ? then 1 else 0 end) as delivered', [$today])
                 ->selectRaw('sum(case when failure_reason = ? and failed_at < ? then 1 else 0 end) as hard', [DeliveryFailure::HardBounce->value, $today])
                 ->selectRaw('sum(case when failure_reason = ? and failed_at < ? then 1 else 0 end) as soft', [DeliveryFailure::SoftBounce->value, $today])
                 ->get();
 
             foreach ($groups as $group) {
+                $read += (int) $group->emails;
                 $name = (string) $group->risk_group;
+
+                if (! (bool) $group->reads_back || Risk::named($name)['verdict'] === AddressVerdict::Unchecked->value) {
+                    continue;
+                }
+
                 $known = (int) $group->delivered + (int) $group->hard + (int) $group->soft;
                 $results[$name] = [
                     'emails' => ($results[$name]['emails'] ?? 0) + $known,
@@ -305,7 +325,7 @@ class BounceRates
                 $emails += $known;
             }
 
-            if ($emails >= static::ENOUGH) {
+            if ($emails >= static::ENOUGH || $read >= static::MOST_READ) {
                 break;
             }
         }

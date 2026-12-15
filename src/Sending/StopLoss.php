@@ -162,6 +162,12 @@ class StopLoss
     protected static function fewest(int $sends, float $rate, bool $reached): int
     {
         $sends = max(1, $sends);
+
+        // A share of them never gets there, whatever number was set.
+        if ($rate > 100) {
+            return $sends + 1;
+        }
+
         $breaks = fn (int $count): bool => $reached ? static::percent($count, $sends) >= $rate : static::percent($count, $sends) > $rate;
         $count = max(1, (int) floor($rate * $sends / 100));
 

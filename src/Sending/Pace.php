@@ -195,8 +195,9 @@ class Pace
     }
 
     /**
-     * The most a day of the pace can really send: its volume, held to what
-     * per_minute allows while its sending hours are open.
+     * The most a day of the pace can send: its volume, held to what
+     * per_minute allows while its sending hours are open. What the sending
+     * domain's own cap leaves is Allowance's.
      *
      * @param  array{first_day: int, daily_growth: int|float, daily_cap: ?int, per_minute: int, sending_hours: ?array{0: string, 1: string}, timezone: string}  $pace
      * @param  int  $day  counted from 1

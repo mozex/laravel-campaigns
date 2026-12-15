@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Eloquent\Factories\Sequence;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
@@ -15,6 +17,7 @@ use Mozex\Campaigns\Enums\DomainState;
 use Mozex\Campaigns\Enums\MailboxProvider;
 use Mozex\Campaigns\Enums\MessageStatus;
 use Mozex\Campaigns\Models\Campaign;
+use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Subscriber;
 
@@ -124,6 +127,39 @@ it('never lets the unchecked learn, since people mailed for years and people nev
     expect(rateOf(MailboxProvider::Gmail, AddressVerdict::Unchecked))->rate->toBe(2.8)->own_emails->toBe(0);
 });
 
+it('reads no more than it must: none of a campaign from before the estimates, and no end of emails that teach nothing', function (string $driver): void {
+    useDatabase($driver);
+    $campaigns = Campaign::factory()->count(4)->sequence(fn (Sequence $sequence): array => ['started_at' => now()->subDays(2 + $sequence->index)])->create();
+    $rates = new class extends BounceRates
+    {
+        public const ENOUGH = 20;
+
+        protected const MOST_READ = 100;
+    };
+    $name = new Risk(MailboxProvider::Gmail, AddressVerdict::Unknown, null, 0);
+    $counted = 0;
+    DB::listen(function (QueryExecuted $query) use (&$counted): void {
+        $counted += (int) str_contains($query->sql, 'group by');
+    });
+
+    // The newest from before the migration, then one to people no check had
+    // read, which would be enough if they taught anything.
+    sends($campaigns[0], 30, ['reads_back' => true], now()->subDays(2));
+    grouped($campaigns[1], 'gmail:unchecked', delivered: 30);
+    grouped($campaigns[2], 'gmail:unknown', delivered: 30);
+    grouped($campaigns[3], 'gmail:unknown', delivered: 30);
+
+    expect($rates::current()->of($name)['own_emails'])->toBe(30)->and($counted)->toBe(2);
+
+    // A driver that reads nothing back teaches nothing, however much it sent.
+    Cache::flush();
+    $counted = 0;
+    CampaignMessage::query()->whereKeyNot(0)->update(['reads_back' => false]);
+    grouped($campaigns[1], 'gmail:unknown', delivered: 70, columns: ['reads_back' => false]);
+
+    expect($rates::current()->of($name)['own_emails'])->toBe(0)->and($counted)->toBe(1);
+})->with('databases');
+
 it('counts the results once a day, as the day began, and the newest campaigns until there are enough', function (): void {
     $this->travelTo(now()->startOfDay()->addHours(9));
     $old = Campaign::factory()->create(['started_at' => now()->subDays(9)]);
@@ -192,6 +228,25 @@ describe('the risk of an address', function (): void {
             ->and(riskOf('mia@fading.io', ['address_state' => 'warn', 'address_reasons' => ['role']]))->group()->toBe('risky:dead_once')->chance->toBeNull()
             ->and(riskOf('sam@fading.io', ['proven_at' => now()->subWeek()]))->group()->toBe('proven:dead_once')->chance->toBeNull()
             ->and(riskOf('mia@address-only.io'))->group()->toBe('risky:a_only')->chance->toBe(3900);
+    });
+
+    it('takes the domain from the address where the row holds none yet', function (): void {
+        Domain::factory()->dead()->create(['domain' => 'old-shop.io']);
+        Domain::factory()->create(['domain' => 'company.io', 'check_after' => now()->addDay()]);
+        $rows = [];
+
+        foreach (['mia@old-shop.io', 'mia@company.io', 'mia@never-seen.io'] as $email) {
+            $rows[] = Subscriber::factory()->create(['email' => $email])->id;
+        }
+
+        Subscriber::query()->toBase()->update(['domain' => null, 'inbox' => null]);
+        $rows = Subscriber::query()->toBase()->whereIn('id', $rows)->orderBy('id')->get();
+        $risks = new Risks(new BounceRates);
+        $risks->load($rows);
+
+        expect($risks->domainsDue())->toBe(1)
+            ->and($risks->of($rows[0])->group())->toBe('unchecked:dead')
+            ->and($risks->of($rows[1])->group())->toBe('other:unchecked');
     });
 
     it('learns about a reason apart from the other risky', function (): void {

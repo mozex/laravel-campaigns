@@ -132,10 +132,11 @@ class Allowance
     }
 
     /**
+     * The domain's entry in campaigns.domain_daily_caps, or null with none.
      * Read as a whole map: its keys are domains, whose dots a dotted config
      * key would read as nesting.
      */
-    protected static function configuredCap(string $domain): ?int
+    public static function configuredCap(string $domain): ?int
     {
         foreach ((array) config('campaigns.domain_daily_caps', []) as $key => $cap) {
             if (is_string($key) && strtolower(trim($key)) === $domain && is_numeric($cap)) {

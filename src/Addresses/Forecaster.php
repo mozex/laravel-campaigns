@@ -50,15 +50,21 @@ class Forecaster
 
     /**
      * How often the campaign is played: often enough to land within about 3
-     * points of the chance endless runs would give, 19 times in 20, and
-     * never fewer than LEAST_RUNS (7 points) where a large campaign's
-     * bounces would take longer to draw than a request should (DRAWS).
+     * points of the chance endless runs would give, 19 times in 20. Where a
+     * large campaign's bounces would take longer to draw than a request
+     * should (DRAWS), fewer, down to LEAST_RUNS (7 points).
      */
     public const RUNS = 1000;
 
     protected const LEAST_RUNS = 200;
 
     protected const DRAWS = 400_000;
+
+    /**
+     * The bounces drawn at most, whatever the runs: so many are reached only
+     * by runs none of which pauses early, which a few of them show as well.
+     */
+    protected const MOST_DRAWS = 800_000;
 
     /**
      * Whose limits a stretch is held to.
@@ -120,6 +126,13 @@ class Forecaster
     protected int $domainsDue = 0;
 
     /**
+     * What read() gave of everyone, until somebody is added.
+     *
+     * @var ?array{recipients: int, expected: float, pause: int, window: ?array{emails: int, from: int, to: int, expected: float, pauses_at: int, day: int, limits: string}, days: int}
+     */
+    protected ?array $everyone = null;
+
+    /**
      * @param  array<string, int|float>  $limits  the campaign's, as StopLoss::thresholds() gives them
      * @param  array<string, int|float>  $domainLimits  its sending domain's, likewise
      * @param  array{first_day: int, daily_growth: int|float, daily_cap: ?int, per_minute: int, sending_hours: ?array{0: string, 1: string}, timezone: string}  $pace
@@ -152,6 +165,7 @@ class Forecaster
         // copied for every person.
         $this->chances[$tier->value][$turn] .= $chance;
         $this->codes[$tier->value][$turn] .= $code;
+        $this->everyone = null;
         $this->people[$group]++;
         $this->expected[$group] += $risk->chance ?? 0;
     }
@@ -166,13 +180,9 @@ class Forecaster
 
     public function forecast(): Forecast
     {
-        $read = $this->read();
+        $read = $this->everyone ??= $this->read();
         $unchecked = $this->byVerdict()[AddressVerdict::Unchecked->value];
-        // Brought about only by people nobody has looked at, whose rate is a
-        // guess: every app's audience until its first check. Their chance is
-        // taken away where they stand, since leaving them out would move the
-        // others together.
-        $guessed = $read['pause'] >= static::MAY && $unchecked > 0 && $this->read(harmless: $this->groupsOf(AddressVerdict::Unchecked))['pause'] < static::MAY;
+        $guessed = $this->isGuessed($read['pause']);
         $low = $high = 0.0;
         $dead = 0;
         $own = [];
@@ -257,13 +267,14 @@ class Forecaster
      * What leaving a group out would change, in numbers, while the campaign
      * may pause: the people no mail can reach, the risky, those no check has
      * read, the unknown at the provider most is expected of, then all of
-     * them together.
+     * them together. A chance is null where nobody can tell, as the
+     * forecast's is.
      *
-     * @return list<array{leave_out: list<array{provider: ?string, verdict: string}>, people: int, recipients: int, expected_hard_bounces: float, pause_chance: int, worst_window: ?array{emails: int, from: int, to: int, expected: float, pauses_at: int, day: int, limits: string}, days: int}>
+     * @return list<array{leave_out: list<array{provider: ?string, verdict: string}>, people: int, recipients: int, expected_hard_bounces: float, pause_chance: ?int, worst_window: ?array{emails: int, from: int, to: int, expected: float, pauses_at: int, day: int, limits: string}, days: int}>
      */
     public function advice(): array
     {
-        if ($this->read()['pause'] < static::MAY) {
+        if (($this->everyone ??= $this->read())['pause'] < static::MAY) {
             return [];
         }
 
@@ -294,11 +305,26 @@ class Forecaster
                 'people' => array_sum(array_intersect_key($this->people, $choice['groups'])),
                 'recipients' => $read['recipients'],
                 'expected_hard_bounces' => $read['expected'],
-                'pause_chance' => $read['pause'],
+                'pause_chance' => $this->heard && ! $this->isGuessed($read['pause'], $choice['groups']) ? $read['pause'] : null,
                 'worst_window' => $read['window'],
                 'days' => $read['days'],
             ];
         }, $choices);
+    }
+
+    /**
+     * Whether only people no check has read bring a chance this high about:
+     * their rate is a guess, and every app's audience is theirs until its
+     * first check. Their chance is taken away where they stand, since
+     * leaving them out would move the others together.
+     *
+     * @param  array<int, true>  $without  the groups the chance leaves out
+     */
+    protected function isGuessed(int $pause, array $without = []): bool
+    {
+        $unread = array_diff_key($this->groupsOf(AddressVerdict::Unchecked), $without);
+
+        return $pause >= static::MAY && $unread !== [] && $this->read($without, $unread)['pause'] < static::MAY;
     }
 
     /**
@@ -346,12 +372,12 @@ class Forecaster
         }
 
         $emails = count($sums);
-        $runs = (int) max(static::LEAST_RUNS, min(static::RUNS, static::DRAWS / $sum));
+        $runs = $this->runs($order);
         $random = new Randomizer(new Xoshiro256StarStar(hash('sha256', static::SEED, true)));
         $measures = $this->measures();
-        $pauses = 0;
+        $pauses = $draws = 0;
 
-        for ($run = 0; $run < $runs; $run++) {
+        for ($run = 0; $run < $runs && $draws < static::MOST_DRAWS; $run++) {
             $bounces = [];
             $from = ['campaign' => 0, 'domain' => 0];
             $day = 0;
@@ -381,6 +407,7 @@ class Forecaster
                 // The email counts once, however far the draw fell within
                 // it, and the next draw starts after it.
                 $sent = $low + 1;
+                $draws++;
                 $bounces[] = $sent;
                 $at = $sums[$low];
 
@@ -402,7 +429,17 @@ class Forecaster
             }
         }
 
-        return (int) round(100 * $pauses / $runs);
+        return (int) round(100 * $pauses / $run);
+    }
+
+    /**
+     * How often to play these emails, by how many bounces a whole run draws.
+     *
+     * @param  non-empty-list<int>  $order
+     */
+    protected function runs(array $order): int
+    {
+        return (int) max(static::LEAST_RUNS, min(static::RUNS, static::DRAWS * static::CERTAIN / max(1, array_sum($order))));
     }
 
     /**
@@ -590,7 +627,7 @@ class Forecaster
 
         return match (true) {
             $guessed => "Whether hard bounces would pause it can't be told: {$number($unchecked)} of its {$number($read['recipients'])} people have addresses no check has read. At the rates for such addresses {$where}. Ask for a check (check_addresses) first.",
-            ! $this->heard => "Its hard bounces pass the limits: {$where}. But the app's driver hears of few bounces after an email is sent, so it may go on without a pause.",
+            ! $this->heard => "Its hard bounces may pass the limits: {$where}. But the app's driver hears of few bounces after an email is sent, so it may go on without a pause.",
             $read['pause'] >= static::LIKELY => "Hard bounces are likely to pause it (a chance of about {$read['pause']}%): {$where}.",
             default => "Hard bounces may pause it (a chance of about {$read['pause']}%): {$where}.",
         };
