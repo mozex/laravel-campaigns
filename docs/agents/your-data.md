@@ -53,7 +53,7 @@ Register it by name in `config/campaigns.php`:
 - `rules()` validates the parameters before `query()` runs, and `query()` gets only the validated values. A refusal reaches the agent as the validator's message.
 - `query()` returns a query on your own model or on `Mozex\Campaigns\Models\Subscriber`. A query on your model reaches the subscribers linked to those records, so the model must feed a [dynamic list](../lists-and-subscribers/dynamic-lists.md), and live where the package's own queries can reach it ([Records in another database](../lists-and-subscribers/dynamic-lists.md#records-in-another-database)). The package uses it as a subquery selecting only the key: leave out limits, and filter with `where()`, `has()` and `whereHas()`.
 
-A named audience only narrows. A campaign still reaches only people subscribed on its target lists, and never anyone opted out, blocked or past the sunset. `Campaigns::audienceSubscribers('course-buyers', ['course' => 'intro-to-photography'])` gives you the same subscriber query in your own code.
+A named audience only narrows. A campaign still reaches only people subscribed on its target lists, and never anyone opted out, blocked, past the sunset or with an address no mail can reach. `Campaigns::audienceSubscribers('course-buyers', ['course' => 'intro-to-photography'])` gives you the same subscriber query in your own code.
 
 ## Resources
 

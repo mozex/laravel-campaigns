@@ -9,8 +9,8 @@ A subscriber is one email address, linked to one of your records when a dynamic 
 
 Two facts sit on the subscriber, not on any list:
 
-- **Opted out** (`opted_out_at`): the person asked for no marketing. One unsubscribe stops every campaign, whatever lists they're on; their subscriptions stay, for targeting and history.
-- **Blocked** (`blocked_at`, with a reason: `hard_bounce`, `complaint`, `soft_bounces`, `manual`, `imported`): the address mustn't be mailed. A block is about the address, so it stays when the person moves to a new one.
+- **Opted out** (`opted_out_at`): the person asked for no marketing. One unsubscribe stops every campaign, whatever lists they're on, and every other spelling of [their Gmail inbox](./address-checks.md#one-gmail-inbox-one-email); their subscriptions stay, for targeting and history.
+- **Blocked** (`blocked_at`, with a reason: `hard_bounce`, `complaint`, `soft_bounces`, `manual`, `imported`): the address mustn't be mailed. A block is about the address, so it stays when the person moves to a new one. It stops the other spellings of a Gmail inbox too.
 
 Every change is a row in the consent ledger (`ConsentRecord`): what changed, on which list, its source, its legal basis, the notice version the person saw, and, when the person acted themselves, their IP address and browser. Records are never edited and survive the subscriber being deleted, so you can answer a complaint about any email you ever sent.
 
@@ -24,7 +24,7 @@ Change subscribers only through the actions in `Mozex\Campaigns\Actions`. Each o
 | `DeclineAction` | records an unticked sign-up box: on the list, but opted out |
 | `ConfirmSubscriptionAction` | confirms a pending double opt-in |
 | `RemoveFromListAction` | takes someone off a static list |
-| `OptOutAction`, `OptInAction` | opts the person out of everything, or back in |
+| `OptOutAction`, `OptInAction` | opts the person out of everything, or back in, every address of their Gmail inbox with them |
 | `BlockAction`, `UnblockAction` | blocks or unblocks the address; a block also takes a `BlockReason`: `execute($subscriber, BlockReason::Complaint, $context)` |
 | `ChangeEmailAction` | moves the person to a new address |
 | `SetCustomFieldsAction` | sets a subscriber's custom fields, `null` removing one (no ledger record: fields aren't consent) |
@@ -102,12 +102,13 @@ $wanted
 - Show it only to an account with a subscriber, which a list source makes once the account can join (a confirmed address, for most apps). An unconfirmed account's address may not be its own, so it gets no switch.
 - A blocked address (`blocked_at`) stays blocked whatever the switch says, so show it off and explain why rather than letting it flip.
 - Turning it off stops every campaign, as an unsubscribe does. Turning it on clears that opt-out, since the person asked.
+- Two accounts on one Gmail inbox (`jane.doe@gmail.com` and `janedoe+work@gmail.com`) share their fate: switching either off stops mail to both, and switching either on starts it again. `$subscriber->isMailable()` says whether anything goes out at all.
 
 ## Double opt-in
 
 On a list made with `doubleOptIn: true`, a new subscriber waits as `pending` and gets nothing until they confirm. `SendConfirmationAction` queues the email with their confirmation link:
 
-- an address gets at most one confirmation email a day, whichever list asks, and a blocked address none;
+- an address gets at most one confirmation email a day, whichever list asks, and an address blocked under any spelling of its Gmail inbox none;
 - an opted-out person still gets it, since confirming is their way back in;
 - nothing goes out while sending is switched off, so call it again for sign-ups made then;
 - each email carries a new link, and the earlier one stops working;
@@ -125,7 +126,7 @@ Every email's links open pages the package serves, outside your `web` middleware
 | Double opt-in confirmation | `/campaigns/c/{token}` |
 | Web version | `/campaigns/v/{token}` |
 
-The unsubscribe page shows the person's state: subscribed people can unsubscribe from every campaign the app sends, opted-out people can subscribe again (from the address they still hold, never a blocked one), and a blocked or forgotten address has nothing to do. Mail apps' one-click unsubscribe (the `List-Unsubscribe` header, RFC 8058) posts to the same address and gets a plain 200. Campaign and test emails also carry a `List-Id` (RFC 2919) of `campaigns.` and the From address's domain (`<campaigns.news.example.com>`), one for all of an app's campaigns from that domain, since an unsubscribe stops them all.
+The unsubscribe page shows the person's state: subscribed people can unsubscribe from every campaign the app sends, opted-out people can subscribe again (from the address they still hold, never a blocked one), and a blocked or forgotten address has nothing to do. Someone who unsubscribed through another spelling of their Gmail address sees that here too, with the way back. Mail apps' one-click unsubscribe (the `List-Unsubscribe` header, RFC 8058) posts to the same address and gets a plain 200. Campaign and test emails also carry a `List-Id` (RFC 2919) of `campaigns.` and the From address's domain (`<campaigns.news.example.com>`), one for all of an app's campaigns from that domain, since an unsubscribe stops them all.
 
 A link shows the address its email went to, never the person's current one, so whoever reads an old address can't learn the new one.
 

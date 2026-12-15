@@ -17,7 +17,13 @@ Every address has one, worked out from what the checks found each time it is rea
 
 `get_subscriber` shows the evidence in `address`: `proven_at` and `proven_by` (a campaign's `delivered`, `opened`, `clicked` or `confirmed`; the app's other mail, `app_mail`; the app's own records, `app_record`; an `import`), the latest bounce about the mailbox (`failed_at`, `failure_status`), and `real_person_at`.
 
-A verdict changes nothing about who a campaign mails: `preview_audience` counts these people like any others.
+Campaigns leave out the `undeliverable`, unless the app turned that off (`addresses.leave_out_undeliverable` in `get_settings`; change it only when the person asks). No other verdict stops anyone. `preview_audience` counts them in `dropped.undeliverable`.
+
+## One Gmail inbox
+
+Gmail ignores the dots in a name and anything after a `+`, so `jane.doe@gmail.com` and `janedoe+shop@gmail.com` reach one person. A campaign mails one address of such an inbox, and none once any of them opted out or was blocked. `dropped.shared_inbox` counts the rest.
+
+`get_subscriber` shows `inbox_stopped` for someone another address of their inbox stops: their own row has nothing against it, and they are still never mailed. Say so when the person asks why someone gets nothing. Only that person's own new consent lifts an opt-out, and only `unblock_contact` on the blocked address lifts a block.
 
 ## Reasons
 
@@ -33,10 +39,10 @@ A verdict changes nothing about who a campaign mails: `preview_audience` counts 
 `get_list_health` takes a campaign, or lists and an audience as `preview_audience` does, or nothing for everyone. Read it before proposing a first campaign to a list, and tell the person how many people are undeliverable, risky and unchecked.
 
 - Every number but `targeted` counts the people not opted out, blocked or sunset.
-- `shared_inboxes` are Gmail inboxes that several of the addresses reach, since Gmail ignores dots and anything after a `+`: those people get a campaign more than once.
+- `shared_inboxes` are the Gmail inboxes that several of the addresses reach, each mailed once.
 - `domains` names only domains that at least 5 of these people are on, with `typo_of` for what a misspelled one probably meant. Never change an address on that guess: only the person can correct theirs.
-- `expected_hard_bounces` is how many would bounce hard if each were mailed once, people on dead domains left out.
-- `due` is what a check would do now. Its `undeliverable` and `unconfirmed` together are the most of these people that check can make undeliverable. A domain found to take no mail takes everyone on it, on your other lists too.
+- `expected_hard_bounces` is how many would bounce hard if each were mailed once, without the undeliverable while campaigns leave them out.
+- `due` is what a check would do now. Its `undeliverable` and `unconfirmed` together are the most of these people that check can make undeliverable, and so leave out of campaigns. A domain found to take no mail takes everyone on it, on your other lists too.
 
 ## The bounce forecast
 
@@ -45,9 +51,9 @@ A verdict changes nothing about who a campaign mails: `preview_audience` counts 
 - Give the person `expected_hard_bounces` with its range, and `pause_chance`. Say they are estimates: while `own_emails` is small, the rates are the package's starting ones, not this app's.
 - `pause_chance` null means nobody can tell, and `warning` says why. When people are `unchecked`, ask for a check first, then read the forecast again. With many `domains_due`, do the same.
 - `worst_window` is where the trouble sits: which emails in the send order, on which day, and how many bounces pause it there.
-- `on_dead_domains` are people no mail can reach. A second check at least 20 hours after the first settles the ones that said so once.
+- `on_dead_domains` are people whose domain said once that it takes no mail. A second check at least 20 hours later clears them or makes them undeliverable.
 - `groups` are the recipients by what their rate goes by: a provider with a verdict, or a reason such as `gibberish`.
-- `advice` comes only while the campaign may pause: what the same campaign would risk without the undeliverable, the risky, the unchecked, or the unknown at one provider. Put the choices to the person with their numbers. Never block or remove people to lower the chance.
+- `advice` comes only while the campaign may pause: what the same campaign would risk without the risky, the unchecked, or the unknown at one provider (and the undeliverable, where campaigns mail them). Put the choices to the person with their numbers. Never block or remove people to lower the chance.
 - It counts no other campaign on the same domain, and it can't see a closed mailbox.
 
 The report's `bounces_by_group` shows afterwards what was expected of each group beside what came.

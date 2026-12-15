@@ -17,7 +17,7 @@ php artisan campaigns:check-addresses          # a dry run: looks everything up,
 php artisan campaigns:check-addresses --force  # the same, kept
 ```
 
-The dry run prints how many people each verdict would hold before and after, and for each default list how many it would call undeliverable. When those numbers look right, run it with `--force`. From then on the schedule checks new and changed addresses every day, along with the domains due another look. [Commands](../reference/commands.md#checking-addresses) has the options and the time limits.
+The dry run prints how many people each verdict would hold before and after, and for each default list how many it would call undeliverable and how many share a [Gmail inbox](#one-gmail-inbox-one-email). Those are the people your next campaign leaves out, so read the numbers before you run it with `--force`. From then on the schedule checks new and changed addresses every day, along with the domains due another look. [Commands](../reference/commands.md#checking-addresses) has the options and the time limits.
 
 ## Verdicts
 
@@ -50,7 +50,24 @@ Proof lasts as long as the provider keeps a mailbox nobody signs in to: 24 month
 
 Mail also corrects the domains. A failure saying the recipient's domain takes no mail (no such domain, no mail server, Mailgun's "No MX") counts as the first of the two answers, never the second, so a lookup always confirms it. Mail that reaches a domain after it was found dead has it looked up again, and a domain where mail reached someone in the last 30 days stays `risky` rather than dead.
 
-A verdict changes nothing about who a campaign mails. It's there for you and your agents to act on.
+## Who campaigns leave out
+
+Campaigns skip everyone `undeliverable`: mailing them could only bounce. No other verdict stops anyone, and before your first run nobody has one, so an app that only updated the package mails the same people as before. `preview_audience` counts them apart (`dropped.undeliverable`), and someone found undeliverable after a campaign started is skipped when their turn comes. When a domain takes mail again, its people are back in the next campaign after its next lookup.
+
+To mail them anyway, set `addresses.leave_out_undeliverable` to `false` in your config, or have an agent do it with `update_settings`, with no deploy.
+
+A run that makes more than 100 people undeliverable, and more than 1% of everyone you could mail, sends the alert address the count with the reasons. After the first run on an old list that's expected. From a daily run it may mean your server's resolver started answering wrongly, which `campaigns:check --network` shows.
+
+### One Gmail inbox, one email
+
+Gmail ignores the dots in a name and anything after a `+`, so `jane.doe@gmail.com` and `janedoe+shop@gmail.com` are one person with one inbox. Two rules follow, at gmail.com and googlemail.com only:
+
+- A campaign that would reach several of those addresses mails one of them, the subscriber you've had the longest.
+- An opt-out or a block on any of them stops them all. Mail to the other spelling would look to that person like an unsubscribe you ignored.
+
+The person's own new consent lifts the opt-out from every address of the inbox, with a consent record on each: a ticked sign-up box, a confirmed double opt-in, or "Subscribe again" on an email's page. A sign-up whose address isn't confirmed yet lifts nothing until it is, since anyone can type another spelling of somebody's address. A block stays until you lift it.
+
+`preview_audience` counts these people in `dropped.shared_inbox`, and `get_subscriber` says `inbox_stopped` for someone another address stops. There's no switch for either rule. Addresses you had before 1.1 join in once the first run has read them.
 
 ## Reasons
 
@@ -90,7 +107,7 @@ Each recipient gets a chance of a hard bounce, from the provider their address n
 | `pause_chance` | how often, in percent, the bounces paused the campaign |
 | `worst_window` | the stretch of emails with the most bounces expected against its limit, and the day the pace reaches it |
 | `own_emails` | how many of your own campaign emails the rates rest on |
-| `on_dead_domains` | recipients whose domain takes no mail, left out of the expected number because services disagree on whether that's a hard bounce |
+| `on_dead_domains` | recipients whose domain said once that it takes no mail, left out of the expected number because services disagree on whether that's a hard bounce |
 | `warning` | what to tell the person deciding, from a 20% chance of a pause up |
 
 `forecast_campaign` adds the groups the bounces come from and, when the campaign may pause, the same forecast without the risky, the unchecked or another group, so you can see what leaving them out would buy.
@@ -101,7 +118,7 @@ The rates start as estimates (`campaigns.addresses.rates`). Each campaign you se
 
 ## What agents see
 
-`get_list_health` answers for a campaign, a list, an audience or everyone: the people by verdict and by reason, how many of them would bounce hard, the Gmail inboxes that several of your addresses reach (`jane.doe@gmail.com` and `janedoe+shop@gmail.com` are one), and the domains behind the trouble with what a misspelled one was probably meant to be. It names a domain only when at least 5 of those people are on it, since a family's domain names the family. The server's guide tells an agent to read it before proposing a first campaign to any list.
+`get_list_health` answers for a campaign, a list, an audience or everyone: the people by verdict and by reason, how many of them would bounce hard, the Gmail inboxes that several of your addresses reach, and the domains behind the trouble with what a misspelled one was probably meant to be. It names a domain only when at least 5 of those people are on it, since a family's domain names the family. The server's guide tells an agent to read it before proposing a first campaign to any list.
 
 A suggestion stays a suggestion. Nothing in the package changes an address because it looks misspelled.
 

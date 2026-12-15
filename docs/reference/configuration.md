@@ -7,7 +7,7 @@ weight: 1
 
 ## Settings changed with no deploy
 
-The keys a person changes while campaigns run can also be stored in the database through the campaigns server, and a stored value wins over your config and its env variable. They are the default pace (`pace.*`), the sunset limits (`engagement.sunset_months`, `engagement.sunset_emails`), `alert_address`, `mail.reply_to` and the eleven `stop_loss` limits, each marked *stored* below. An agent reads them with `get_settings` and changes them with `update_settings`, which asks the person first and mails every change to the alert address. Every version is kept with who made it, and a reset gives a key back to your config.
+The keys a person changes while campaigns run can also be stored in the database through the campaigns server, and a stored value wins over your config and its env variable. They are the default pace (`pace.*`), the sunset limits (`engagement.sunset_months`, `engagement.sunset_emails`), `addresses.leave_out_undeliverable`, `alert_address`, `mail.reply_to` and the eleven `stop_loss` limits, each marked *stored* below. An agent reads them with `get_settings` and changes them with `update_settings`, which asks the person first and mails every change to the alert address. Every version is kept with who made it, and a reset gives a key back to your config.
 
 `get_overview` shows each one's value and where it comes from (stored, your config, or the package's default), so a config edit that seems to change nothing is easy to explain. Everything else stays in the config: keys and secrets, the driver, the domain, the queue, the cache store, paths, guards and who may connect.
 
@@ -83,6 +83,7 @@ The keys a person changes while campaigns run can also be stored in the database
 
 | Key | Default | What it does |
 |---|---|---|
+| `addresses.leave_out_undeliverable` | `true` | campaigns skip the people [no mail can reach](../lists-and-subscribers/address-checks.md#who-campaigns-leave-out); `false` mails them like the rest (*stored*) |
 | `addresses.checks` | `syntax`, `gmail_name`, `provider_name`, `gibberish`, `role`, `test_name` | the rules an address's own text is read with, `name => class`. Add your own, a class implementing `Mozex\Campaigns\Contracts\AddressCheck`, under a name of its own, or set one to `null` to drop it; either has every address read again |
 | `addresses.resolver` (`CAMPAIGNS_ADDRESSES_RESOLVER`) | `system` | what looks domains up: `system`, the server's own resolver, one name at a time, or `https`, the public resolvers below, 20 at a time |
 | `addresses.https_resolvers` | Cloudflare's, then Google's | the resolvers `https` asks, the next one where the first couldn't tell. They see your lists' domains, never an address |

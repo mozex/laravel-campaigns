@@ -60,7 +60,7 @@ Business sponsors get logo placement in package READMEs. [**See sponsorship tier
 
 **Agents do the work, you approve it.** An MCP server with 56 tools lets an agent write, upload, preview and test an email, count its audience, and start, pace, pause and report on a campaign. Read-only and full tokens, or the package's own sign-in for chat apps such as claude.ai and ChatGPT with the rights one method on your user model gives, decide who can do what, and the risky calls (starting, resuming or speeding up a campaign, a test email, adding a test address, archiving a list or template, unblocking an address, asking for an address check, running an import, changing settings or house rules) ask the person first in Claude Code.
 
-**Fewer deploys.** The default pace, the sunset limits, the alert and reply-to addresses and the stop-loss limits change through the server with no deploy, each version kept with who changed it and mailed to the alert address. So do your house rules, your people's own instructions to every agent session.
+**Fewer deploys.** The default pace, the sunset limits, whether to leave out undeliverable addresses, the alert and reply-to addresses and the stop-loss limits change through the server with no deploy, each version kept with who changed it and mailed to the alert address. So do your house rules, your people's own instructions to every agent session.
 
 **Lists that are your users.** A dynamic list follows one of your models, so sign-ups, address changes, bans and deletions reach it as they happen. Static lists hold everyone else: newsletter sign-ups, imports from another service. Mark the lists your newsletters usually reach as default lists, and a campaign that names no lists goes to them, while a list made for one occasion gets only the campaigns that name it. Each list shows who joined it in the last 30 days and from where, and which campaign last used it.
 
@@ -68,7 +68,7 @@ Business sponsors get logo placement in package READMEs. [**See sponsorship tier
 
 **Sending that warms up.** Each campaign starts small (100 emails on day one by default), grows each day, and goes out a few emails a minute from your own queue, engaged readers first, mailbox providers in turn.
 
-**Addresses checked before you send.** A daily check finds the addresses no mail can reach (a closed company's domain, `gmal.com`, a name Gmail gives nobody) without mailing anyone, and an agent reads a list's health before its first campaign.
+**Addresses checked before you send.** A daily check finds the addresses no mail can reach (a closed company's domain, `gmal.com`, a name Gmail gives nobody) without mailing anyone, and campaigns leave them out. Several spellings of one Gmail address get one email, and one unsubscribe stops them all.
 
 **Feedback that acts.** Each driver reads back what its service reports, Mailgun through its webhooks and logs, Amazon SES through its events on EventBridge: a hard bounce or spam report blocks the address, an unsubscribe opts the person out. An SMTP server tells the sender only what it refuses on the spot, and the server says so to every agent. A stop-loss pauses a campaign, or a whole sending domain, past its bounce, complaint or unsubscribe limits, and emails you.
 

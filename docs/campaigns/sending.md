@@ -11,7 +11,7 @@ A campaign never goes out in one burst. A pump hands its emails to your queue a 
 
 A campaign given a time (`at`, with its UTC offset, at most a year ahead) is frozen at once and waits as `scheduled`; the pump starts it when its time comes. A time up to 15 minutes in the past starts it now; one further back is refused, since a mistyped year would otherwise send at once.
 
-People who unsubscribe, are blocked or reach the sunset after the freeze are still skipped when their turn comes: every send checks the person again.
+People who unsubscribe, are blocked, reach the sunset or turn out to have an [undeliverable address](../lists-and-subscribers/address-checks.md#who-campaigns-leave-out) after the freeze are still skipped when their turn comes: every send checks the person again.
 
 ## The send order
 
