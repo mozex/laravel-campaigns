@@ -45,7 +45,7 @@ trait NamesPeople
 
         if (isset($input['campaign'])) {
             $campaign = Campaign::forKey((string) $input['campaign']);
-            $lists = array_values(array_map(intval(...), $campaign->target_lists ?? []));
+            $lists = array_map(intval(...), $campaign->target_lists ?? []);
 
             return $lists === [] ? throw CampaignsException::noTargetLists() : AddressScope::audience($lists, $campaign->audience);
         }

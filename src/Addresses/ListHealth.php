@@ -10,6 +10,7 @@ use Mozex\Campaigns\Enums\AddressState;
 use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\DomainState;
 use Mozex\Campaigns\Models\Domain;
+use stdClass;
 
 /**
  * How reachable a list's or an audience's people are, in counts: by
@@ -53,7 +54,7 @@ class ListHealth
     public function __construct(protected AddressRules $rules) {}
 
     /**
-     * @return array{targeted: int, people: int, by_verdict: array<value-of<AddressVerdict>, int>, by_reason: list<array{reason: string, people: int}>, shared_inboxes: ?array{inboxes: int, addresses: int}, domains: list<array{domain: string, people: int, verdict: value-of<AddressVerdict>, reasons: list<string>, typo_of: ?string}>, domains_total: int, small_domains: array{domains: int, people: int}, due: array{addresses: int, undeliverable: int, domains: int, unconfirmed: int}}
+     * @return array{targeted: int, people: int, by_verdict: array<value-of<AddressVerdict>, int>, by_reason: list<array{reason: string, people: int}>, shared_inboxes: ?array{inboxes: int, addresses: int}, domains: list<array{domain: string, people: int, verdict: string, reasons: list<string>, typo_of: ?string}>, domains_total: int, small_domains: array{domains: int, people: int}, due: array{addresses: int, undeliverable: int, domains: int, unconfirmed: int}}
      *
      * @throws CampaignsException when campaigns.addresses.checks names something that isn't a check, or a part of the audience is gone
      */
@@ -65,7 +66,7 @@ class ListHealth
         $small = ['domains' => 0, 'people' => 0];
         $reasons = [];
 
-        /** @var list<array{domain: string, people: int, verdict: value-of<AddressVerdict>, reasons: list<string>, typo_of: ?string}> $domains */
+        /** @var list<array{domain: string, people: int, verdict: string, reasons: list<string>, typo_of: ?string}> $domains */
         $domains = [];
 
         foreach ($this->domains($names) as $name => $domain) {
@@ -117,7 +118,7 @@ class ListHealth
         }
 
         arsort($reasons);
-        usort($domains, fn (array $a, array $b): int => [$b['people'], $a['domain']] <=> [$a['people'], $b['domain']]);
+        $largest = array_values(collect($domains)->sortBy([['people', 'desc'], ['domain', 'asc']])->take(static::DOMAINS)->all());
 
         return [
             'targeted' => $scope->query()->count(),
@@ -129,7 +130,7 @@ class ListHealth
                 array_slice(array_values($reasons), 0, static::REASONS),
             ),
             'shared_inboxes' => $inboxesKept ? $this->sharedInboxes($scope) : null,
-            'domains' => array_slice($domains, 0, static::DOMAINS),
+            'domains' => $largest,
             'domains_total' => count($domains),
             'small_domains' => $small,
             'due' => $due,
@@ -180,7 +181,7 @@ class ListHealth
      * Each domain's row by its name, null for one with none.
      *
      * @param  list<string>  $names
-     * @return iterable<string, ?object>
+     * @return iterable<string, ?stdClass>
      */
     protected function domains(array $names): iterable
     {
