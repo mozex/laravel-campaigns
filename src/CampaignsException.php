@@ -643,6 +643,11 @@ class CampaignsException extends RuntimeException
         return new self('Blocking by filter takes lists, a saved audience or filters that narrow who is blocked; it never blocks everyone.');
     }
 
+    public static function nothingHeld(string $group): self
+    {
+        return new self('The campaign holds nothing of the group "'.mb_strimwidth($group, 0, 80, '...').'"; get_campaign_status lists the groups it holds (held_groups).');
+    }
+
     public static function nobodyToBlock(): self
     {
         return new self('Nobody it names is left to block: everyone there is blocked already.');

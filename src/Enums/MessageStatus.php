@@ -15,6 +15,9 @@ namespace Mozex\Campaigns\Enums;
  * proves the provider took it (a message not yet marked sent becomes sent,
  * and is never sent again), delivered follows sent, and a final failure
  * follows sent or delivered (a late bounce). Nothing leaves failed.
+ *
+ * A pending message whose risk group bounced well above its estimate is
+ * held, and goes back to pending only when a person releases the group.
  */
 enum MessageStatus: string
 {
@@ -38,4 +41,7 @@ enum MessageStatus: string
 
     /** The provider call ended without a clear answer; it is looked up, never resent blindly. */
     case Unknown = 'unknown';
+
+    /** Not sent while its risk group is held (Actions\HoldGroupsAction), until someone releases it. */
+    case Held = 'held';
 }

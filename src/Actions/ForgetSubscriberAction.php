@@ -70,7 +70,7 @@ class ForgetSubscriberAction
 
             // In this order: the last update unlinks the messages, leaving
             // nothing to find them by.
-            (clone $messages)->where('status', MessageStatus::Pending)->update(['status' => MessageStatus::Skipped, 'updated_at' => $now]);
+            (clone $messages)->whereIn('status', [MessageStatus::Pending, MessageStatus::Held])->update(['status' => MessageStatus::Skipped, 'updated_at' => $now]);
             ProviderEvent::query()->whereIn('message_id', (clone $messages)->select('id'))->update(['payload' => null]);
             (clone $messages)->update(['email' => null, 'subscriber_id' => null, 'updated_at' => $now]);
 

@@ -136,7 +136,9 @@ The package pauses a campaign on its own, measuring per send (an email the provi
 
 Resuming after a campaign's own pause counts its limits again from that pause, so it isn't paused again for the same numbers. A domain pause starts the domain's numbers again but not each campaign's own, so a campaign that was near its own limits may pause at its next bounce. And while the domain's last 24 hours are over its limits with nothing sending (no pause happened, so nothing started again), a campaign started or resumed on it pauses at its first bounce or spam report. Tell the person why it paused before asking to resume.
 
-The app's alert address (where set) gets an email for an automatic pause, a campaign's first spam report, a stalled queue, and every change to the settings or the house rules.
+A group of addresses bouncing well above its estimate is held while the rest send (`held_groups` in `get_campaign_status` says why), unless `hold_groups` is off. `release_held` puts it back after the person's approval; a campaign completes with it held.
+
+The app's alert address (where set) gets an email for an automatic pause, a held group, a campaign's first spam report, a stalled queue, and every change to the settings or the house rules.
 
 If the provider refuses the sending domain itself (a key or domain problem), the email goes back to waiting and every campaign on the domain pauses until someone resumes it.
 

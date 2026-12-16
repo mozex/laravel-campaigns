@@ -127,7 +127,7 @@ class Allowance
         return CampaignMessage::query()
             ->whereIn('campaign_id', $campaignIds)
             ->where('claimed_at', '>=', $since)
-            ->whereNotIn('status', [MessageStatus::Pending, MessageStatus::Skipped])
+            ->whereNotIn('status', [MessageStatus::Pending, MessageStatus::Skipped, MessageStatus::Held])
             ->count();
     }
 

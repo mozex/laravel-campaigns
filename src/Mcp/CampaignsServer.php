@@ -51,6 +51,7 @@ use Mozex\Campaigns\Mcp\Tools\OverviewTool;
 use Mozex\Campaigns\Mcp\Tools\PauseCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\PreviewAudienceTool;
 use Mozex\Campaigns\Mcp\Tools\PreviewContactsImportTool;
+use Mozex\Campaigns\Mcp\Tools\ReleaseHeldTool;
 use Mozex\Campaigns\Mcp\Tools\RemoveContactsTool;
 use Mozex\Campaigns\Mcp\Tools\RemoveTestAddressTool;
 use Mozex\Campaigns\Mcp\Tools\RestoreRevisionTool;
@@ -153,6 +154,7 @@ class CampaignsServer extends Server
         StartCampaignTool::class,
         PauseCampaignTool::class,
         ResumeCampaignTool::class,
+        ReleaseHeldTool::class,
         SlowDownCampaignTool::class,
         SpeedUpCampaignTool::class,
         CancelCampaignTool::class,

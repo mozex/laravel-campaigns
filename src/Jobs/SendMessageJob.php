@@ -345,7 +345,7 @@ class SendMessageJob implements ShouldQueue
         }
 
         if ($bounce !== null) {
-            $stopLoss->execute(new AppliedFeedback($message->campaign_id, failed: $bounce));
+            $stopLoss->execute(new AppliedFeedback($message->campaign_id, failed: $bounce, riskGroup: ApplyFeedbackAction::riskGroup($message)));
 
             return;
         }

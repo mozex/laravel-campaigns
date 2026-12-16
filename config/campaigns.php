@@ -426,7 +426,11 @@ return [
      * says when the verified order can't keep to it. "hold_back" is how many
      * expected hard bounces of the people neither proven nor likely a
      * campaign may carry, the lowest chances first; the others wait for a
-     * later campaign. null holds nobody back.
+     * later campaign. null holds nobody back. "hold_groups" holds, while a
+     * campaign runs, the rest of a group of addresses (a mailbox provider
+     * with what is known of the addresses, or a reason against them) that
+     * bounces well above its estimate, until someone releases it; the
+     * alert address is told. In both orders.
      *
      * A person can change each of them while the app runs (update_settings),
      * which then wins over these values for campaigns made from then on.
@@ -435,6 +439,7 @@ return [
         'default' => env('CAMPAIGNS_SEND_ORDER', 'verified'),
         'risk_budget' => 0.5,
         'hold_back' => null,
+        'hold_groups' => true,
     ],
 
     /*

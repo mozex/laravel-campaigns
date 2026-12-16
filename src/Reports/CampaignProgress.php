@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Reports;
 
+use Mozex\Campaigns\Actions\HoldGroupsAction;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\DeliveryFailure;
 use Mozex\Campaigns\Enums\MessageStatus;
@@ -19,7 +20,7 @@ use Mozex\Campaigns\Support\ShownText;
  * Where a campaign's sending stands, as an agent polls it after a start and
  * while it watches: its status and times, why a start or a pause happened,
  * each pause it made and who resumed it (PauseHistory),
- * its messages by status, its failures by kind, the queue (a stall
+ * its messages by status, the risk groups it holds and why, its failures by kind, the queue (a stall
  * included), and the pace and limits in effect with what the pace allows
  * now. Its settings as given are get_campaign's.
  */
@@ -50,6 +51,7 @@ class CampaignProgress
             'completed_at' => $campaign->completed_at?->toIso8601String(),
             'canceled_at' => $campaign->canceled_at?->toIso8601String(),
             'messages' => static::messages($campaign),
+            'held_groups' => static::heldGroups($campaign),
             'sends' => CampaignMessage::query()->where('campaign_id', $campaign->id)->whereNotNull('sent_at')->count(),
             'failures' => (object) static::failures($campaign),
             'queue' => $queue,
@@ -72,6 +74,45 @@ class CampaignProgress
 
         return 'Verified: the people mail has reached lately first, then those known to be real, its first day to them alone; everyone else spread evenly through the rest by their expected hard bounces'
             .($waiting > 0 ? ', and '.number_format($waiting).' held back for a later campaign (hold_back).' : '.');
+    }
+
+    /**
+     * The groups it holds now, each with how many of its emails are held
+     * and why (HoldGroupsAction).
+     *
+     * @return list<array{group: string, held: int, held_at: string, why: string}>
+     */
+    public static function heldGroups(Campaign $campaign): array
+    {
+        $open = HoldGroupsAction::openGroups($campaign);
+
+        if ($open === []) {
+            return [];
+        }
+
+        $counts = CampaignMessage::query()
+            ->where('campaign_id', $campaign->id)
+            ->where('status', MessageStatus::Held)
+            ->whereIn('risk_group', $open)
+            ->toBase()
+            ->selectRaw('risk_group, count(*) as total')
+            ->groupBy('risk_group')
+            ->pluck('total', 'risk_group');
+
+        $groups = [];
+
+        foreach ($open as $group) {
+            $entry = $campaign->risk_groups[$group] ?? [];
+
+            $groups[] = [
+                'group' => ShownText::of($group, 100) ?? '',
+                'held' => (int) ($counts[$group] ?? 0),
+                'held_at' => (string) ($entry['held_at'] ?? ''),
+                'why' => ShownText::of(is_string($entry['why'] ?? null) ? $entry['why'] : '', 300) ?? '',
+            ];
+        }
+
+        return $groups;
     }
 
     /**

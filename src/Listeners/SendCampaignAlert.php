@@ -13,6 +13,7 @@ use Mozex\Campaigns\Campaigns;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Events\AddressesUndeliverableEvent;
 use Mozex\Campaigns\Events\CampaignFirstComplaintEvent;
+use Mozex\Campaigns\Events\CampaignGroupHeldEvent;
 use Mozex\Campaigns\Events\CampaignPausedEvent;
 use Mozex\Campaigns\Events\CampaignQueueStalledEvent;
 use Mozex\Campaigns\Events\QueueStalledEvent;
@@ -28,7 +29,8 @@ use Throwable;
  * The package's own alert: a mail to the alert address (the stored
  * setting, else campaigns.alert_address; nobody when there is none) when a
  * campaign paused itself (never for a person's own pause), got its first
- * spam report, or has emails waiting on a queue nobody works, and when the
+ * spam report, held a group of addresses bouncing well above its estimate,
+ * or has emails waiting on a queue nobody works, and when the
  * campaigns queue's oldest job has waited past
  * campaigns.alerts.queue_minutes. The two stalls share one mark: at most one
  * mail every STALLED_HOURS hours, whichever campaign or the queue itself,
@@ -99,6 +101,24 @@ class SendCampaignAlert
                     'until' => number_format((int) $limits['complaints_until']),
                     'rate' => (string) $limits['complaint_rate'],
                 ]),
+            ]);
+        });
+    }
+
+    public function groupHeld(CampaignGroupHeldEvent $event): void
+    {
+        $this->inItsLanguage(function () use ($event): void {
+            $campaign = $event->campaign;
+
+            $this->send(__('campaigns::mail.alert.held_subject', ['app' => $this->app(), 'campaign' => $campaign->name]), [
+                __('campaigns::mail.alert.held', [
+                    'campaign' => $campaign->name,
+                    'key' => $campaign->key,
+                    'count' => number_format($event->held),
+                    'group' => $event->group,
+                ]),
+                $event->reason,
+                __('campaigns::mail.alert.held_next'),
             ]);
         });
     }

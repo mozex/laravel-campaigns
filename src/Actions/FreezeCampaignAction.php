@@ -180,7 +180,8 @@ class FreezeCampaignAction
         CampaignLink::writeFor($revision);
         $plan = $this->plan($locked, $expected, $rates);
         $waiting = 0;
-        $count = $this->messages($locked, $risks, $plan, $waiting);
+        $groups = [];
+        $count = $this->messages($locked, $risks, $plan, $waiting, $groups);
 
         if ($count !== $expected) {
             throw CampaignsException::recipientCountChanged($expected, $count);
@@ -192,7 +193,7 @@ class FreezeCampaignAction
             'status' => $scheduled ? CampaignStatus::Scheduled : CampaignStatus::Sending,
             'frozen_revision_id' => $revision->id,
             'recipient_count' => $count - $waiting,
-            ...Stubs::ran('1.2', $locked->getConnection()) ? ['waiting_count' => $waiting] : [],
+            ...Stubs::ran('1.2', $locked->getConnection()) ? ['waiting_count' => $waiting, 'risk_groups' => static::estimates($groups, $rates)] : [],
             'start_error' => null,
             'started_at' => $scheduled ? null : now(),
             'pace_started_at' => $scheduled ? null : now(),
@@ -272,8 +273,9 @@ class FreezeCampaignAction
      * recipients there were, those waiting included, whom it counts.
      *
      * @param  ?array{positions: array<string, string>, counts: array<string, int>, kept: array<string, int>, hold_back: bool}  $plan
+     * @param  array<string, Risk>  $groups  filled with the risk of each group a message was written for
      */
-    protected function messages(Campaign $campaign, Risks $risks, ?array $plan = null, int &$waiting = 0): int
+    protected function messages(Campaign $campaign, Risks $risks, ?array $plan = null, int &$waiting = 0, array &$groups = []): int
     {
         $tiers = EngagementTier::cases();
         $providers = count(MailboxProvider::cases());
@@ -286,7 +288,7 @@ class FreezeCampaignAction
         // After the last place the plan gives, for whoever it didn't count.
         $after = $plan === null ? 0 : array_sum($plan['kept']);
 
-        $count = CampaignAudience::for($campaign)->each(function (Subscriber $subscriber, array $lists, Risk $risk, MailboxProvider $turn) use ($campaign, $tiers, $providers, $plan, &$ranks, &$rows, &$waiting, &$after, $now, $tierOf, $migrated, $keepsTier): void {
+        $count = CampaignAudience::for($campaign)->each(function (Subscriber $subscriber, array $lists, Risk $risk, MailboxProvider $turn) use ($campaign, $tiers, $providers, $plan, &$ranks, &$rows, &$waiting, &$after, &$groups, $now, $tierOf, $migrated, $keepsTier): void {
             $tier = $tierOf($subscriber);
 
             if ($plan === null) {
@@ -310,6 +312,8 @@ class FreezeCampaignAction
                     $position = $after++;
                 }
             }
+
+            $groups[$risk->group()] ??= $risk;
 
             $rows[] = [
                 'uuid' => (string) Str::orderedUuid(),
@@ -337,6 +341,34 @@ class FreezeCampaignAction
         }
 
         return $count;
+    }
+
+    /**
+     * Each group the campaign's messages were written for, with the chance
+     * they keep and the top of its range as the rates the freeze read gave
+     * it, both in hundredths of a percent: what a group bouncing well above
+     * its estimate is held against (HoldGroupsAction), since the rates read
+     * later take in the campaign's own bounces. A group nobody could give a
+     * chance has no entry, so it is never held.
+     *
+     * @param  array<string, Risk>  $groups
+     * @return ?array<string, array{rate: int, top: int}>
+     */
+    protected static function estimates(array $groups, ?BounceRates $rates): ?array
+    {
+        $estimates = [];
+
+        foreach ($rates === null ? [] : $groups as $group => $risk) {
+            $range = $risk->chance === null ? null : $rates->of($risk);
+
+            if ($range !== null) {
+                $estimates[$group] = ['rate' => $risk->chance, 'top' => (int) round(100 * $range['high'])];
+            }
+        }
+
+        ksort($estimates);
+
+        return $estimates === [] ? null : $estimates;
     }
 
     protected static function reason(CampaignsException|ValidationException $exception): string

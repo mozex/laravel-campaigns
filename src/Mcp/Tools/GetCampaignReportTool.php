@@ -92,7 +92,7 @@ class GetCampaignReportTool extends CampaignsTool
             'messages' => $schema->integer(),
             'statuses' => $schema->object($statuses),
             'sends' => $schema->integer()->description('Emails the provider took.'),
-            'unsent' => $schema->integer()->description('Still pending or queued.'),
+            'unsent' => $schema->integer()->description('Still pending or queued; a held group\'s emails are statuses.held.'),
             'delivered' => $schema->integer(),
             'failures' => $schema->object()->description('Failed messages by kind (as get_campaign_status names them).'),
             'hard_bounces' => $schema->integer(),

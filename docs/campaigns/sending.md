@@ -25,6 +25,8 @@ The spread is by expected hard bounces: someone at 12% takes four times the room
 
 **Holding back.** `hold_back` is how many expected hard bounces of the people neither proven nor likely a campaign may carry. The freeze takes them lowest chance first up to that number, and the rest wait for a later campaign; nobody is told. The approved count is everyone before the cut, the campaign's `recipient_count` is the emails it sends, and `waiting_count` is the people it held back. It's off by default. Set before your first address check, it holds back nearly everyone, since nobody is proven yet.
 
+**Held groups.** While a campaign sends, in either order, a group of addresses bouncing well above its estimate waits until someone releases it ([Held groups](./feedback.md#held-groups)). `hold_groups` in its `order_settings` turns that off for one campaign.
+
 **Engagement.** The order every campaign had before 1.2: engaged, active, then silent, the mailbox providers taking turns by the address's own name within each. A campaign made before 1.2 keeps it, and any campaign can choose it with `send_order: engagement`.
 
 `get_campaign_status` says in one line which order a campaign uses and how many it held back.

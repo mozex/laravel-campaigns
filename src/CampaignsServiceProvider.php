@@ -40,6 +40,7 @@ use Mozex\Campaigns\Commands\WebhooksCommand;
 use Mozex\Campaigns\Contracts\CampaignDriver;
 use Mozex\Campaigns\Events\AddressesUndeliverableEvent;
 use Mozex\Campaigns\Events\CampaignFirstComplaintEvent;
+use Mozex\Campaigns\Events\CampaignGroupHeldEvent;
 use Mozex\Campaigns\Events\CampaignPausedEvent;
 use Mozex\Campaigns\Events\CampaignQueueStalledEvent;
 use Mozex\Campaigns\Events\QueueStalledEvent;
@@ -224,6 +225,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
         // it, and no alert address (stored or configured) switches it off.
         Event::listen(CampaignPausedEvent::class, [SendCampaignAlert::class, 'paused']);
         Event::listen(CampaignFirstComplaintEvent::class, [SendCampaignAlert::class, 'firstComplaint']);
+        Event::listen(CampaignGroupHeldEvent::class, [SendCampaignAlert::class, 'groupHeld']);
         Event::listen(CampaignQueueStalledEvent::class, [SendCampaignAlert::class, 'stalled']);
         Event::listen(QueueStalledEvent::class, [SendCampaignAlert::class, 'queueStalled']);
         Event::listen(SettingsChangedEvent::class, [SendCampaignAlert::class, 'settingsChanged']);

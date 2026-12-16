@@ -80,7 +80,7 @@ beforeEach(function (): void {
  */
 function namedTools(string $file): array
 {
-    preg_match_all('/`((?:forecast|get|list|create|update|archive|add|remove|set|unsubscribe|block|unblock|undo|preview|run|restore|send|start|pause|resume|slow|speed|cancel|duplicate|save|check)(?:_[a-z]+)+)`/', (string) file_get_contents($file), $matches);
+    preg_match_all('/`((?:forecast|get|list|create|update|archive|add|remove|set|unsubscribe|block|unblock|undo|preview|run|restore|send|start|pause|resume|slow|speed|cancel|duplicate|save|check|release)(?:_[a-z]+)+)`/', (string) file_get_contents($file), $matches);
 
     return array_values(array_diff(array_unique($matches[1]), ['start_error', 'list_sources', 'list_status', 'list_health', 'pause_chance', 'unsubscribe_rate', 'unsubscribe_min_sends', 'check_after', 'check_results', 'send_order']));
 }

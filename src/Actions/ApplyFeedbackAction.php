@@ -158,7 +158,7 @@ class ApplyFeedbackAction
 
         $moved = CampaignMessage::query()
             ->whereKey($message->id)
-            ->whereIn('status', [MessageStatus::Pending, MessageStatus::Queued, MessageStatus::Sending, MessageStatus::Unknown])
+            ->whereIn('status', [MessageStatus::Pending, MessageStatus::Queued, MessageStatus::Sending, MessageStatus::Unknown, MessageStatus::Held])
             ->update([
                 'status' => MessageStatus::Sent,
                 'sent_at' => $sentAt,
@@ -278,7 +278,7 @@ class ApplyFeedbackAction
             $this->softBounce($message, $bounce);
         }
 
-        return new AppliedFeedback($message->campaign_id, failed: $failedNow ? $failure : null);
+        return new AppliedFeedback($message->campaign_id, failed: $failedNow ? $failure : null, riskGroup: $failedNow ? static::riskGroup($message) : null);
     }
 
     /**
@@ -371,6 +371,17 @@ class ApplyFeedbackAction
      * A final failure about the mailbox is the address's latest, with its
      * enhanced status code, on its own row, only ever moving forward.
      */
+    /**
+     * The message's risk group, read raw: an app that hasn't run the 1.1
+     * migration has no such column, which strict models refuse to read.
+     */
+    public static function riskGroup(CampaignMessage $message): ?string
+    {
+        $group = $message->getAttributes()['risk_group'] ?? null;
+
+        return is_string($group) ? $group : null;
+    }
+
     protected function failedAddress(CampaignMessage $message, DeliveryFailure $failure, ?string $status, bool $noMail, CarbonInterface $at): void
     {
         // One saying the domain takes no mail is the domain's: it comes back

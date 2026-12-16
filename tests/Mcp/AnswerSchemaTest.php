@@ -67,6 +67,7 @@ use Mozex\Campaigns\Mcp\Tools\OverviewTool;
 use Mozex\Campaigns\Mcp\Tools\PauseCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\PreviewAudienceTool;
 use Mozex\Campaigns\Mcp\Tools\PreviewContactsImportTool;
+use Mozex\Campaigns\Mcp\Tools\ReleaseHeldTool;
 use Mozex\Campaigns\Mcp\Tools\RemoveContactsTool;
 use Mozex\Campaigns\Mcp\Tools\RemoveTestAddressTool;
 use Mozex\Campaigns\Mcp\Tools\RestoreRevisionTool;
@@ -503,7 +504,7 @@ it('answers every tool within its output schema, through a template\'s checks an
         'pace.sending_hours' => ['08:00', '18:00'], 'pace.timezone' => 'Europe/Paris',
         'engagement.sunset_months' => 24, 'engagement.sunset_emails' => 6,
         'addresses.leave_out_undeliverable' => false,
-        'send_order.default' => 'engagement', 'send_order.risk_budget' => 0.4, 'send_order.hold_back' => 2.5,
+        'send_order.default' => 'engagement', 'send_order.risk_budget' => 0.4, 'send_order.hold_back' => 2.5, 'send_order.hold_groups' => false,
         'alert_address' => 'alerts-2@example.com', 'mail.reply_to' => 'replies@example.com',
         ...collect(StopLoss::KEYS)->mapWithKeys(fn (string $key): array => ['stop_loss.'.$key => in_array($key, StopLoss::RATES, true) ? 1.5 : 7])->all(),
     ];
@@ -547,6 +548,28 @@ it('answers every tool within its output schema, through a template\'s checks an
     answered(GetCampaignTool::class, ['key' => 'march']);
     answered(GetCampaignStatusTool::class, ['key' => 'march']);
     answered(GetCampaignReportTool::class, ['key' => 'march', 'custom_field' => 'plan']);
+
+    // A campaign whose group bounces far above its estimate: the stop-loss
+    // pauses it, the rest of the group is held, then released.
+    answered(CreateListTool::class, ['key' => 'bulk', 'name' => 'Bulk']);
+    answered(AddContactsTool::class, ['list' => 'bulk', 'basis' => 'consent', 'contacts' => array_map(fn (int $i): array => ['email' => "bulk-{$i}@example.net"], range(1, 60))]);
+    answered(AddContactsTool::class, ['list' => 'bulk', 'basis' => 'consent', 'contacts' => array_map(fn (int $i): array => ['email' => "bulk-{$i}@example.net"], range(61, 120))]);
+    answered(CreateCampaignTool::class, ['key' => 'june', 'name' => 'June', 'template' => 'welcome', 'settings' => ['lists' => ['bulk'], 'order_settings' => ['hold_back' => null]]]);
+    answered(StartCampaignTool::class, ['key' => 'june', 'recipients' => answered(PreviewAudienceTool::class, ['campaign' => 'june'])['recipients'], 'pace' => ['per_minute' => 60]]);
+    workQueued(FreezeCampaignJob::class);
+    app(PumpCampaignsAction::class)->execute();
+    workQueued(SendMessageJob::class);
+    $june = CampaignMessage::query()->where('campaign_id', Campaign::query()->where('key', 'june')->value('id'))->whereNotNull('sent_at')->orderBy('id')->limit(18)->get();
+
+    foreach ($june as $message) {
+        app(RecordFeedbackAction::class)->execute(new Feedback(providerEventId: "june-bounce-{$message->id}", type: FeedbackType::Failed, occurredAt: now(), messageUuid: $message->uuid, severity: 'permanent', reason: 'bounce', failure: DeliveryFailure::HardBounce, code: 550, enhancedStatus: '5.1.1'), 'fake');
+    }
+
+    workQueued(ProcessFeedbackJob::class);
+    $held = answered(GetCampaignStatusTool::class, ['key' => 'june'])['campaign']['held_groups'];
+    expect($held)->toHaveCount(1)->and($held[0]['held'])->toBe(60);
+    answered(ReleaseHeldTool::class, ['key' => 'june', 'group' => $held[0]['group']]);
+    answered(CancelCampaignTool::class, ['key' => 'june']);
 
     // Another scheduled, then canceled; a list archived.
     answered(StartCampaignTool::class, ['key' => 'april', 'recipients' => answered(PreviewAudienceTool::class, ['campaign' => 'april'])['recipients'], 'at' => now()->addDay()->toIso8601String()]);

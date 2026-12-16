@@ -14,6 +14,7 @@ use Mozex\Campaigns\Mcp\Tools\ArchiveTemplateTool;
 use Mozex\Campaigns\Mcp\Tools\BlockByFilterTool;
 use Mozex\Campaigns\Mcp\Tools\CampaignsTool;
 use Mozex\Campaigns\Mcp\Tools\CheckAddressesTool;
+use Mozex\Campaigns\Mcp\Tools\ReleaseHeldTool;
 use Mozex\Campaigns\Mcp\Tools\ResumeCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\RunContactsImportTool;
 use Mozex\Campaigns\Mcp\Tools\SendTestTool;
@@ -151,6 +152,7 @@ it('asks the person before exactly the risky calls', function (): void {
         ArchiveTemplateTool::class,
         BlockByFilterTool::class,
         CheckAddressesTool::class,
+        ReleaseHeldTool::class,
         ResumeCampaignTool::class,
         RunContactsImportTool::class,
         SendTestTool::class,

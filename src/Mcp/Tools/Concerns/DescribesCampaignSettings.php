@@ -34,7 +34,8 @@ trait DescribesCampaignSettings
             'order_settings' => $schema->object([
                 'risk_budget' => $schema->number(),
                 'hold_back' => $schema->number()->nullable(),
-            ])->description('Its risk_budget and hold_back, as get_settings describes them under send_order; they merge into what it has, a new campaign starting from those settings.'),
+                'hold_groups' => $schema->boolean(),
+            ])->description('Its risk_budget, hold_back and hold_groups, as get_settings describes them under send_order; they merge into what it has, a new campaign starting from those settings.'),
         ])->description('Any of '.implode(', ', CampaignSettings::KEYS).'. utm takes true for the default UTM tags (source and medium from the config, the key as campaign), false for none, or {"source", "medium", "campaign", "content", "term"} to replace them.');
     }
 

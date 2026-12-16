@@ -913,8 +913,9 @@ function settingChanges(array $changes): array
  */
 function withoutOrderStub(): void
 {
+    Schema::table('campaign_messages', fn (Blueprint $table) => $table->dropIndex(['campaign_id', 'risk_group', 'sent_at']));
     Schema::table('campaign_messages', fn (Blueprint $table) => $table->dropColumn(['tier']));
-    Schema::table('campaigns', fn (Blueprint $table) => $table->dropColumn(['send_order', 'waiting_count', 'order_settings']));
+    Schema::table('campaigns', fn (Blueprint $table) => $table->dropColumn(['risk_groups', 'send_order', 'waiting_count', 'order_settings']));
     app(Stubs::class)->forget();
 }
 

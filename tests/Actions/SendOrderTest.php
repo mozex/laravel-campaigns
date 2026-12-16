@@ -65,8 +65,8 @@ describe('the order a campaign takes', function (): void {
         $plain = orderedCampaign();
         $own = orderedCampaign(['send_order' => 'engagement', 'order_settings' => ['risk_budget' => 0.3]], 'own');
 
-        expect($plain)->send_order->toBe(SendOrder::Verified)->order_settings->toBe(['risk_budget' => 0.5, 'hold_back' => 4.5])
-            ->and($own)->send_order->toBe(SendOrder::Engagement)->order_settings->toBe(['risk_budget' => 0.3, 'hold_back' => 4.5]);
+        expect($plain)->send_order->toBe(SendOrder::Verified)->order_settings->toBe(['risk_budget' => 0.5, 'hold_back' => 4.5, 'hold_groups' => true])
+            ->and($own)->send_order->toBe(SendOrder::Engagement)->order_settings->toBe(['risk_budget' => 0.3, 'hold_back' => 4.5, 'hold_groups' => true]);
 
         // A later change of the defaults moves no campaign already made.
         app(UpdateSettingsAction::class)->execute(['send_order.default' => ['value' => 'engagement', 'current' => 'verified']]);
@@ -76,14 +76,15 @@ describe('the order a campaign takes', function (): void {
     });
 
     it('changes while a draft, its settings merging into what it has', function (): void {
-        $campaign = app(UpdateCampaignAction::class)->execute(orderedCampaign(), ['send_order' => 'engagement', 'order_settings' => ['hold_back' => 2]]);
+        $campaign = app(UpdateCampaignAction::class)->execute(orderedCampaign(), ['send_order' => 'engagement', 'order_settings' => ['hold_back' => 2, 'hold_groups' => false]]);
 
-        expect($campaign)->send_order->toBe(SendOrder::Engagement)->order_settings->toBe(['risk_budget' => 0.5, 'hold_back' => 2]);
+        expect($campaign)->send_order->toBe(SendOrder::Engagement)->order_settings->toBe(['risk_budget' => 0.5, 'hold_back' => 2, 'hold_groups' => false]);
 
         expect(fn () => app(UpdateCampaignAction::class)->execute($campaign, ['send_order' => 'fastest']))->toThrow(CampaignsException::class, '"verified" or "engagement"')
             ->and(fn () => app(UpdateCampaignAction::class)->execute($campaign, ['order_settings' => ['risk_budget' => 0]]))->toThrow(CampaignsException::class, 'above 0, up to 1')
             ->and(fn () => app(UpdateCampaignAction::class)->execute($campaign, ['order_settings' => ['hold_back' => -1]]))->toThrow(CampaignsException::class, 'from 0 to 1,000,000')
-            ->and(fn () => app(UpdateCampaignAction::class)->execute($campaign, ['order_settings' => ['spread' => true]]))->toThrow(CampaignsException::class, 'use risk_budget, hold_back');
+            ->and(fn () => app(UpdateCampaignAction::class)->execute($campaign, ['order_settings' => ['hold_groups' => 'yes']]))->toThrow(CampaignsException::class, 'hold_groups is true or false')
+            ->and(fn () => app(UpdateCampaignAction::class)->execute($campaign, ['order_settings' => ['spread' => true]]))->toThrow(CampaignsException::class, 'use risk_budget, hold_back, hold_groups');
     });
 
     it('is copied by a duplicate as the original holds it, none for one made before 1.2', function (): void {
@@ -92,7 +93,7 @@ describe('the order a campaign takes', function (): void {
         Revision::factory()->of($old)->withContent()->create();
 
         expect(app(DuplicateCampaignAction::class)->execute($original, 'copy', 'Copy'))
-            ->send_order->toBe(SendOrder::Verified)->order_settings->toBe(['risk_budget' => 0.5, 'hold_back' => 1])
+            ->send_order->toBe(SendOrder::Verified)->order_settings->toBe(['risk_budget' => 0.5, 'hold_back' => 1, 'hold_groups' => true])
             ->and(app(DuplicateCampaignAction::class)->execute($old, 'old-copy', 'Old copy'))
             ->send_order->toBeNull()->order_settings->toBeNull();
     });

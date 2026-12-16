@@ -11,7 +11,8 @@ use Mozex\Campaigns\Enums\DeliveryFailure;
  * changes a campaign's limits are checked against: it failed now (and how),
  * its first spam report, or the unsubscribe that opted the person out.
  * campaignId is null for an event about no campaign message (a test email's,
- * or one whose message is gone).
+ * or one whose message is gone). riskGroup is the failed message's group,
+ * which a hard bounce may hold (HoldGroupsAction).
  */
 readonly class AppliedFeedback
 {
@@ -20,5 +21,6 @@ readonly class AppliedFeedback
         public ?DeliveryFailure $failed = null,
         public bool $complained = false,
         public bool $unsubscribed = false,
+        public ?string $riskGroup = null,
     ) {}
 }

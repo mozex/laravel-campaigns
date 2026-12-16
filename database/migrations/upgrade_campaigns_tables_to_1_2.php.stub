@@ -19,6 +19,16 @@ return new class extends Migration
             // The engagement tier the person was in when the campaign
             // started, which the send order no longer always leads with.
             $table->string('tier', 16)->nullable();
+            // A running campaign counts a group's sends and hard bounces at
+            // each hard bounce, to hold the group when it bounces well above
+            // its estimate.
+            $table->index(['campaign_id', 'risk_group', 'sent_at']);
+        });
+
+        Schema::table('campaigns', function (Blueprint $table): void {
+            // Each risk group its start estimated, with its rate and the top
+            // of its range, and the groups held for bouncing well above it.
+            $table->jsonb('risk_groups')->nullable();
         });
 
         // A later change of 1.2 goes above this block: the package reads

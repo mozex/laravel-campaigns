@@ -124,9 +124,12 @@ class CampaignReport
     {
         $report = $campaign->report ?? static::build($campaign);
         $about = is_array($report['campaign'] ?? null) ? $report['campaign'] : [];
+        $statuses = is_array($report['statuses'] ?? null) ? $report['statuses'] : [];
 
         return [
             ...$report,
+            // A report kept before a status was added names it too.
+            'statuses' => [...array_fill_keys(array_column(MessageStatus::cases(), 'value'), 0), ...$statuses],
             // Read now, so a report kept before they were counted shows them
             // too: neither changes once the campaign is done.
             'campaign' => [...$about, 'track_opens' => $campaign->track_opens, 'track_clicks' => $campaign->track_clicks],

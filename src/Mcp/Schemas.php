@@ -516,7 +516,7 @@ class Schemas
             'track_clicks' => $schema->boolean()->required(),
             'utm' => $schema->object()->required()->description('The UTM tags its start adds to links to the app\'s own sites; empty for none.'),
             'send_order' => $schema->string()->enum(array_column(SendOrder::cases(), 'value'))->required()->description('verified: the people mail has reached lately first, then those known to be real, the rest spread evenly after the first day; engagement: the engaged first, then the active, then the silent.'),
-            'order_settings' => $schema->object()->required()->description('Its risk_budget and hold_back (send_order in get_settings has what each does); empty under the engagement order of a campaign from before them.'),
+            'order_settings' => $schema->object()->required()->description('Its risk_budget, hold_back and hold_groups (send_order in get_settings has what each does); empty for a campaign from before them, which follows the stored defaults.'),
             'pace' => $schema->object()->required()->description('The pace settings given; the rest follow the default pace (get_settings), as it was when the campaign started.'),
             'thresholds' => $schema->object()->required()->description('Its own stop-loss limits; the rest follow the stop-loss settings (get_settings).'),
             'audience' => $schema->object([
@@ -536,6 +536,19 @@ class Schemas
             'revisions' => $schema->integer()->required()->description('How many revisions its email has; list_revisions lists them.'),
             'revision' => static::revision($schema)->nullable()->required()->description('Its current email.'),
         ]);
+    }
+
+    /**
+     * The groups a campaign holds (CampaignProgress::heldGroups()).
+     */
+    public static function heldGroups(JsonSchema $schema): Type
+    {
+        return $schema->array()->items($schema->object([
+            'group' => $schema->string()->required()->description('The mailbox provider with what is known of the addresses (gmail:unknown), or a reason against them (risky:gibberish).'),
+            'held' => $schema->integer()->required()->description('Its emails held now.'),
+            'held_at' => $schema->string()->required(),
+            'why' => $schema->string()->required()->description('Its hard bounces against the estimate its start kept.'),
+        ]))->description('The groups it holds because they bounced well above their estimate (send_order.hold_groups): their emails wait while it sends to everyone else, until release_held puts them back. A campaign completes with them held.');
     }
 
     /**
@@ -575,7 +588,8 @@ class Schemas
             ])->required()->description('Every pause it made, kept through completion, so why it paused can still be read after a resume.'),
             'completed_at' => $schema->string()->nullable()->required(),
             'canceled_at' => $schema->string()->nullable()->required(),
-            'messages' => $schema->object($statuses)->required()->description('Its messages by status: pending (not handed out yet), queued (waiting on the queue), sending, sent (the provider took it; where an email ends when the driver reads nothing back), delivered, failed, skipped (not mailable by the time its turn came), unknown (a send that ended unclear and the provider\'s logs could no longer settle, or can\'t, through a driver without logs).'),
+            'messages' => $schema->object($statuses)->required()->description('Its messages by status: pending (not handed out yet), queued (waiting on the queue), sending, sent (the provider took it; where an email ends when the driver reads nothing back), delivered, failed, skipped (not mailable by the time its turn came), unknown (a send that ended unclear and the provider\'s logs could no longer settle, or can\'t, through a driver without logs), held (its group bounced well above its estimate; see held_groups).'),
+            'held_groups' => static::heldGroups($schema)->required(),
             'sends' => $schema->integer()->required()->description('Emails the provider took.'),
             'failures' => $schema->object()->required()->description('Failed messages by kind: hard_bounce (blocks the address; also a refusal naming a bad mailbox as it was sent), soft_bounce (blocks it after 3 in a row), sender_blocked (the receiver refused the sender, nothing against the address), suppressed_bounce, suppressed_complaint and suppressed_unsubscribe (the provider held the address from before and sent nothing), other, rejected (the service refused it for good as it was sent, not for its address; 10 in a row pause the campaign), and not_accepted (the provider\'s logs held nothing for it an hour after an unclear send; never resent).'),
             'queue' => $schema->object([

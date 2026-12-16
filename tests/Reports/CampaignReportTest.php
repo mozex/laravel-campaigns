@@ -134,7 +134,7 @@ it('counts a campaign\'s messages and events, every breakdown and day included',
             'started_at' => '2026-03-01T10:00:00+00:00', 'completed_at' => '2026-03-02T07:00:00+00:00', 'canceled_at' => null,
         ])
         ->messages->toBe(7)
-        ->statuses->toBe(['pending' => 1, 'queued' => 0, 'sending' => 0, 'sent' => 0, 'delivered' => 3, 'failed' => 2, 'skipped' => 1, 'unknown' => 0])
+        ->statuses->toBe(['pending' => 1, 'queued' => 0, 'sending' => 0, 'sent' => 0, 'delivered' => 3, 'failed' => 2, 'skipped' => 1, 'unknown' => 0, 'held' => 0])
         ->sends->toBe(5)
         ->unsent->toBe(1)
         ->delivered->toBe(3)

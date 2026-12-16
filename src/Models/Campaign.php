@@ -39,6 +39,7 @@ use Mozex\Campaigns\Models\Concerns\HasRevisions;
  * @property ?SendOrder $send_order
  * @property ?int $waiting_count
  * @property ?array<string, mixed> $order_settings
+ * @property ?array<string, array<string, mixed>> $risk_groups
  * @property ?string $pause_reason
  * @property ?string $start_error
  * @property ?string $start_run
@@ -128,7 +129,7 @@ class Campaign extends Model
     }
 
     /**
-     * @return array{status: class-string<CampaignStatus>, track_opens: 'boolean', track_clicks: 'boolean', utm: 'array', target_lists: 'array', audience: 'array', pace: 'array', pace_defaults: 'array', thresholds: 'array', recipient_count: 'integer', send_order: class-string<SendOrder>, waiting_count: 'integer', order_settings: 'array', report: 'array', scheduled_at: 'datetime', pace_started_at: 'datetime', rate_halved_until: 'datetime', limits_reset_at: 'datetime', domain_limits_reset_at: 'datetime', events_read_until: 'datetime', pixel_seen_at: 'datetime', started_at: 'datetime', paused_at: 'datetime', completed_at: 'datetime', canceled_at: 'datetime'}
+     * @return array{status: class-string<CampaignStatus>, track_opens: 'boolean', track_clicks: 'boolean', utm: 'array', target_lists: 'array', audience: 'array', pace: 'array', pace_defaults: 'array', thresholds: 'array', recipient_count: 'integer', send_order: class-string<SendOrder>, waiting_count: 'integer', order_settings: 'array', risk_groups: 'array', report: 'array', scheduled_at: 'datetime', pace_started_at: 'datetime', rate_halved_until: 'datetime', limits_reset_at: 'datetime', domain_limits_reset_at: 'datetime', events_read_until: 'datetime', pixel_seen_at: 'datetime', started_at: 'datetime', paused_at: 'datetime', completed_at: 'datetime', canceled_at: 'datetime'}
      */
     protected function casts(): array
     {
@@ -146,6 +147,7 @@ class Campaign extends Model
             'send_order' => SendOrder::class,
             'waiting_count' => 'integer',
             'order_settings' => 'array',
+            'risk_groups' => 'array',
             'report' => 'array',
             'scheduled_at' => 'datetime',
             'pace_started_at' => 'datetime',

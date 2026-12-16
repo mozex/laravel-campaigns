@@ -605,6 +605,7 @@ describe('what proves a message went out', function (): void {
 
 it('tells what changed for the campaign: a failure now, a first complaint, an unsubscribe that counted', function (): void {
     $message = messageTo(Subscriber::factory()->create());
+    $message->forceFill(['risk_group' => 'gmail:unknown'])->save();
     $apply = fn (ProviderEvent $event): array => (array) app(ApplyFeedbackAction::class)->execute($event);
 
     $temporary = $apply(reported($message, 'deferred'));
@@ -617,10 +618,11 @@ it('tells what changed for the campaign: a failure now, a first complaint, an un
     $unsubscribe = $apply(reported($other, 'unsubscribed'));
     $secondUnsubscribe = $apply(reported($other, 'unsubscribed'));
 
-    $nothing = ['campaignId' => $message->campaign_id, 'failed' => null, 'complained' => false, 'unsubscribed' => false];
+    $nothing = ['campaignId' => $message->campaign_id, 'failed' => null, 'complained' => false, 'unsubscribed' => false, 'riskGroup' => null];
 
     expect($temporary)->toBe($nothing)
-        ->and($bounce)->toBe([...$nothing, 'failed' => DeliveryFailure::HardBounce])
+        // The group a hard bounce may hold.
+        ->and($bounce)->toBe([...$nothing, 'failed' => DeliveryFailure::HardBounce, 'riskGroup' => 'gmail:unknown'])
         ->and($again)->toBe($nothing)
         ->and($complaint)->toBe([...$nothing, 'complained' => true])
         ->and($secondComplaint)->toBe($nothing)

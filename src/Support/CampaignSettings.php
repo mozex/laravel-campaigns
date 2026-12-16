@@ -26,7 +26,7 @@ class CampaignSettings
     /**
      * What a campaign's order_settings hold.
      */
-    public const ORDER_SETTINGS = ['risk_budget', 'hold_back'];
+    public const ORDER_SETTINGS = ['risk_budget', 'hold_back', 'hold_groups'];
 
     public const UTM_TAGS = ['source', 'medium', 'campaign', 'content', 'term'];
 
@@ -108,6 +108,7 @@ class CampaignSettings
             'order_settings' => [
                 'risk_budget' => Settings::value('send_order.risk_budget'),
                 'hold_back' => Settings::value('send_order.hold_back'),
+                'hold_groups' => Settings::value('send_order.hold_groups'),
             ],
         ];
     }
@@ -266,7 +267,7 @@ class CampaignSettings
     }
 
     /**
-     * @return array<string, int|float|null>
+     * @return array<string, int|float|bool|null>
      *
      * @throws CampaignsException
      */
@@ -281,6 +282,7 @@ class CampaignSettings
                     ?? throw CampaignsException::invalidSetting('order_settings', 'risk_budget is a share of the stop-loss\'s limit above 0, up to 1'),
                 'hold_back' => $setting === null ? null : (Settings::holdBack(is_int($setting) || is_float($setting) ? $setting : null)
                     ?? throw CampaignsException::invalidSetting('order_settings', 'hold_back is a number of expected hard bounces from 0 to '.number_format(Settings::MAX_HOLD_BACK).', or null (nobody held back)')),
+                'hold_groups' => is_bool($setting) ? $setting : throw CampaignsException::invalidSetting('order_settings', 'hold_groups is true or false'),
                 default => throw CampaignsException::invalidSetting('order_settings', 'there is no setting "'.mb_strimwidth((string) $key, 0, 40, '...').'"; use '.implode(', ', static::ORDER_SETTINGS)),
             };
         }

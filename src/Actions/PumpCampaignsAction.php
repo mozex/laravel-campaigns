@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Mozex\Campaigns\Actions;
 
 use Carbon\CarbonInterface;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
@@ -56,6 +55,8 @@ class PumpCampaignsAction
      */
     public const LAST_RUN = 'campaigns:pump:last_run';
 
+    public function __construct(protected HoldGroupsAction $hold) {}
+
     public function execute(): PumpResult
     {
         // Before the switch, so a report tells a scheduler that stopped from
@@ -95,7 +96,9 @@ class PumpCampaignsAction
                 $allowance = Allowance::for($campaign, $now);
 
                 if ($allowance > 0) {
-                    $claimed[$campaign->id] = count($this->claim($campaign, $this->pendingIds($campaign, $allowance), $run, $now));
+                    $ids = $this->pendingIds($campaign, $allowance);
+                    $held = $this->hold->holdAgain($campaign, $ids);
+                    $claimed[$campaign->id] = count($this->claim($campaign, array_values(array_diff($ids, $held)), $run, $now));
                 }
             } catch (Throwable $exception) {
                 report($exception);
@@ -281,30 +284,41 @@ class PumpCampaignsAction
 
     /**
      * Completes a campaign none of whose messages is still waiting or on its
-     * way, in one conditional update, so a pause landing at the same moment
-     * is never overwritten.
+     * way (held ones don't count), so a pause landing at the same moment is
+     * never overwritten.
+     *
+     * Its messages are read with plain reads, never inside an update: an
+     * update locks the campaign's row and then reads its messages under
+     * shared next-key locks on MySQL, which can deadlock a send job holding
+     * a message and reading the campaign. The second read follows the
+     * campaign's row lock, which a release of held messages takes too, so it
+     * sees what a release just put back (on PostgreSQL an update's subquery
+     * would read from before the lock); MySQL takes its read view at that
+     * first plain read, after the lock. Nothing else moves a message back to
+     * pending once none is pending, queued or sending.
      */
     protected function complete(Campaign $campaign, CarbonInterface $now): bool
     {
-        // A plain read first: the update locks the campaign's row and then
-        // reads its messages under shared next-key locks on MySQL, which can
-        // deadlock a send job holding a message and reading the campaign. No
-        // message goes back to pending once none is pending, queued or
-        // sending, so the read can't let a finished campaign stay open.
-        if ($campaign->messages()->whereIn('status', [MessageStatus::Pending, MessageStatus::Queued, MessageStatus::Sending])->exists()) {
+        if ($this->waiting($campaign)) {
             return false;
         }
 
-        $completed = Campaign::query()
-            ->whereKey($campaign->id)
-            ->where('status', CampaignStatus::Sending)
-            ->whereDoesntHave('messages', fn (Builder $query): Builder => $query
-                ->whereIn('status', [MessageStatus::Pending, MessageStatus::Queued, MessageStatus::Sending]))
-            ->update([
-                'status' => CampaignStatus::Completed,
-                'completed_at' => $now,
-                'updated_at' => $now,
-            ]) === 1;
+        $completed = $campaign->getConnection()->transaction(function () use ($campaign, $now): bool {
+            $locked = Campaign::query()->whereKey($campaign->id)->lockForUpdate()->first(['id', 'status']);
+
+            if ($locked?->status !== CampaignStatus::Sending || $this->waiting($campaign)) {
+                return false;
+            }
+
+            return Campaign::query()
+                ->whereKey($campaign->id)
+                ->where('status', CampaignStatus::Sending)
+                ->update([
+                    'status' => CampaignStatus::Completed,
+                    'completed_at' => $now,
+                    'updated_at' => $now,
+                ]) === 1;
+        });
 
         // Found again rather than refreshed: a model from a list of several
         // refuses lazy loading under strict models, which a listener reading
@@ -314,6 +328,14 @@ class PumpCampaignsAction
         }
 
         return $completed;
+    }
+
+    /**
+     * Whether any of its messages is still waiting or on its way.
+     */
+    protected function waiting(Campaign $campaign): bool
+    {
+        return $campaign->messages()->whereIn('status', [MessageStatus::Pending, MessageStatus::Queued, MessageStatus::Sending])->exists();
     }
 
     /**

@@ -81,7 +81,7 @@ class ChangeEmailAction
 
             CampaignMessage::query()
                 ->where('subscriber_id', $subscriber->id)
-                ->where('status', MessageStatus::Pending)
+                ->whereIn('status', [MessageStatus::Pending, MessageStatus::Held])
                 ->update(['status' => MessageStatus::Skipped, 'updated_at' => now()]);
 
             $optedOut = $this->leavesInboxOptedOut($subscriber, $address);

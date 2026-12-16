@@ -7,6 +7,7 @@ namespace Mozex\Campaigns\Actions;
 use Illuminate\Database\Eloquent\Builder;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Enums\CampaignStatus;
+use Mozex\Campaigns\Enums\DeliveryFailure;
 use Mozex\Campaigns\Events\CampaignFirstComplaintEvent;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Sending\AppliedFeedback;
@@ -21,7 +22,9 @@ use Throwable;
  * every campaign on it (Sending\StopLoss holds the limits), each through
  * PauseCampaignAction as an automatic pause with the reason. A campaign's
  * first spam report, while it keeps sending within its limits and its
- * domain's, is only told (CampaignFirstComplaintEvent).
+ * domain's, is only told (CampaignFirstComplaintEvent). After a hard bounce,
+ * the bounced email's risk group is held when it bounces well above its
+ * estimate (HoldGroupsAction), whether or not the campaign paused.
  *
  * It runs after the change has committed and never throws: its caller (the
  * feedback job, which won't apply its event a second time) must not fail,
@@ -32,7 +35,7 @@ use Throwable;
  */
 class EnforceStopLossAction
 {
-    public function __construct(protected PauseCampaignAction $pause) {}
+    public function __construct(protected PauseCampaignAction $pause, protected HoldGroupsAction $hold) {}
 
     public function execute(AppliedFeedback $applied): void
     {
@@ -51,6 +54,11 @@ class EnforceStopLossAction
         // The domain has no unsubscribe limit.
         if ($applied->failed !== null || $applied->complained) {
             rescue(fn () => $this->domain($campaign->sendingDomain(), $paused ? [$campaign->id] : []));
+        }
+
+        // Read again: a pause above changes what the hold reads.
+        if ($applied->failed === DeliveryFailure::HardBounce && $applied->riskGroup !== null) {
+            rescue(fn (): int => $this->hold->execute($campaign->refresh(), (string) $applied->riskGroup));
         }
 
         // Last, so a campaign either check just paused isn't told it keeps

@@ -292,8 +292,10 @@ class BounceRates
             $messages = CampaignMessage::query()->where('campaign_id', $campaign);
 
             // The freeze groups all of a campaign's emails or, before the
-            // 1.1 migration, none, so one tells for a campaign of any size.
-            if ((clone $messages)->limit(1)->value('risk_group') === null) {
+            // 1.1 migration, none, so one tells for a campaign of any size:
+            // its first, by key, since an index on the group would hand
+            // back an ungrouped row first.
+            if ((clone $messages)->orderBy('id')->limit(1)->value('risk_group') === null) {
                 continue;
             }
 
