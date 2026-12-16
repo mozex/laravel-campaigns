@@ -39,13 +39,15 @@ use Mozex\Campaigns\Support\Stubs;
  * the others never learn of a bounce: a campaign sent through one that
  * reads nothing back holds nothing.
  *
- * Its pending messages, and those queued whose job hasn't taken them yet
- * (their claim cleared, so the job finds nothing to send), become held
- * under the campaign's row lock, with the group's entry read again and
- * left alone when another check or a release changed it since the count.
- * They are read first and changed by id in ascending order, a chunk at a
- * time, as the pump's claim takes them: an update by group would lock
- * every pending row of the campaign on MySQL. A campaign
+ * Its pending messages become held under the campaign's row lock, with
+ * the group's entry read again and left alone when another check or a
+ * release changed it since the count. They are read first and changed by
+ * id in ascending order, a chunk at a time, as the pump's claim takes
+ * them: an update by group would lock every pending row of the campaign on
+ * MySQL. Queued ones go out: a send job locks its message and then reads
+ * the campaign under a shared lock, so changing them under the campaign's
+ * lock could deadlock it, and the pump hands out at most a minute's worth.
+ * A campaign
  * whose start kept no estimate for a group (started before the 1.2
  * migration, or a group nobody could give a chance) never holds it.
  * CampaignGroupHeldEvent follows the commit; the alert address is told.
@@ -103,7 +105,7 @@ class HoldGroupsAction
             $ids = CampaignMessage::query()
                 ->where('campaign_id', $locked->id)
                 ->where('risk_group', $group)
-                ->whereIn('status', [MessageStatus::Pending, MessageStatus::Queued])
+                ->where('status', MessageStatus::Pending)
                 ->orderBy('id')
                 ->pluck('id')
                 ->map(fn (mixed $id): int => (int) $id)
@@ -114,8 +116,8 @@ class HoldGroupsAction
             foreach (array_chunk($ids, static::CHUNK) as $chunk) {
                 $held += CampaignMessage::query()
                     ->whereIn('id', $chunk)
-                    ->whereIn('status', [MessageStatus::Pending, MessageStatus::Queued])
-                    ->update(['status' => MessageStatus::Held, ...CampaignMessage::UNCLAIMED, 'updated_at' => $now]);
+                    ->where('status', MessageStatus::Pending)
+                    ->update(['status' => MessageStatus::Held, 'updated_at' => $now]);
             }
 
             if ($held > 0) {
@@ -139,15 +141,23 @@ class HoldGroupsAction
      * group the campaign holds: a held message goes back to pending only
      * through a release, but one already claimed when its group was held
      * returns to pending when its claim lapses or the provider took nothing
-     * of it. Returns the ones it held, under the campaign's lock with its
-     * groups read again, so a release just made isn't undone.
+     * of it. Its groups are read from the database, never the model the
+     * pump loaded before a hold that committed since. Returns the ones it
+     * held, under the campaign's lock with its groups read again, so a
+     * release just made isn't undone.
      *
      * @param  list<int>  $ids
      * @return list<int>
      */
     public function holdAgain(Campaign $campaign, array $ids): array
     {
-        if ($ids === [] || static::openGroups($campaign) === []) {
+        if ($ids === [] || ! Stubs::ran('1.2', $campaign->getConnection())) {
+            return [];
+        }
+
+        $fresh = Campaign::query()->select(['id', 'risk_groups'])->find($campaign->id);
+
+        if ($fresh === null || static::openGroups($fresh) === []) {
             return [];
         }
 

@@ -11,6 +11,7 @@ use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\MessageStatus;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignMessage;
+use Mozex\Campaigns\Support\Stubs;
 
 /**
  * Puts a held group's messages back to pending (HoldGroupsAction), spread
@@ -20,8 +21,9 @@ use Mozex\Campaigns\Models\CampaignMessage;
  * nothing pending they keep their own. The group is then measured from the
  * release, and held again only by bounces after it.
  *
- * Refused for a campaign neither sending nor paused, and for a group with
- * nothing held. It runs under the campaign's row lock, which the pump's
+ * Refused for a campaign neither sending nor paused, and for a group it
+ * doesn't hold, read from its entry by the exact name; a hold whose people
+ * all left ends with none released. It runs under the campaign's row lock, which the pump's
  * completion takes too, so a campaign never completes with messages a
  * release just put back.
  */
@@ -47,6 +49,15 @@ class ReleaseHeldAction
                 throw CampaignsException::campaignCannot('released from a hold', $locked->status->value);
             }
 
+            // The entry, matched exactly: the column's collation may match
+            // another spelling of the group, whose release the pump would
+            // then undo.
+            $entry = Stubs::ran('1.2', $locked->getConnection()) ? $locked->risk_groups[$group] ?? null : null;
+
+            if (! is_array($entry) || ! HoldGroupsAction::isHeld($entry)) {
+                throw CampaignsException::nothingHeld($group);
+            }
+
             $held = CampaignMessage::query()
                 ->where('campaign_id', $locked->id)
                 ->where('risk_group', $group)
@@ -57,11 +68,8 @@ class ReleaseHeldAction
                 ->map(fn (mixed $id): int => (int) $id)
                 ->all();
 
-            if ($held === []) {
-                throw CampaignsException::nothingHeld($group);
-            }
-
-            $positions = $this->anchors($locked, count($held));
+            // Everyone it held may have left since: the hold still ends.
+            $positions = $held === [] ? [] : $this->anchors($locked, count($held));
             $now = now();
 
             foreach (array_chunk($held, static::CHUNK, true) as $chunk) {
@@ -83,7 +91,7 @@ class ReleaseHeldAction
             }
 
             $groups = $locked->risk_groups ?? [];
-            $groups[$group] = [...$groups[$group] ?? [], 'released_at' => $now->toIso8601String(), 'released_by' => $by, 'released' => count($held)];
+            $groups[$group] = [...$entry, 'released_at' => $now->toIso8601String(), 'released_by' => $by, 'released' => count($held)];
             $locked->forceFill(['risk_groups' => $groups])->save();
 
             return count($held);
@@ -120,7 +128,10 @@ class ReleaseHeldAction
 
         while ($next < $held) {
             $rows = (clone $pending)
-                ->when($after, fn (Builder $query, array $last): Builder => $query->where(fn (Builder $query): Builder => $query
+                // The bound on position alone lets PostgreSQL start each
+                // chunk in the index where the last ended; the OR beside it
+                // would have it read from the first pending row each time.
+                ->when($after, fn (Builder $query, array $last): Builder => $query->where('position', '>=', $last[0])->where(fn (Builder $query): Builder => $query
                     ->where('position', '>', $last[0])
                     ->orWhere(fn (Builder $query): Builder => $query->where('position', $last[0])->where('id', '>', $last[1]))))
                 ->orderBy('position')

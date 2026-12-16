@@ -164,7 +164,8 @@ return [
 
     /*
      * Who is told, through the app's default mailer, when a campaign pauses
-     * itself, gets its first spam report, or has emails waiting on a queue
+     * itself, holds a group of addresses bouncing well above its estimate,
+     * gets its first spam report, or has emails waiting on a queue
      * no worker takes (at most once every six hours), when an address check
      * finds many people no mail can reach, and of every change to the
      * settings or the house rules through the campaigns server. It is one of

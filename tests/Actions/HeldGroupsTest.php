@@ -6,26 +6,35 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use Mozex\Campaigns\Actions\ChangeEmailAction;
 use Mozex\Campaigns\Actions\EnforceStopLossAction;
 use Mozex\Campaigns\Actions\ForgetSubscriberAction;
 use Mozex\Campaigns\Actions\HoldGroupsAction;
 use Mozex\Campaigns\Actions\PumpCampaignsAction;
+use Mozex\Campaigns\Actions\RecordFeedbackAction;
 use Mozex\Campaigns\Actions\ReleaseHeldAction;
 use Mozex\Campaigns\Addresses\BounceRates;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\DeliveryFailure;
+use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\MailboxProvider;
 use Mozex\Campaigns\Enums\MessageStatus;
+use Mozex\Campaigns\Enums\SendFailure;
 use Mozex\Campaigns\Events\CampaignGroupHeldEvent;
+use Mozex\Campaigns\Jobs\ProcessFeedbackJob;
 use Mozex\Campaigns\Jobs\SendMessageJob;
 use Mozex\Campaigns\Mail\CampaignAlertMail;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignMessage;
+use Mozex\Campaigns\Models\ProviderEvent;
 use Mozex\Campaigns\Reports\CampaignProgress;
 use Mozex\Campaigns\Reports\CampaignReport;
 use Mozex\Campaigns\Sending\AppliedFeedback;
+use Mozex\Campaigns\Sending\Feedback;
+use Mozex\Campaigns\Sending\SendFailed;
+use Mozex\Campaigns\Support\ConsentContext;
 
 const GROUP = 'other:unchecked';
 
@@ -117,25 +126,23 @@ it('holds the rest of a group bouncing well above its estimate, tells the alert 
     expect($heard)->toHaveCount(1);
 })->with('databases');
 
-it('holds the group\'s queued emails too, so their jobs send nothing', function (string $driver): void {
+it('leaves the group\'s queued emails to go, and holds through the send job\'s own hard bounce', function (string $driver): void {
     useDatabase($driver);
     $campaign = groupCampaign(120);
+    sentInGroup($campaign, 60, 8);
     app(PumpCampaignsAction::class)->execute();
     $jobs = Queue::pushed(SendMessageJob::class);
-    sentInGroup($campaign, 60, 9);
 
-    bounceIn($campaign);
-
-    expect($jobs)->toHaveCount(10)
-        ->and(groupStatuses($campaign))->toBe(['delivered' => 51, 'failed' => 9, 'held' => 60])
-        ->and(CampaignMessage::query()->where('status', MessageStatus::Held)->whereNotNull('claim_id')->count())->toBe(0);
+    // The first refused for a mailbox that doesn't exist: 9 of 61.
+    fakeDriver()->failNext(new SendFailed(SendFailure::Rejected, 'No such mailbox.', 550, DeliveryFailure::HardBounce, '5.1.1'));
 
     foreach ($jobs as $job) {
         app()->call([$job, 'handle']);
     }
 
-    expect(fakeDriver()->sent())->toBe([])
-        ->and(groupStatuses($campaign)['held'])->toBe(60);
+    expect($jobs)->toHaveCount(10)
+        ->and(fakeDriver()->sent())->toHaveCount(9)
+        ->and(groupStatuses($campaign))->toBe(['delivered' => 52, 'failed' => 9, 'held' => 50, 'sent' => 9]);
 })->with('databases');
 
 it('holds nothing within reach of its estimate, before 50 sends or 3 bounces, or with hold_groups off', function (): void {
@@ -202,6 +209,20 @@ it('holds the group of a paused campaign, and holds nothing of a completed one',
     expect(groupStatuses($done)['held'] ?? 0)->toBe(0);
 });
 
+/**
+ * The release, reading the pending emails three at a time, so its scan
+ * goes on from one chunk to the next.
+ */
+function release(Campaign $campaign, string $group = GROUP, ?string $by = null): int
+{
+    $release = new class extends ReleaseHeldAction
+    {
+        protected const CHUNK = 3;
+    };
+
+    return $release->execute($campaign, $group, $by);
+}
+
 it('releases a group spread evenly through the emails still to send, and measures it again from the release', function (string $driver): void {
     useDatabase($driver);
     $campaign = groupCampaign(120);
@@ -214,7 +235,7 @@ it('releases a group spread evenly through the emails still to send, and measure
     CampaignMessage::query()->whereKey($pending->modelKeys())->update(['risk_group' => 'gmail:unchecked', 'status' => MessageStatus::Pending]);
     $positions = $pending->pluck('position')->map(fn (mixed $position): int => (int) $position)->all();
 
-    $released = app(ReleaseHeldAction::class)->execute($campaign->fresh(), GROUP, 'desk');
+    $released = release($campaign->fresh(), by: 'desk');
     $back = CampaignMessage::query()->where('campaign_id', $campaign->id)->where('risk_group', GROUP)->where('status', MessageStatus::Pending)->orderBy('position')->orderBy('id')->pluck('position')->map(fn (mixed $position): int => (int) $position)->all();
 
     // 50 among 10: five at each of the pending positions, in order.
@@ -229,12 +250,39 @@ it('releases a group spread evenly through the emails still to send, and measure
     expect(groupStatuses($campaign)['held'] ?? 0)->toBe(0);
 })->with('databases');
 
+it('reads pending emails that share a position a chunk at a time, by key', function (string $driver): void {
+    useDatabase($driver);
+    $campaign = groupCampaign(120);
+    sentInGroup($campaign, 60, 9);
+    bounceIn($campaign);
+    $shared = CampaignMessage::query()->where('campaign_id', $campaign->id)->where('status', MessageStatus::Held)->orderBy('position')->limit(10)->pluck('id');
+    CampaignMessage::query()->whereKey($shared)->update(['risk_group' => 'gmail:unchecked', 'status' => MessageStatus::Pending, 'position' => 7]);
+
+    expect(release($campaign->fresh()))->toBe(50)
+        ->and(CampaignMessage::query()->where('campaign_id', $campaign->id)->where('status', MessageStatus::Pending)->pluck('position')->unique()->values()->all())->toBe([7]);
+})->with('databases');
+
+it('matches the group by its exact name, and ends a hold whose people all left', function (): void {
+    $campaign = groupCampaign(120);
+    sentInGroup($campaign, 60, 9);
+    bounceIn($campaign);
+
+    expect(fn () => release($campaign->fresh(), 'Other:Unchecked'))->toThrow(CampaignsException::class, 'holds nothing of the group "Other:Unchecked"')
+        ->and(groupStatuses($campaign)['held'])->toBe(60);
+
+    CampaignMessage::query()->where('campaign_id', $campaign->id)->where('status', MessageStatus::Held)->update(['status' => MessageStatus::Skipped]);
+
+    expect(release($campaign->fresh()))->toBe(0)
+        ->and($campaign->fresh()->risk_groups[GROUP])->toMatchArray(['released' => 0])
+        ->and(CampaignProgress::heldGroups($campaign->fresh()))->toBe([]);
+});
+
 it('holds a released group again when bounces after the release take it past its estimate', function (string $driver): void {
     useDatabase($driver);
     $campaign = groupCampaign(200);
     sentInGroup($campaign, 60, 9);
     bounceIn($campaign);
-    app(ReleaseHeldAction::class)->execute($campaign->fresh(), GROUP);
+    release($campaign->fresh());
     $this->travel(1)->minutes();
 
     sentInGroup($campaign, 60, 9, now());
@@ -283,15 +331,20 @@ it('holds again a held group\'s email that came back to pending, claiming the re
         ->and(groupStatuses($campaign)['held'])->toBe(59);
 })->with('databases');
 
-it('skips a held email of someone who leaves or changes address', function (): void {
+it('skips a held email of someone who leaves or changes address, and sends one the service says it took', function (): void {
     $campaign = groupCampaign(120);
     sentInGroup($campaign, 60, 9);
     bounceIn($campaign);
-    $held = CampaignMessage::query()->where('campaign_id', $campaign->id)->where('status', MessageStatus::Held)->with('subscriber')->first();
+    [$left, $moved, $took] = CampaignMessage::query()->where('campaign_id', $campaign->id)->where('status', MessageStatus::Held)->with('subscriber')->orderBy('id')->limit(3)->get()->all();
 
-    app(ForgetSubscriberAction::class)->execute($held->subscriber);
+    app(ForgetSubscriberAction::class)->execute($left->subscriber);
+    app(ChangeEmailAction::class)->execute($moved->subscriber, 'moved@example.org', new ConsentContext('agent'));
+    app(RecordFeedbackAction::class)->execute(new Feedback(providerEventId: 'took-it', type: FeedbackType::Delivered, occurredAt: now(), messageUuid: $took->uuid, code: 250), 'fake');
+    app()->call([new ProcessFeedbackJob((int) ProviderEvent::query()->where('provider_event_id', 'took-it')->value('id')), 'handle']);
 
-    expect($held->fresh()->status)->toBe(MessageStatus::Skipped);
+    expect($left->fresh()->status)->toBe(MessageStatus::Skipped)
+        ->and($moved->fresh()->status)->toBe(MessageStatus::Skipped)
+        ->and($took->fresh()->status)->toBe(MessageStatus::Delivered);
 });
 
 it('counts held emails in the report, and gives a report kept before them none', function (): void {

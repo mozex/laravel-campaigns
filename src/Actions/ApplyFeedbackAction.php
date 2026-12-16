@@ -368,10 +368,6 @@ class ApplyFeedbackAction
     }
 
     /**
-     * A final failure about the mailbox is the address's latest, with its
-     * enhanced status code, on its own row, only ever moving forward.
-     */
-    /**
      * The message's risk group, read raw: an app that hasn't run the 1.1
      * migration has no such column, which strict models refuse to read.
      */
@@ -382,6 +378,10 @@ class ApplyFeedbackAction
         return is_string($group) ? $group : null;
     }
 
+    /**
+     * A final failure about the mailbox is the address's latest, with its
+     * enhanced status code, on its own row, only ever moving forward.
+     */
     protected function failedAddress(CampaignMessage $message, DeliveryFailure $failure, ?string $status, bool $noMail, CarbonInterface $at): void
     {
         // One saying the domain takes no mail is the domain's: it comes back
