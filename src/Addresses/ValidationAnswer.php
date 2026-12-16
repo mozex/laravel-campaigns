@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Mozex\Campaigns\Addresses;
 
-use InvalidArgumentException;
 use Mozex\Campaigns\Enums\AddressValidation;
 
 /**
@@ -14,6 +13,12 @@ use Mozex\Campaigns\Enums\AddressValidation;
  */
 readonly class ValidationAnswer
 {
+    /**
+     * The reason beside "unknown" for an address the service was asked about
+     * and never answered for.
+     */
+    public const NO_ANSWER = 'no_answer';
+
     protected const MOST_REASONS = 10;
 
     /** @var list<string> */
@@ -24,10 +29,6 @@ readonly class ValidationAnswer
      */
     public function __construct(public AddressValidation $result, array $reasons = [])
     {
-        if ($result === AddressValidation::Waiting) {
-            throw new InvalidArgumentException('A validation service\'s answer is never "waiting", which marks an address it hasn\'t been asked about.');
-        }
-
         $keys = array_filter($reasons, fn (mixed $reason): bool => is_string($reason) && preg_match(AddressFinding::REASON, $reason) === 1);
         $this->reasons = array_slice(array_values(array_unique($keys)), 0, static::MOST_REASONS);
     }

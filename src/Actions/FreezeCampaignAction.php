@@ -72,7 +72,7 @@ class FreezeCampaignAction
      */
     public const STOPPED = 'Its start stopped before the audience was frozen';
 
-    public const TOO_LARGE = 'Start it again; an audience of about 750,000 or more may be too large to freeze at once, so split it across campaigns (by list, or by a filter such as the date people were created).';
+    public const TOO_LARGE = 'Start it again; an audience of about 700,000 or more may be too large to freeze at once, so split it across campaigns (by list, or by a filter such as the date people were created).';
 
     public function __construct(protected ContentRules $rules) {}
 

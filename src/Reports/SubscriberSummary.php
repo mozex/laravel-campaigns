@@ -6,6 +6,7 @@ namespace Mozex\Campaigns\Reports;
 
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
+use Mozex\Campaigns\Addresses\Address;
 use Mozex\Campaigns\Addresses\BounceRates;
 use Mozex\Campaigns\Addresses\GmailInboxes;
 use Mozex\Campaigns\Addresses\Risks;
@@ -115,6 +116,7 @@ class SubscriberSummary
                 'checked_at' => $address['checked_at'],
                 'typo_of' => $address['typo_of'],
                 'bounce_chance' => $chance === null ? null : $chance / 100,
+                'validation' => static::validation($subscriber),
                 ...$proof,
             ],
             'timezone' => ShownText::of($subscriber->timezone),
@@ -146,6 +148,27 @@ class SubscriberSummary
                 'meta' => $record->meta === null ? null : ShownText::of((string) json_encode($record->meta, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), static::META_LENGTH),
             ])->all(),
             'ledger_total' => $subscriber->consentRecords()->count(),
+        ];
+    }
+
+    /**
+     * What a paid validation service said of the address the subscriber has
+     * now, or null when none was asked about it.
+     *
+     * @return ?array{result: string, reasons: list<string>, at: string}
+     */
+    protected static function validation(Subscriber $subscriber): ?array
+    {
+        $facts = $subscriber->getAttributes();
+
+        if (! isset($facts['validation'], $facts['validation_checksum']) || (int) $facts['validation_checksum'] !== Address::parse($subscriber->email)->checksum()) {
+            return null;
+        }
+
+        return [
+            'result' => (string) $subscriber->validation?->value,
+            'reasons' => array_slice($subscriber->validation_reasons ?? [], 0, static::REASONS),
+            'at' => (string) static::date($subscriber->validated_at),
         ];
     }
 

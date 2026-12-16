@@ -148,21 +148,22 @@ The longest jobs (freezing a large audience, running the checks) may take 300 se
 
 ## Run the scheduler
 
-The package schedules seven runs itself:
+The package schedules these runs itself:
 
 | Command | When | What it does |
 |---|---|---|
 | `campaigns:pump` | every minute | starts scheduled campaigns and hands each sending campaign's next emails to the queue |
 | `campaigns:reconcile` | every 15 minutes | settles sends and events that jobs and webhooks left open, from the service's logs when the driver reads them (Mailgun's does) |
 | `campaigns:prune` | daily | deletes old provider events and expired uploads |
-| `campaigns:check-addresses` | daily | reads new and changed addresses and looks up the domains due again, once you've [run it yourself](../reference/commands.md#checking-addresses); until then it does nothing |
-| `campaigns:check-addresses --requested` | every 5 minutes | starts the address check an agent asked for, if one waits |
+| `campaigns:check-addresses` | daily | looks up the domains due again and reads any address that changed behind the package's back, once you've [run it yourself](../reference/commands.md#checking-addresses); until then it does nothing |
+| `campaigns:check-addresses --requested` | every 5 minutes | reads the addresses that came in since, looking nothing up, once you've run the check yourself, and starts the check an agent asked for, if one waits |
 | `campaigns:refresh-throwaway-domains` | weekly | fetches the current list of throwaway domains from GitHub |
 | `campaigns:read-deliveries` | daily | proves addresses by your app's other mail, for each [evidence domain](./optional-extras.md#proof-from-your-other-mail) someone has read once by hand; without one it does nothing |
+| `campaigns:validate-addresses` | every minute, only with a [validation service](./optional-extras.md#paid-address-validation) set | asks it about the addresses you approved |
 
 They run as long as your server runs Laravel's scheduler (`php artisan schedule:run` from cron, or `schedule:work`). To schedule them yourself, set `campaigns.schedule` to `false`.
 
-If you watch your schedule with `spatie/laravel-schedule-monitor`, its sync takes these seven in too, and a pump that runs every minute becomes a monitor of its own at a service such as Oh Dear. Its default grace of 5 minutes is too short for three of them: the daily address check can run for over an hour, the deliveries read for up to 30 minutes, and `campaigns:check-addresses --requested` skips its runs while a check it started is still going. To keep the package's schedule, adjust those three in `routes/console.php`:
+If you watch your schedule with `spatie/laravel-schedule-monitor`, its sync takes these in too, and a pump that runs every minute becomes a monitor of its own at a service such as Oh Dear. Its default grace of 5 minutes is too short for three of them: the daily address check can run for over an hour, the deliveries read for up to 30 minutes, and `campaigns:check-addresses --requested` skips its runs while a check it started is still going. To keep the package's schedule, adjust those three in `routes/console.php`:
 
 ```php
 use Illuminate\Support\Facades\Schedule;
@@ -180,7 +181,7 @@ foreach (Schedule::events() as $event) {
 }
 ```
 
-A run a later version adds is then watched from the start, and a check an agent asked for that nothing picked up still shows in `check_addresses`' answer. Or schedule all seven yourself to leave them out of the monitor; their locks then sit in your app's default cache store:
+A run a later version adds is then watched from the start, and a check an agent asked for that nothing picked up still shows in `check_addresses`' answer. Or schedule them all yourself to leave them out of the monitor; their locks then sit in your app's default cache store:
 
 ```php
 Schedule::command('campaigns:pump')->everyMinute()->withoutOverlapping(5)->doNotMonitor();
@@ -190,6 +191,9 @@ Schedule::command('campaigns:check-addresses --force --scheduled')->daily()->wit
 Schedule::command('campaigns:check-addresses --requested')->everyFiveMinutes()->withoutOverlapping(70)->runInBackground()->doNotMonitor();
 Schedule::command('campaigns:refresh-throwaway-domains --force')->weekly()->withoutOverlapping(10)->runInBackground()->doNotMonitor();
 Schedule::command('campaigns:read-deliveries --force --scheduled')->daily()->withoutOverlapping(30)->runInBackground()->doNotMonitor();
+
+// Only with a validation service set:
+Schedule::command('campaigns:validate-addresses')->everyMinute()->withoutOverlapping(10)->runInBackground()->doNotMonitor();
 ```
 
 Each holds a lock while it runs, and the package keeps its locks, a few marks (the pump's last run, when an alert last went), its latest Gmail and usage readings and the fetched list of throwaway domains in `CAMPAIGNS_CACHE_STORE`, the app's default cache store unless you set it. Use a store that:

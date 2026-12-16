@@ -74,6 +74,7 @@ $subscription = app(SubscribeAction::class)->execute(
 app(SendConfirmationAction::class)->execute($subscription);
 ```
 
+- Add `new Deliverable` to the rules to [refuse addresses no mail can reach](./address-checks.md#refusing-bad-addresses-at-sign-up) and offer the person the correction of a misspelled Gmail or Outlook domain.
 - `Subscriber::forEmail()` cleans the address and returns its subscriber, making one if the address is new. Two sign-ups racing get the same row.
 - Someone already on the list stays as they are. Because the person asked (`accepted: true`), an earlier opt-out is cleared; a block never is.
 - On a list without double opt-in they're subscribed at once and `SendConfirmationAction` does nothing. On a double opt-in list it mails the confirmation link.

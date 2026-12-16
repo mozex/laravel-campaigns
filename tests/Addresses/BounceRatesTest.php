@@ -7,6 +7,7 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
+use Mozex\Campaigns\Addresses\Address;
 use Mozex\Campaigns\Addresses\BounceRates;
 use Mozex\Campaigns\Addresses\Risk;
 use Mozex\Campaigns\Addresses\Risks;
@@ -61,6 +62,32 @@ function riskOf(string $email, array $facts = [], ?Domain $domain = null): Risk
 
     return $risks->of($row);
 }
+
+it('tells apart two people alike but for what a validation said of them', function (): void {
+    Domain::factory()->create(['domain' => 'mail.io']);
+    $risks = new Risks(new BounceRates);
+    $read = function (string $email, ?string $answer, array $reasons = []) use ($risks): Risk {
+        $checksum = Address::parse($email)->checksum();
+        $subscriber = Subscriber::factory()->create(['email' => $email]);
+        $subscriber->forceFill([
+            'address_state' => $reasons === [] ? 'pass' : 'warn', 'address_reasons' => $reasons, 'address_checked_at' => now(), 'address_checksum' => $checksum,
+            ...$answer === null ? [] : ['validation' => $answer, 'validation_checksum' => $checksum, 'validated_at' => now()],
+        ])->save();
+        $row = Subscriber::query()->toBase()->select(['id', 'email', ...$risks->columns()])->find($subscriber->id);
+        $risks->load([$row]);
+
+        return $risks->of($row);
+    };
+
+    expect($read('sam1@mail.io', null)->group())->toBe('other:unknown')
+        ->and($read('sam2@mail.io', 'undeliverable'))->group()->toBe('risky:validation')->chance->toBe(5000)
+        ->and($read('sam3@mail.io', 'deliverable'))->group()->toBe('other:likely')->chance->toBe(400)
+        ->and($read('sam4@mail.io', 'unknown')->group())->toBe('other:unknown')
+        ->and($read('info1@mail.io', null, ['role'])->group())->toBe('risky:role')
+        ->and($read('info2@mail.io', 'do_not_send', ['role'])->group())->toBe('risky:validation')
+        ->and($read('info3@mail.io', 'catch_all', ['role'])->group())->toBe('risky:role')
+        ->and($read('info4@mail.io', 'deliverable', ['role'])->group())->toBe('other:likely');
+});
 
 it('takes the configured rate of the provider and the verdict until the app has sent anything', function (): void {
     expect(rateOf(MailboxProvider::Gmail, AddressVerdict::Unknown))->rate->toBe(2.8)->own_emails->toBe(0)

@@ -916,6 +916,8 @@ function withoutOrderStub(): void
     Schema::table('campaign_messages', fn (Blueprint $table) => $table->dropIndex(['campaign_id', 'risk_group', 'sent_at']));
     Schema::table('campaign_messages', fn (Blueprint $table) => $table->dropColumn(['tier']));
     Schema::table('campaigns', fn (Blueprint $table) => $table->dropColumn(['risk_groups', 'send_order', 'waiting_count', 'order_settings']));
+    Schema::table('campaign_subscribers', fn (Blueprint $table) => $table->dropColumn(['validation', 'validation_reasons', 'validation_checksum', 'validated_at']));
+    Schema::drop('campaign_validation_runs');
     app(Stubs::class)->forget();
 }
 

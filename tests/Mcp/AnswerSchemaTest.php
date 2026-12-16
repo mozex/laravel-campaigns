@@ -15,13 +15,17 @@ use Mozex\Campaigns\Actions\FreezeReportAction;
 use Mozex\Campaigns\Actions\PumpCampaignsAction;
 use Mozex\Campaigns\Actions\RecordFeedbackAction;
 use Mozex\Campaigns\Actions\SendConfirmationAction;
+use Mozex\Campaigns\Addresses\ValidationAnswer;
+use Mozex\Campaigns\Addresses\ValidationFailed;
 use Mozex\Campaigns\Checks\PreSendChecks;
 use Mozex\Campaigns\Contracts\Lists\KnowsRealPeople;
+use Mozex\Campaigns\Enums\AddressValidation;
 use Mozex\Campaigns\Enums\DeliveryFailure;
 use Mozex\Campaigns\Enums\FeedbackType;
 use Mozex\Campaigns\Enums\SendFailure;
 use Mozex\Campaigns\Enums\SuppressionType;
 use Mozex\Campaigns\Enums\UploadPurpose;
+use Mozex\Campaigns\Enums\ValidationFailure;
 use Mozex\Campaigns\Facades\Campaigns;
 use Mozex\Campaigns\Jobs\BlockBatchJob;
 use Mozex\Campaigns\Jobs\FreezeCampaignJob;
@@ -88,6 +92,7 @@ use Mozex\Campaigns\Mcp\Tools\UpdateCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\UpdateListTool;
 use Mozex\Campaigns\Mcp\Tools\UpdateSettingsTool;
 use Mozex\Campaigns\Mcp\Tools\UpdateTemplateTool;
+use Mozex\Campaigns\Mcp\Tools\ValidateAddressesTool;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
@@ -104,6 +109,7 @@ use Mozex\Campaigns\Tests\Fixtures\Member;
 use Mozex\Campaigns\Tests\Fixtures\MemberDirectory;
 use Mozex\Campaigns\Tests\Fixtures\MemberList;
 use Mozex\Campaigns\Tests\Fixtures\MembersInCountry;
+use Mozex\Campaigns\Tests\Fixtures\ScriptedValidator;
 
 /*
  * Every tool's answer, in the states that fill its fields, against the
@@ -334,6 +340,22 @@ it('answers every tool within its output schema, through a template\'s checks an
     Artisan::call('campaigns:check-addresses', ['--requested' => true]);
     expect(answered(GetListHealthTool::class, ['lists' => ['old-shop']])['domains'][0]['typo_of'])->toBe('gmail.com');
     answered(GetSubscriberTool::class, ['email' => 'buyer-1@gmal.com']);
+
+    // A paid validation the service refused, then one it answered.
+    ScriptedValidator::answers(fn (string $email) => throw new ValidationFailed(ValidationFailure::Refused, 'The key may not.'));
+    $oldShop = ['lists' => ['old-shop']];
+
+    foreach (['stopped', 'finished'] as $ends) {
+        $people = answered(ValidateAddressesTool::class, $oldShop)['people'];
+        $run = answered(ValidateAddressesTool::class, [...$oldShop, 'dry_run' => false, 'people' => $people])['run'];
+        Artisan::call('campaigns:validate-addresses');
+        expect(answered(ValidateAddressesTool::class, $oldShop)['last_run']['status'])->toBe($ends);
+        answered(ValidateAddressesTool::class, ['cancel' => $run['id']]);
+        answered(OverviewTool::class);
+        ScriptedValidator::answers(fn (string $email): ValidationAnswer => new ValidationAnswer(AddressValidation::CatchAll, ['accept_all']));
+    }
+
+    expect(answered(GetSubscriberTool::class, ['email' => 'samsmith@gmail.com'])['address']['validation']['reasons'])->toBe(['accept_all']);
     // Their forecast: under the usual limits, and under one that any bounce
     // passes, which brings the warning and the advice.
     answered(ForecastCampaignTool::class, ['lists' => ['old-shop']]);

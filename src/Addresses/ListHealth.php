@@ -160,7 +160,7 @@ class ListHealth
         $inboxes = true;
         $verdictOf = Verdicts::ofRows();
 
-        $scope->query()->notStopped()->toBase()->select(['id', 'address_reasons', ...AddressRules::READ_COLUMNS, ...Verdicts::ADDRESS_COLUMNS])->chunkById(static::ROW_CHUNK, function (Collection $rows) use (&$groups, &$names, &$inboxes, &$providers, $verdictOf): void {
+        $scope->query()->notStopped()->toBase()->select(array_unique(['id', 'address_reasons', ...AddressRules::READ_COLUMNS, ...Verdicts::addressColumns()]))->chunkById(static::ROW_CHUNK, function (Collection $rows) use (&$groups, &$names, &$inboxes, &$providers, $verdictOf): void {
             $addresses = $rows->mapWithKeys(fn (object $row): array => [(int) $row->id => Address::parse((string) $row->email)])->all();
             $this->providers(array_map(fn (Address $address): ?string => $address->storedDomain(), $addresses), $providers);
 

@@ -329,6 +329,10 @@ class Overview
             $notes[] = $evidence;
         }
 
+        if (($validation = AddressChecks::validationNote()) !== null) {
+            $notes[] = $validation;
+        }
+
         if (($queue = CampaignsQueue::note()) !== null) {
             $notes[] = $queue;
         }

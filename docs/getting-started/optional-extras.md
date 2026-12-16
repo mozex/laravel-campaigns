@@ -15,6 +15,7 @@ Everything here is off until you set it up, and skipping any of it breaks nothin
 | [A sunset by ignored emails](#a-sunset-by-ignored-emails) | people who never read stop getting campaigns after a few, instead of after a year | only the 12 months stop them |
 | [Proof from your other mail](#proof-from-your-other-mail) | addresses your app's sign-in links and receipts reached count as proven | only campaign mail proves an address |
 | [Faster domain lookups](#faster-domain-lookups) | the address checks' first run on a large list takes minutes instead of an hour | the server's own resolver answers one name at a time |
+| [Paid address validation](#paid-address-validation) | a service such as Mailgun's says which of your doubtful addresses have a mailbox, for a price you approve each time | only DNS and your own mail tell good addresses from bad |
 | [The spam score check](#the-spam-score-check) | a SpamAssassin score among the pre-send checks | the other checks still run |
 | [Sign-in for chat apps](#sign-in-for-chat-apps) | claude.ai, ChatGPT, Claude's desktop app and Claude Code connect as a signed-in person | only clients that send a token's header connect |
 
@@ -66,6 +67,20 @@ CAMPAIGNS_ADDRESSES_RESOLVER=https
 ```
 
 The [address checks](../lists-and-subscribers/address-checks.md) look up every domain on your lists through your server's own resolver, one at a time, so nobody else learns which domains those are. A failing domain can take seconds, and a list with thousands of them may need more than one run of `campaigns:check-addresses`. With `https`, the package asks Cloudflare's public resolver instead, 20 names at a time, and Google's where Cloudflare's couldn't tell. They see the domains, never an address. A family's or a one-person company's domain does name its person, so weigh that for your list. Name resolvers of your own in `campaigns.addresses.https_resolvers`. `get_overview` has no note about this one, since the checks work without it.
+
+## Paid address validation
+
+```dotenv
+CAMPAIGNS_VALIDATION_DRIVER=mailgun
+```
+
+An agent can then ask Mailgun about the addresses the free checks couldn't settle, with `validate_addresses`, which shows you the number and the cost and waits for your yes every time ([Paid validation](../lists-and-subscribers/address-checks.md#paid-validation)). It's worth it for an old list you're about to mail for the first time. Once a campaign has gone out, its deliveries prove the addresses for free.
+
+It goes by [Mailgun's reading key](#mailguns-reading-key), or a key of its own in `CAMPAIGNS_VALIDATION_KEY`: an account API key, since a domain's sending key can only send. Your Mailgun plan has to include validations or offer them as an add-on. Set `campaigns.addresses.validation.price_per_100` to what your plan charges, so the estimate is yours. Mailgun bills extra validations with the next month's invoice and has no switch to stop them ([its billing](https://help.mailgun.com/hc/en-us/articles/6749887012891-What-happens-if-I-perform-more-validations-than-my-monthly-plan-provides)), so the approval is your limit.
+
+The addresses leave your server for another company, so check what your privacy policy says first. With `provider_lookup` set to `false`, Mailgun answers from its own data alone and asks no mailbox provider, and more addresses come back `unknown`.
+
+Run `php artisan config:clear` (or deploy) after setting it: the schedule gains `campaigns:validate-addresses`, which does the asking.
 
 ## The spam score check
 

@@ -76,7 +76,7 @@ class Risks
      */
     public function columns(): array
     {
-        return $this->migrated ? ['domain', 'address_reasons', ...Verdicts::ADDRESS_COLUMNS] : [];
+        return $this->migrated ? ['domain', 'address_reasons', ...Verdicts::addressColumns()] : [];
     }
 
     /**
@@ -137,7 +137,7 @@ class Risks
         $domain = $this->facts[$key] ?? null;
         $address = ($this->verdict)($row, $domain->provider ?? null);
         // What is against the address itself, as far as its risk reads it.
-        $own = $address === AddressVerdict::Risky ? $reasons.(Verdicts::failedSinceProof($row) ? '|failed' : '') : '';
+        $own = $address === AddressVerdict::Risky ? $reasons.(Verdicts::failedSinceProof($row) ? '|failed' : '').(Verdicts::saidAgainst($row) ? '|validation' : '') : '';
 
         return $this->risks["{$provider->value}|{$address->value}|{$key}|{$own}"] ??= $this->rates->risk(
             $provider,

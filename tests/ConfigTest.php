@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Console\Scheduling\CacheEventMutex;
+use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\CampaignsServiceProvider;
@@ -142,4 +143,19 @@ it('schedules the pump, the reconciler, pruning and the address checks without o
     config()->set('campaigns.schedule', false);
 
     expect($scheduled())->toBe([]);
+});
+
+it('schedules the paid validation only for an app that set a service, and never on the queue that sends', function (): void {
+    $scheduled = function (): array {
+        app()->forgetInstance(Schedule::class);
+
+        return array_values(array_filter(app(Schedule::class)->events(), fn (Event $event): bool => str_contains((string) $event->command, 'campaigns:validate-addresses')));
+    };
+
+    expect($scheduled())->toBe([]);
+
+    config()->set('campaigns.addresses.validation.driver', 'mailgun');
+
+    expect($scheduled())->toHaveCount(1)
+        ->and($scheduled()[0])->expression->toBe('* * * * *')->withoutOverlapping->toBeTrue()->expiresAt->toBe(10)->runInBackground->toBeTrue();
 });

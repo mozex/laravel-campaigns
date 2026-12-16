@@ -10,7 +10,6 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 use Mozex\Campaigns\Addresses\AddressScope;
-use Mozex\Campaigns\Audiences\SubscriberFilters;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Database\Factories\BlockBatchFactory;
 use Mozex\Campaigns\Enums\BlockBatchStatus;
@@ -92,8 +91,8 @@ class BlockBatch extends Model
     }
 
     /**
-     * The scope as a batch keeps it: a saved audience's filters copied in,
-     * so the batch reads them as they were approved.
+     * The scope as a batch keeps it (AddressScope::copy()), so the batch
+     * reads a saved audience's filters as they were approved.
      *
      * @return array{lists: list<int>, audience: ?array<string, mixed>, saved_filters: ?array<string, mixed>}
      *
@@ -101,16 +100,7 @@ class BlockBatch extends Model
      */
     public static function storedScope(AddressScope $scope): array
     {
-        ['lists' => $lists, 'audience' => $audience] = $scope->toArray();
-        $saved = null;
-
-        if (isset($audience['saved_audience'])) {
-            $saved = SavedAudience::query()->where('key', $audience['saved_audience'])->value('filters')
-                ?? throw CampaignsException::invalidAudience('saved_audience', "no saved audience has the key \"{$audience['saved_audience']}\" any more");
-            unset($audience['saved_audience']);
-        }
-
-        return ['lists' => $lists, 'audience' => $audience ?: null, 'saved_filters' => $saved];
+        return $scope->copy();
     }
 
     /**
@@ -160,11 +150,7 @@ class BlockBatch extends Model
      */
     public static function unblockedIn(array $stored, int $maxId): Builder
     {
-        $query = AddressScope::audience($stored['lists'], $stored['audience'])->query();
-
-        if (! empty($stored['saved_filters'])) {
-            SubscriberFilters::fromArray($stored['saved_filters'])->apply($query);
-        }
+        $query = AddressScope::copied($stored);
 
         return $query->whereNull($query->qualifyColumn('blocked_at'))->where($query->qualifyColumn('id'), '<=', $maxId);
     }

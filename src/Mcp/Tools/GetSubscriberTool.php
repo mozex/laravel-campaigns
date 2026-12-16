@@ -15,6 +15,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
+use Mozex\Campaigns\Enums\AddressValidation;
 use Mozex\Campaigns\Enums\ConsentAction;
 use Mozex\Campaigns\Enums\ConsentBasis;
 use Mozex\Campaigns\Enums\ProofSource;
@@ -46,6 +47,11 @@ class GetSubscriberTool extends CampaignsTool
                 'checked_at' => $schema->string()->nullable()->required()->description('When a check last read the address; its domain is looked up on a schedule of its own.'),
                 'typo_of' => $schema->string()->nullable()->required()->description('What its domain was probably meant to be. A suggestion: never change an address on it.'),
                 'bounce_chance' => $schema->number()->nullable()->required()->description('The estimated chance in percent that an email to it bounces hard; null when its domain takes no mail, which sending services report differently.'),
+                'validation' => $schema->object([
+                    'result' => $schema->string()->enum(array_column(AddressValidation::cases(), 'value'))->required(),
+                    'reasons' => $schema->array()->items($schema->string())->required(),
+                    'at' => $schema->string()->required(),
+                ])->nullable()->required()->description('What a paid validation service said of the address (validate_addresses); null when none was asked about it.'),
                 'proven_at' => $schema->string()->nullable()->required()->description('When mail last reached the address.'),
                 'proven_by' => $schema->string()->enum([...array_column(ProofSource::cases(), 'value'), null])->nullable()->required()->description('What showed it.'),
                 'failed_at' => $schema->string()->nullable()->required()->description('The latest final failure about its mailbox, a bounce; one since the last proof makes it risky.'),

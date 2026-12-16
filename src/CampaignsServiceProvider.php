@@ -36,6 +36,7 @@ use Mozex\Campaigns\Commands\ReconcileCommand;
 use Mozex\Campaigns\Commands\RefreshThrowawayDomainsCommand;
 use Mozex\Campaigns\Commands\SyncListCommand;
 use Mozex\Campaigns\Commands\TokenCommand;
+use Mozex\Campaigns\Commands\ValidateAddressesCommand;
 use Mozex\Campaigns\Commands\WebhooksCommand;
 use Mozex\Campaigns\Contracts\CampaignDriver;
 use Mozex\Campaigns\Events\AddressesUndeliverableEvent;
@@ -76,6 +77,7 @@ use Mozex\Campaigns\Models\Template;
 use Mozex\Campaigns\Models\TestAddress;
 use Mozex\Campaigns\Models\TestSend;
 use Mozex\Campaigns\Models\Upload;
+use Mozex\Campaigns\Models\ValidationRun;
 use Mozex\Campaigns\Models\WebhookToken;
 use Mozex\Campaigns\OAuth\Connections;
 use Mozex\Campaigns\OAuth\SignIn;
@@ -125,6 +127,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
                 CheckCommand::class,
                 WebhooksCommand::class,
                 ImportCommand::class,
+                ValidateAddressesCommand::class,
             ])
             ->hasInstallCommand(function (InstallCommand $command): void {
                 $command->addOption('path', null, InputOption::VALUE_REQUIRED, 'Where a first install puts the migrations, from the app root (default: database/migrations)');
@@ -183,6 +186,7 @@ class CampaignsServiceProvider extends PackageServiceProvider
             'campaigns.address_run' => AddressRun::class,
             'campaigns.delivery_read' => DeliveryRead::class,
             'campaigns.block_batch' => BlockBatch::class,
+            'campaigns.validation_run' => ValidationRun::class,
         ]);
 
         // The config file campaigns:install publishes: the settings apps
@@ -290,6 +294,11 @@ class CampaignsServiceProvider extends PackageServiceProvider
             $schedule->command(RefreshThrowawayDomainsCommand::class, ['--force'])->weekly()->withoutOverlapping(10)->runInBackground(),
             $schedule->command(ReadDeliveriesCommand::class, ['--force', '--scheduled'])->daily()->withoutOverlapping(30)->runInBackground(),
         ];
+
+        // Only for an app that asks one, since most never will.
+        if (config('campaigns.addresses.validation.driver')) {
+            $events[] = $schedule->command(ValidateAddressesCommand::class)->everyMinute()->withoutOverlapping(10)->runInBackground();
+        }
 
         if (is_string($store) && $store !== '') {
             foreach ($events as $event) {

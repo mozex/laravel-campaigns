@@ -142,7 +142,7 @@ class Deliverable implements ValidationRule
 
         return match ($this->known($domain)) {
             DomainState::Dead => $near,
-            null => $this->takesNoMail($domain) ? $near : null,
+            null => $this->takesNoMail($domain, app(Resolver::class)) ? $near : null,
             default => null,
         };
     }
@@ -178,10 +178,8 @@ class Deliverable implements ValidationRule
             ->exists());
     }
 
-    protected function takesNoMail(string $domain): bool
+    protected function takesNoMail(string $domain, Resolver $resolver): bool
     {
-        $resolver = app(Resolver::class);
-
         if (! $resolver instanceof HttpsResolver) {
             return false;
         }

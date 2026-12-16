@@ -88,6 +88,7 @@ class ForgetSubscriberAction
                 ...static::FORGOTTEN,
                 // What showed a person read it is about the person who left.
                 ...Stubs::ran('1.1', $fresh->getConnection()) ? Subscriber::UNPROVEN : [],
+                ...Stubs::ran('1.2', $fresh->getConnection()) ? Subscriber::UNVALIDATED : [],
             ])->save();
         });
     }

@@ -43,6 +43,13 @@ class MailgunValidator implements AddressValidator
      */
     protected const REFUSED = [401, 402, 403, 404];
 
+    /**
+     * curl's errors for a connection that was never made: the host not
+     * found, nothing listening, no secure connection. A timeout isn't here,
+     * since the question may have been asked by then.
+     */
+    protected const NOT_CONNECTED = [6, 7, 35];
+
     public function missingSetup(): ?string
     {
         return static::key() === null
@@ -64,15 +71,15 @@ class MailgunValidator implements AddressValidator
                 ->withoutRedirecting()
                 ->post((new MailgunDriver)->apiBase().'/v4/address/validate?provider_lookup='.$lookup, ['address' => $email]);
         } catch (Throwable $exception) {
-            throw new ValidationFailed(ValidationFailure::Unclear, 'Mailgun gave no answer ('.class_basename($exception).').');
+            $asked = preg_match('/^cURL error (\d+)\b/', $exception->getMessage(), $error) !== 1 || ! in_array((int) $error[1], static::NOT_CONNECTED, true);
+
+            throw new ValidationFailed($asked ? ValidationFailure::Unclear : ValidationFailure::Later, 'Mailgun gave no answer ('.class_basename($exception).').');
         }
 
         $status = $response->status();
 
         if (in_array($status, static::BUSY, true)) {
-            $after = $response->header('Retry-After');
-
-            throw new ValidationFailed(ValidationFailure::Later, "Mailgun is busy ({$status}).", ctype_digit($after) ? (int) $after : null);
+            throw new ValidationFailed(ValidationFailure::Later, "Mailgun is busy ({$status}).");
         }
 
         if (in_array($status, static::REFUSED, true)) {
@@ -88,7 +95,7 @@ class MailgunValidator implements AddressValidator
         $given = is_array($body) ? $body['result'] ?? null : null;
         $result = is_string($given) ? AddressValidation::tryFrom($given) : null;
 
-        if ($result === null || $result === AddressValidation::Waiting) {
+        if ($result === null) {
             return null;
         }
 

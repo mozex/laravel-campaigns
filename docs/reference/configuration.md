@@ -94,6 +94,10 @@ The keys a person changes while campaigns run can also be stored in the database
 | `addresses.proof_months` | `gmail` 24, `microsoft`, `yahoo`, `apple` and `other` 12 | how many months mail that reached an address proves it, by the mailbox provider its domain's name says: providers close mailboxes nobody signs in to |
 | `addresses.rates` | a starting set | the percentages of emails the [bounce forecast](../lists-and-subscribers/address-checks.md#the-bounce-forecast) expects to bounce hard, until your own results outweigh them: `providers` by the mailbox provider an address names (`other` for the rest), `proven` and `undeliverable` in place of the provider's, `likely_share` (the percentage of the provider's rate for an address with a real person behind it), and `reasons` for risky addresses. Add your own checks' reasons, or set one to `null` to drop it |
 | `addresses.evidence_domains` (`CAMPAIGNS_EVIDENCE_DOMAINS`, comma-separated) | `[]` | the domains your app's other mail goes out through, as your sending service knows them (`mg.example.com`), which `campaigns:read-deliveries` reads to prove addresses |
+| `addresses.validation.driver` (`CAMPAIGNS_VALIDATION_DRIVER`) | `null` | the paid [validation service](../lists-and-subscribers/address-checks.md#paid-validation) `validate_addresses` may ask: `mailgun`, or [a class of yours](#a-validation-service-of-your-own) |
+| `addresses.validation.key` (`CAMPAIGNS_VALIDATION_KEY`) | `null` | its key; without one, Mailgun's goes by `drivers.mailgun.api_key` |
+| `addresses.validation.provider_lookup` | `true` | whether Mailgun may ask the mailbox's own provider when it has no data on it |
+| `addresses.validation.price_per_100` | `1.20` | what 100 addresses cost on your plan, for the estimate a dry run shows; `null` shows none |
 
 What a check answers is a finding, `AddressFinding::pass()`, `warn('reason')`, `fail('reason')` or `unknown()`:
 
@@ -118,6 +122,44 @@ class StudentNumber implements AddressCheck
 ```
 
 It's asked once for each address and its answer kept, so it has to answer from the address alone. Use `fail` only where no mailbox can have the address. The reason is a key of lower-case letters, digits and underscores, at most 32 characters, and never a part of the address. When you change what your check answers, rename its entry in `addresses.checks` so every address is read again.
+
+### A validation service of your own
+
+A class implementing `Mozex\Campaigns\Contracts\AddressValidator`, named in `addresses.validation.driver`, asks another service than Mailgun:
+
+```php
+use Illuminate\Support\Facades\Http;
+use Mozex\Campaigns\Addresses\ValidationAnswer;
+use Mozex\Campaigns\Addresses\ValidationFailed;
+use Mozex\Campaigns\Contracts\AddressValidator;
+use Mozex\Campaigns\Enums\AddressValidation;
+use Mozex\Campaigns\Enums\ValidationFailure;
+
+class ExampleValidator implements AddressValidator
+{
+    public function missingSetup(): ?string
+    {
+        return config('services.example.key') ? null : 'services.example.key holds an API key';
+    }
+
+    public function validate(string $email): ValidationAnswer
+    {
+        $response = Http::withToken(config('services.example.key'))
+            ->timeout(30)
+            ->post('https://api.example.com/verify', ['email' => $email]);
+
+        return match (true) {
+            $response->status() === 429 => throw new ValidationFailed(ValidationFailure::Later, 'The service is busy.'),
+            $response->unauthorized() => throw new ValidationFailed(ValidationFailure::Refused, 'The service refuses the key.'),
+            $response->json('status') === 'valid' => new ValidationAnswer(AddressValidation::Deliverable),
+            $response->json('status') === 'invalid' => new ValidationAnswer(AddressValidation::Undeliverable, ['no_mailbox']),
+            default => new ValidationAnswer(AddressValidation::Unknown),
+        };
+    }
+}
+```
+
+Each question may cost you money, so the kind of failure matters. `Later` says the service took no question, and the address is asked about again. `Refused` stops the run. `Unclear`, which anything else you throw counts as, marks the address as asked with no answer, and it's never asked about again. Keep the address out of the message: it's shown to agents and reported. Reasons are short keys, as a check's are, and anything else is dropped. Add a rule for the service's host to your error tracker's redaction, since the request carries an address.
 
 ## Running
 

@@ -22,6 +22,7 @@ use Mozex\Campaigns\Facades\Campaigns;
 use Mozex\Campaigns\Http\Controllers\WebhookController;
 use Mozex\Campaigns\Jobs\SendMessageJob;
 use Mozex\Campaigns\Mcp\CampaignsServer;
+use Mozex\Campaigns\Mcp\Tools\CampaignsTool;
 use Mozex\Campaigns\Mcp\Tools\OverviewTool;
 use Mozex\Campaigns\Models\AddressRun;
 use Mozex\Campaigns\Models\ApiToken;
@@ -31,6 +32,7 @@ use Mozex\Campaigns\Models\DeliveryRead;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\TestAddress;
+use Mozex\Campaigns\Models\ValidationRun;
 use Mozex\Campaigns\Reports\AddressChecks;
 use Mozex\Campaigns\Reports\DomainSummary;
 use Mozex\Campaigns\Reports\GmailReading;
@@ -44,6 +46,7 @@ use Mozex\Campaigns\Sending\Drivers\FakeWebhookDriver;
 use Mozex\Campaigns\Sending\Usage;
 use Mozex\Campaigns\Support\Docs;
 use Mozex\Campaigns\Support\Stubs;
+use Mozex\Campaigns\Tests\Fixtures\ScriptedValidator;
 
 it('reads every list\'s counts, the open campaigns and the placeholders with the app\'s values', function (string $driver): void {
     useDatabase($driver);
@@ -89,6 +92,7 @@ it('reads every list\'s counts, the open campaigns and the placeholders with the
     config()->set('campaigns.alert_address', 'alerts@acme.example');
     config()->set('campaigns.engagement.sunset_emails', 3);
     config()->set('campaigns.mcp.guards', ['campaigns', 'api']);
+    config()->set('campaigns.addresses.validation.driver', 'mailgun');
     $run = AddressRun::factory()->create(['domains_left' => 3, 'newly_undeliverable' => 2]);
     Domain::factory()->due()->create();
     Domain::factory()->create();
@@ -311,6 +315,22 @@ it('stays under the answer limit with every column at its longest', function (st
         // word: in quotes they don't.
         ->and(array_column($content['lists'], 'description'))->toHaveCount($character === '"' ? 0 : Overview::LIMIT)
         ->and($content['lists_note'])->toBe($character === '"' ? Overview::LISTS_NOTE : null);
+
+    // The first check run since, the last one's resolver still not to be
+    // trusted, and the last paid validation stopped for the longest reason.
+    AddressRun::factory()->create();
+    AddressRun::factory()->create(['requested_at' => now(), 'scope' => AddressRun::AUDIENCE, 'canary_failed' => true, 'error' => mb_substr(str_repeat($character, 500), 0, 500)]);
+    ScriptedValidator::answers();
+    ValidationRun::factory()->create(['finished_at' => now(), 'error' => mb_substr(str_repeat($character, 500), 0, 500)]);
+
+    $content = structuredContent(mcpServer()->actingAs(ApiToken::factory()->readOnly()->create(), 'campaigns')
+        ->tool(OverviewTool::class)
+        ->assertOk()
+        ->assertHasNoErrors());
+
+    expect($content['sending']['notes'])->toHaveCount(10)
+        ->and($content['sending']['notes'][7])->toStartWith('A paid validation of addresses stopped')
+        ->and(mb_strlen((string) json_encode($content, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)))->toBeLessThanOrEqual(CampaignsTool::RESULT_LIMIT);
 })->with('costly characters');
 
 it('says what is switched off or missing, and what a driver without each ability can\'t do', function (): void {

@@ -9,13 +9,13 @@ A check reads each address and looks up in DNS whether its domain takes mail. It
 Every address has one, worked out from what the checks found each time it is read:
 
 - `proven`: mail reached it lately (a campaign's or the app's own delivery, a person's open or click, a confirmed sign-up or address, or an import's delivery, open or click): 24 months on Gmail, 12 elsewhere. It outweighs a spelling rule, never a dead domain.
-- `likely`: the app knows a real person is behind it.
+- `likely`: the app knows a real person is behind it, or a paid validation found the mailbox.
 - `unknown`: checked, with nothing for or against it.
 - `risky`: something about the address or its domain goes with bounces. Most risky addresses are still real people, so never treat one as a reason to remove or block someone.
 - `undeliverable`: no mail can reach it. No mailbox can have the address, or its domain takes no mail. A domain counts only once two lookups at least 20 hours apart agreed, or when nobody can register it.
 - `unchecked`: no check has read it.
 
-`get_subscriber` shows the evidence in `address`: `proven_at` and `proven_by` (a campaign's `delivered`, `opened`, `clicked` or `confirmed`; the app's other mail, `app_mail`; the app's own records, `app_record`; an import's delivery, `import`, or open or click, `import_engaged`), the latest bounce about the mailbox (`failed_at`, `failure_status`), and `real_person_at`.
+`get_subscriber` shows the evidence in `address`: `proven_at` and `proven_by` (a campaign's `delivered`, `opened`, `clicked` or `confirmed`; the app's other mail, `app_mail`; the app's own records, `app_record`; an import's delivery, `import`, or open or click, `import_engaged`), the latest bounce about the mailbox (`failed_at`, `failure_status`), and `real_person_at`. `validation` there is what a paid service said of it, when one was asked.
 
 Campaigns leave out the `undeliverable`, unless the app turned that off (`addresses.leave_out_undeliverable` in `get_settings`; change it only when the person asks). No other verdict stops anyone. `preview_audience` counts them in `dropped.undeliverable`.
 
@@ -32,7 +32,7 @@ Gmail ignores the dots in a name and anything after a `+`, so `jane.doe@gmail.co
 `get_list_health` counts them in `by_reason`, and `get_subscriber` shows one person's in `address.reasons`. The app may add its own.
 
 - The address itself, undeliverable: `malformed`, `ip_domain` (a bare IP address for a domain), `gmail_name` (a name Gmail gives nobody).
-- The address itself, risky: `short_name` (a 6-character Gmail name), `provider_name` (a name Yahoo's or AOL's sign-up form refuses today), `gibberish` (typed at random, by the look of it), `role` (`info@`, `sales@`), `test_name` (`test@`), `failed` (a bounce since mail last reached it).
+- The address itself, risky: `short_name` (a 6-character Gmail name), `provider_name` (a name Yahoo's or AOL's sign-up form refuses today), `gibberish` (typed at random, by the look of it), `role` (`info@`, `sales@`), `test_name` (`test@`), `failed` (a bounce since mail last reached it), `validation` (a paid service said no mail reaches it, or none should be sent).
 - Its domain, undeliverable: `dead` or `reserved` (kept for tests and examples), with why: `no_records` or `nxdomain` (it doesn't exist, or has no mail server), `null_mx` (it says itself that it takes no mail), `mx_nowhere` and `mx_loopback` (its mail servers lead nowhere).
 - Its domain, risky: `dead_once` (a lookup or a bounce said it takes no mail, and a second lookup hasn't agreed yet), `a_only` (no mail server named, only an address mail may be tried at), `private_mx`, `throwaway` (it hands out disposable addresses), `parked` (for sale or unused), `typo` (a domain in trouble that is one letter from a big provider's, or from one of the app's own commonest domains that mail reached).
 
@@ -69,7 +69,7 @@ The report's `bounces_by_group` shows afterwards what was expected of each group
 
 ## Asking for a check
 
-The app checks new and changed addresses and the domains due again every day, once a person has run `campaigns:check-addresses` on the server, first as a dry run and then with `--force`. Until then `get_overview`'s notes say so: ask them to run it, since only its dry run shows how many people sit on domains that take no mail.
+The app reads new and changed addresses within 5 minutes and looks up the domains due every day, once a person has run `campaigns:check-addresses` on the server, first as a dry run and then with `--force`. Until then `get_overview`'s notes say so: ask them to run it, since only its dry run shows how many people sit on domains that take no mail.
 
 `check_addresses` asks for one now, after the person's approval (clients that support it ask them; otherwise ask yourself). Use it for a list that just came in, or before a campaign to people whose domains are due. Name the same people you read `get_list_health` for, and give the person its `due`.
 
@@ -77,3 +77,13 @@ The app checks new and changed addresses and the domains due again every day, on
 - `last_request` in `get_list_health` shows where it stands; `last_check` there and in `get_overview` is the latest of all, the daily one included. `unclaimed` means the app's scheduler isn't running, which the person must fix. `failed` says why. After `stopped`, ask for it again.
 - `canary_failed` means the server's DNS can't be trusted, so it judged no further domain: the person runs `campaigns:check --network` on the server.
 - A domain that said once that it takes no mail needs a second check at least 20 hours later before anyone on it is undeliverable.
+
+## A paid validation
+
+`validate_addresses` asks a paid service (the app's choice, off until it sets one; `get_overview`'s notes say so) about the `unknown` and `risky` addresses an answer could settle. It costs money and gives that service the addresses, so never propose it as a routine step: use it when the person asks, or offer it once for an old list whose forecast stays bad after the free check.
+
+- Run `check_addresses` first. `unchecked` in the dry run counts the people it will have to wait for.
+- The dry run, the default, gives `people` and the estimated `cost`. Tell the person both and that the addresses go to the service, then run it with `dry_run` false and `people` set to that number. `cost` null means the app set no price: say so.
+- The app's scheduler asks, one address at a time, so a thousand can take an hour or more. `last_run` in a dry run shows `asked` of `people`; `cancel` with its `id` stops it. One run is open at a time.
+- `deliverable` makes an address `likely`, `undeliverable` and `do_not_send` make it `risky`, and the rest change nothing (Yahoo's addresses mostly come back `catch_all` or `unknown`). Nobody is left out of campaigns for it: read the forecast again, and use a `verdicts` filter if the person wants the risky left out.
+- No address is asked about twice. `stopped` says why in `error`: a refused key or plan is the person's to fix, and the rest then takes a new run and a new approval.

@@ -72,6 +72,7 @@ use Mozex\Campaigns\Mcp\Tools\UpdateCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\UpdateListTool;
 use Mozex\Campaigns\Mcp\Tools\UpdateSettingsTool;
 use Mozex\Campaigns\Mcp\Tools\UpdateTemplateTool;
+use Mozex\Campaigns\Mcp\Tools\ValidateAddressesTool;
 use Mozex\Campaigns\Reports\ResourcePage;
 use Mozex\Campaigns\Support\Settings;
 use Throwable;
@@ -121,6 +122,7 @@ class CampaignsServer extends Server
         BlockContactTool::class,
         UnblockContactTool::class,
         BlockByFilterTool::class,
+        ValidateAddressesTool::class,
         UndoBlockBatchTool::class,
         PreviewContactsImportTool::class,
         RunContactsImportTool::class,

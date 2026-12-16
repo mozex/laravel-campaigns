@@ -677,6 +677,46 @@ class CampaignsException extends RuntimeException
         return new self('campaigns.addresses.validation.driver (CAMPAIGNS_VALIDATION_DRIVER) names "'.mb_strimwidth($name, 0, 80, '...').'": it is "'.implode('", "', $known).'", or a class implementing '.AddressValidator::class.'.');
     }
 
+    public static function validationOff(): self
+    {
+        return new self('No validation service is set (campaigns.addresses.validation.driver, CAMPAIGNS_VALIDATION_DRIVER), so nobody can be asked about an address.');
+    }
+
+    public static function validationNotSetUp(string $missing): self
+    {
+        return new self("The validation service can't be asked until {$missing}.");
+    }
+
+    public static function validationNeedsMigration(): self
+    {
+        return new self('Asking a validation service needs the 1.2 migration. Run php artisan campaigns:install, then php artisan migrate.');
+    }
+
+    public static function validationRunning(int $run, int $asked, int $people): self
+    {
+        return new self("Run {$run} is still asking: {$asked} of its {$people} people so far. Wait for it to end, or cancel it, then run a dry run again.");
+    }
+
+    public static function nobodyToValidate(): self
+    {
+        return new self('There is nobody to ask about: no unknown or risky address here that was never asked about and that an answer could change the verdict on. People no check has read come after it.');
+    }
+
+    public static function validationCountChanged(int $expected, int $actual): self
+    {
+        return new self("It is now about {$actual} people, not the {$expected} approved. Run it again as a dry run, and ask with the new number if its cost is still right.");
+    }
+
+    public static function unknownValidationRun(): self
+    {
+        return new self('No validation run has that id.');
+    }
+
+    public static function validationStopped(string $error): self
+    {
+        return new self("A paid validation of addresses stopped before it had asked about everyone approved. {$error}");
+    }
+
     public static function unknownResolver(string $name): self
     {
         return new self('campaigns.addresses.resolver (CAMPAIGNS_ADDRESSES_RESOLVER) names "'.mb_strimwidth($name, 0, 40, '...').'": it is "system" or "https". To look domains up another way, bind '.Resolver::class.' in a service provider.');

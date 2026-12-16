@@ -35,7 +35,7 @@ Some tasks have a part of this guide of their own, which `get_guide` gives with 
 
 - `emails`: uploading and downloading files, writing an email (the zip, languages, placeholders, tracked links and their labels), templates and revisions. Read it before you write, upload or change an email.
 - `people`: lists and how they fill, adding, removing, blocking and unblocking people, custom fields and CSV imports. Read it before you change a list or the people on one.
-- `addresses`: which addresses mail can reach, a list's health, the bounce forecast, the address check and blocking many people at once. Read it before the first campaign to any list, when a forecast has a warning, before a check, and before blocking by filter.
+- `addresses`: which addresses mail can reach, a list's health, the bounce forecast, the address check, paid validation and blocking many people at once. Read it before the first campaign to any list, when a forecast has a warning, before a check, and before blocking by filter.
 
 ## The workflow
 

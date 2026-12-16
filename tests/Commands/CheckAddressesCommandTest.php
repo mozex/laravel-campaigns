@@ -51,6 +51,7 @@ use Mozex\Campaigns\Events\AddressesUndeliverableEvent;
 use Mozex\Campaigns\Jobs\ProcessFeedbackJob;
 use Mozex\Campaigns\Mail\CampaignAlertMail;
 use Mozex\Campaigns\Models\AddressRun;
+use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\Domain;
@@ -1214,3 +1215,93 @@ it('writes the domain and inbox with every address, and keeps what was read of o
 
     expect($subscriber->refresh())->name->toBe('Jane')->address_state->toBe(AddressState::Pass)->address_rules->toBe(2147483647);
 })->with('databases');
+
+describe('the addresses that come in between the daily checks', function (): void {
+    it('are read within minutes once a person ran the first check, with no lookup', function (string $driver): void {
+        useDatabase($driver);
+        $resolver = resolveDomains(['company.io' => 'mx.company.io'], ['mx.company.io' => '93.184.216.34']);
+        $subscriber = Subscriber::factory()->create(['email' => 'ali@gmail.com']);
+
+        expect(checkAddresses(['--requested' => true]))->toBe([0, "No check is waiting.\n"])
+            ->and($subscriber->refresh()->address_checked_at)->toBeNull();
+
+        AddressRun::factory()->create();
+        Subscriber::factory()->create(['email' => 'mia@company.io']);
+        $older = olderSubscriber('sam@company.io');
+
+        expect(checkAddresses(['--requested' => true]))->toBe([0, "Read 3 new addresses.\nNo check is waiting.\n"])
+            ->and($subscriber->refresh())->address_state->toBe(AddressState::Fail)->address_reasons->toBe(['gmail_name'])
+            ->and($older->refresh())->domain->toBe('company.io')->address_state->toBe(AddressState::Pass)
+            // Each domain is due at the next run, and none was looked up.
+            ->and(Domain::query()->orderBy('domain')->get()->map(fn (Domain $domain): array => [$domain->domain, $domain->state->value, $domain->checked_at, $domain->check_after])->all())
+            ->toBe([['company.io', 'unknown', null, null], ['gmail.com', 'unknown', null, null]])
+            ->and($resolver->asked)->toBe([])
+            // It leaves no run of its own.
+            ->and(AddressRun::query()->count())->toBe(1);
+
+        // A changed address is new again, one only touched isn't.
+        $subscriber->update(['email' => 'alison.b@gmail.com']);
+        $older->update(['name' => 'Sam']);
+
+        expect(checkAddresses(['--requested' => true])[1])->toBe("Read 1 new addresses.\nNo check is waiting.\n")
+            ->and($subscriber->refresh()->address_state)->toBe(AddressState::Pass)
+            ->and(checkAddresses(['--requested' => true])[1])->toBe("No check is waiting.\n");
+    })->with('databases');
+
+    it('are proven by the mail that reached them, and told of when many can have no mailbox', function (): void {
+        Event::fake([AddressesUndeliverableEvent::class]);
+        AddressRun::factory()->create();
+        $campaign = Campaign::factory()->create();
+
+        foreach (range(1, 101) as $number) {
+            Subscriber::factory()->create(['email' => "a{$number}@gmail.com"]);
+        }
+
+        $reached = Subscriber::factory()->create(['email' => 'mia@company.io']);
+        CampaignMessage::factory()->create(['campaign_id' => $campaign->id, 'subscriber_id' => $reached->id, 'email' => 'mia@company.io', 'delivered_at' => now()->subDay()]);
+
+        checkAddresses(['--requested' => true]);
+        $run = AddressRun::query()->orderByDesc('id')->first();
+
+        expect($reached->refresh()->proven_by)->toBe('delivered')
+            ->and($run)->newly_undeliverable->toBe(101)->by_hand->toBeFalse()->addresses->toBe(102)->finished_at->not->toBeNull();
+        Event::assertDispatched(AddressesUndeliverableEvent::class, fn (AddressesUndeliverableEvent $event): bool => $event->people === 101 && $event->reasons === ['gmail_name' => 101]);
+    });
+
+    it('leave a check that was asked for to run, whatever stops them', function (): void {
+        Exceptions::fake();
+        AddressRun::factory()->create();
+        $subscriber = olderSubscriber('mia@company.io');
+        resolveDomains();
+        $run = app(RequestAddressCheckAction::class)->execute(AddressScope::everyone());
+        $failed = false;
+        DB::connection()->beforeExecuting(function (string $query) use (&$failed): void {
+            if (! $failed && str_contains($query, 'update "campaign_subscribers"')) {
+                $failed = true;
+
+                throw new PDOException('SQLSTATE[HY000]: General error: 1 mia@company.io');
+            }
+        });
+
+        expect(checkAddresses(['--requested' => true])[0])->toBe(1)
+            ->and($run->refresh()->status())->toBe(AddressRunStatus::Finished)
+            ->and($subscriber->refresh()->address_state)->toBe(AddressState::Pass);
+        Exceptions::assertReported(fn (DatabaseFailedException $exception): bool => ! str_contains($exception->getMessage(), 'mia@'));
+    });
+});
+
+it('keeps what a validation said of an address when other rules read it again', function (): void {
+    Domain::factory()->create(['domain' => 'company.io']);
+    $subscriber = olderSubscriber('mia@company.io');
+    resolveDomains();
+    checkAddresses(['--force' => true]);
+    $subscriber->refresh()->forceFill(['address_rules' => 1, 'validation' => 'undeliverable', 'validation_checksum' => $subscriber->refresh()->address_checksum, 'validated_at' => now()])->save();
+
+    foreach ([false, true] as $write) {
+        $result = app(CheckAddressesAction::class)->execute($write);
+
+        expect($result->read)->toBe(1)->and($result->verdicts['before']['risky'])->toBe(1)->and($result->verdicts['after']['risky'])->toBe(1);
+    }
+
+    expect(Verdicts::of([$subscriber->refresh()])[$subscriber->id])->verdict->toBe(AddressVerdict::Risky)->reasons->toBe(['validation']);
+});

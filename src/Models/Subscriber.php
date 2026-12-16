@@ -19,6 +19,7 @@ use Mozex\Campaigns\Addresses\Verdicts;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Database\Factories\SubscriberFactory;
 use Mozex\Campaigns\Enums\AddressState;
+use Mozex\Campaigns\Enums\AddressValidation;
 use Mozex\Campaigns\Enums\BlockReason;
 use Mozex\Campaigns\Enums\EngagementTier;
 use Mozex\Campaigns\Support\EmailAddress;
@@ -73,6 +74,10 @@ use Throwable;
  * @property ?string $failure_status
  * @property ?Carbon $real_person_at
  * @property ?Carbon $address_checked_at
+ * @property ?AddressValidation $validation
+ * @property ?list<string> $validation_reasons
+ * @property ?int $validation_checksum
+ * @property ?Carbon $validated_at
  * @property ?Carbon $created_at
  * @property ?Carbon $updated_at
  */
@@ -107,6 +112,18 @@ class Subscriber extends Model
         ...self::UNPROVEN,
     ];
 
+    /**
+     * What a validation service said of an address, as one nobody was asked
+     * about has it. It counts only for the address it was about, so it needs
+     * no clearing when that changes.
+     */
+    public const UNVALIDATED = [
+        'validation' => null,
+        'validation_reasons' => null,
+        'validation_checksum' => null,
+        'validated_at' => null,
+    ];
+
     protected $table = 'campaign_subscribers';
 
     protected $fillable = [
@@ -129,7 +146,7 @@ class Subscriber extends Model
     ];
 
     /**
-     * @return array{custom_fields: 'array', last_opened_at: 'datetime', last_clicked_at: 'datetime', last_active_at: 'datetime', first_mailed_at: 'datetime', opted_out_at: 'datetime', blocked_at: 'datetime', blocked_reason: class-string<BlockReason>, blocked_batch_id: 'integer', soft_bounces: 'integer', confirmation_sent_at: 'datetime', address_state: class-string<AddressState>, address_reasons: 'array', address_rules: 'integer', address_checksum: 'integer', address_checked_at: 'datetime', proven_at: 'datetime', failed_at: 'datetime', real_person_at: 'datetime'}
+     * @return array{custom_fields: 'array', last_opened_at: 'datetime', last_clicked_at: 'datetime', last_active_at: 'datetime', first_mailed_at: 'datetime', opted_out_at: 'datetime', blocked_at: 'datetime', blocked_reason: class-string<BlockReason>, blocked_batch_id: 'integer', soft_bounces: 'integer', confirmation_sent_at: 'datetime', address_state: class-string<AddressState>, address_reasons: 'array', address_rules: 'integer', address_checksum: 'integer', address_checked_at: 'datetime', proven_at: 'datetime', failed_at: 'datetime', real_person_at: 'datetime', validation: class-string<AddressValidation>, validation_reasons: 'array', validation_checksum: 'integer', validated_at: 'datetime'}
      */
     protected function casts(): array
     {
@@ -153,6 +170,10 @@ class Subscriber extends Model
             'proven_at' => 'datetime',
             'failed_at' => 'datetime',
             'real_person_at' => 'datetime',
+            'validation' => AddressValidation::class,
+            'validation_reasons' => 'array',
+            'validation_checksum' => 'integer',
+            'validated_at' => 'datetime',
         ];
     }
 

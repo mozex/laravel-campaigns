@@ -52,6 +52,9 @@ use Throwable;
  * left stays due. Then the marks the lists give every domain, looked up now
  * or not.
  *
+ * The addresses pass also runs by itself over the rows no check has read
+ * yet (unread()), so a sign-up needn't wait for the daily run.
+ *
  * Without $write it reads and looks up the same and keeps nothing, the
  * domains' answers in memory, and counts what the same run would. Every
  * write is short and stands by itself, so a run may be stopped anywhere and
@@ -173,6 +176,52 @@ class CheckAddressesAction
     }
 
     /**
+     * Reads the addresses no check has read, such as a sign-up's, an
+     * import's or one just changed, and gives each domain never seen a row,
+     * due a lookup at the next run. Nothing is looked up, so it takes
+     * moments. It leaves a run's row only when it made so many people
+     * undeliverable that the app is told. Returns how many it read.
+     *
+     * Its caller asks AddressRun::startedByHand() first, as the daily run
+     * does.
+     *
+     * @throws CampaignsException when campaigns.addresses holds something that can't be used
+     */
+    public function unread(): int
+    {
+        $this->forget();
+        $result = new CheckResult;
+        $started = now();
+
+        $domains = $this->addresses(
+            Subscriber::query()->whereNull('address_checked_at')->select(static::columns())->toBase(),
+            [], true, new VerdictTally([]), new InboxTally([]), $result, null,
+        );
+        $this->due(array_map(strval(...), array_keys($domains)), true);
+
+        if ($result->newlyUndeliverable > static::TOLD_OVER) {
+            $this->tell($result, AddressRun::query()->create([
+                'by_hand' => false,
+                'scope' => AddressRun::AUDIENCE,
+                'addresses' => $result->read,
+                'newly_undeliverable' => $result->newlyUndeliverable,
+                'started_at' => $started,
+                'finished_at' => now(),
+            ]));
+        }
+
+        return $result->read;
+    }
+
+    /**
+     * Forgets what an earlier run of this instance found.
+     */
+    protected function forget(): void
+    {
+        $this->through = $this->deadBecause = $this->corrections = $this->provenOn = $this->cleared = [];
+    }
+
+    /**
      * Tells the app of a run that made far more people undeliverable than a
      * day brings, whether it ended or stopped with an error: they are left
      * out of campaigns, and no later run counts them again. What stops it
@@ -204,7 +253,7 @@ class CheckAddressesAction
     protected function run(bool $write, AddressScope $scope, int $seconds, CheckResult $result, ?AddressRun $run, ?Closure $progress): void
     {
         $lists = $scope->lists();
-        $this->through = $this->deadBecause = $this->corrections = $this->provenOn = $this->cleared = [];
+        $this->forget();
         $this->marks->prepare();
 
         foreach ($lists as $key) {
@@ -213,9 +262,7 @@ class CheckAddressesAction
 
         $tally = new VerdictTally($lists);
         $inboxes = new InboxTally($lists);
-        $people = $this->addresses($scope->query()->select([
-            'id', 'opted_out_at', 'blocked_at', ...AddressRules::READ_COLUMNS, ...Verdicts::ADDRESS_COLUMNS,
-        ])->toBase(), array_keys($lists), $write, $tally, $inboxes, $result, $run);
+        $people = $this->addresses($scope->query()->select(static::columns())->toBase(), array_keys($lists), $write, $tally, $inboxes, $result, $run);
         $looked = $this->lookUp(array_map(strval(...), array_keys($people)), $write, $seconds, $result, $run, $progress);
         $this->mark($people, $looked, $write, $tally, $result, $run);
         $tally->settleRest($result);
@@ -230,6 +277,16 @@ class CheckAddressesAction
             'canary_failed' => $result->canaryFailed,
             'finished_at' => now(),
         ]);
+    }
+
+    /**
+     * The columns a run reads of each subscriber.
+     *
+     * @return list<string>
+     */
+    protected static function columns(): array
+    {
+        return array_values(array_unique(['id', 'opted_out_at', 'blocked_at', ...AddressRules::READ_COLUMNS, ...Verdicts::addressColumns()]));
     }
 
     /**
@@ -300,6 +357,11 @@ class CheckAddressesAction
                         'proven_at' => $proof,
                         'failed_at' => static::later($stale ? null : $row->failed_at, $found['failed_at'] ?? null),
                         'real_person_at' => $stale ? null : $row->real_person_at,
+                        // It counts for the address it was about alone, by
+                        // the checksum just read.
+                        'validation' => $row->validation ?? null,
+                        'validation_checksum' => $row->validation_checksum ?? null,
+                        'validated_at' => $row->validated_at ?? null,
                     ], $tally->provider($domain));
                     $this->proven($domain, $proof);
 

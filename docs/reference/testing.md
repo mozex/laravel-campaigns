@@ -78,6 +78,8 @@ $this->app->instance(Resolver::class, new StaticResolver(
 ));
 ```
 
+Under the test runner no paid validation service is set either, whatever your `.env` holds, so a test never spends money. To test code around one, name a class of your own in `campaigns.addresses.validation.driver`. The [sign-up rule](../lists-and-subscribers/address-checks.md#refusing-bad-addresses-at-sign-up) looks nothing up through the static resolver, and it refuses reserved domains such as `example.com`, so give a form test an address on another one.
+
 ## Factories
 
 Every model has a factory in `Mozex\Campaigns\Database\Factories`, autoloaded with the package, so your tests can make subscribers, lists and campaigns directly: `Subscriber::factory()->create()`.

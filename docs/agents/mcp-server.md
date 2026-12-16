@@ -3,7 +3,7 @@ title: The MCP Server
 weight: 1
 ---
 
-The server has 59 tools. Each one calls a package action and holds no logic of its own, so a screen you build later can call the same actions and get the same answers and refusals. [Connecting Agents](../getting-started/connecting-agents.md) covers signing in.
+The server has 60 tools. Each one calls a package action and holds no logic of its own, so a screen you build later can call the same actions and get the same answers and refusals. [Connecting Agents](../getting-started/connecting-agents.md) covers signing in.
 
 ## Rights
 
@@ -43,6 +43,7 @@ A tool refuses an argument it doesn't take, naming the ones it does, so a mispla
 | `get_subscriber` | R | one person, whether mail can reach their address, their lists and their latest consent records |
 | `get_list_health` | R | how reachable a campaign's, a list's, an audience's or everyone's people are: counts by verdict and reason, the hard bounces to expect, shared Gmail inboxes, the domains behind the trouble, and what a check would do now |
 | `check_addresses` | W, asks | ask for a check of those addresses, which the app's scheduler starts within 5 minutes ([Address Checks](../lists-and-subscribers/address-checks.md)) |
+| `validate_addresses` | W, asks | ask a paid service about the doubtful ones, after a dry run of the count and the cost ([Paid validation](../lists-and-subscribers/address-checks.md#paid-validation)) |
 | `unsubscribe_contact`, `block_contact` | W | opt a person out of everything, or block an address |
 | `unblock_contact` | W, asks | clear a block, and say whether the sending service still holds the address |
 | `block_by_filter` | W, asks | block many people at once by lists, a saved audience or filters, after a dry run of the count ([Address Checks](../lists-and-subscribers/address-checks.md#blocking-by-filter)) |

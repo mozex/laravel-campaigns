@@ -8,6 +8,7 @@ use Closure;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Mozex\Campaigns\Enums\AddressState;
+use Mozex\Campaigns\Enums\AddressValidation;
 use Mozex\Campaigns\Enums\AddressVerdict;
 use Mozex\Campaigns\Enums\DomainState;
 use Mozex\Campaigns\Enums\MailboxProvider;
@@ -40,13 +41,29 @@ use Mozex\Campaigns\Support\Subqueries;
  * failure about the mailbox came since. Any proof, however old, outweighs
  * a rule about how addresses are spelled, since the address took mail; a
  * domain that takes none outweighs every proof.
+ *
+ * What a paid validation service said (Subscriber's validation) is a third
+ * party's word, so it weighs less than anything the app's own mail showed,
+ * and never makes anyone undeliverable: a bad answer reads risky, a good
+ * one likely, whatever the spelling, and one that couldn't tell nothing. It
+ * counts for the address it was about, until mail proves that address.
  */
 class Verdicts
 {
     /**
-     * The subscriber's columns ofAddress() reads.
+     * The subscriber's columns ofAddress() reads, as the 1.1 migration has
+     * them, and those 1.2 adds (addressColumns()).
      */
-    public const ADDRESS_COLUMNS = ['address_state', 'address_checked_at', 'proven_at', 'failed_at', 'real_person_at'];
+    protected const ADDRESS_COLUMNS = ['address_state', 'address_checked_at', 'proven_at', 'failed_at', 'real_person_at'];
+
+    protected const ANSWER_COLUMNS = ['validation', 'validation_checksum', 'validated_at', 'address_checksum'];
+
+    /**
+     * The validation answers that count for an address, and against it.
+     */
+    protected const GOOD = [AddressValidation::Deliverable->value];
+
+    protected const BAD = [AddressValidation::Undeliverable->value, AddressValidation::DoNotSend->value];
 
     /**
      * The domain's columns ofDomain() and reasons() read, and the provider
@@ -70,9 +87,20 @@ class Verdicts
     protected const DOUBTFUL = [DomainState::AddressOnly->value, DomainState::DeadOnce->value];
 
     /**
+     * The subscriber's columns ofAddress() reads, those the app's
+     * migrations have made.
+     *
+     * @return list<string>
+     */
+    public static function addressColumns(): array
+    {
+        return Stubs::ran('1.2', (new Subscriber)->getConnection()) ? [...static::ADDRESS_COLUMNS, ...static::ANSWER_COLUMNS] : static::ADDRESS_COLUMNS;
+    }
+
+    /**
      * What the address's own row says, on a domain nothing is known against.
      *
-     * @param  object  $row  holding ADDRESS_COLUMNS, as the database gives them or as about to be written
+     * @param  object  $row  holding addressColumns(), as the database gives them or as about to be written
      * @param  ?string  $provider  the provider its domain's row names (campaign_domains.provider); null for none
      */
     public static function ofAddress(object $row, ?string $provider = null): AddressVerdict
@@ -100,7 +128,9 @@ class Verdicts
                 ($row->address_checked_at ?? null) === null => AddressVerdict::Unchecked,
                 $state === AddressState::Fail->value && $proven === null => AddressVerdict::Undeliverable,
                 $proven !== null && ! static::failedSinceProof($row) && $proven >= ($since[$provider ?? ''] ??= static::provenSince($provider)) => AddressVerdict::Proven,
-                $state === AddressState::Warn->value, $state === AddressState::Fail->value, static::failedSinceProof($row) => AddressVerdict::Risky,
+                static::failedSinceProof($row), static::saidAgainst($row) => AddressVerdict::Risky,
+                in_array(static::answer($row), static::GOOD, true) => AddressVerdict::Likely,
+                $state === AddressState::Warn->value, $state === AddressState::Fail->value => AddressVerdict::Risky,
                 ($row->real_person_at ?? null) !== null => AddressVerdict::Likely,
                 default => AddressVerdict::Unknown,
             };
@@ -111,7 +141,7 @@ class Verdicts
      * Whether a failure about the mailbox came since the last proof, or with
      * none: failedSince() for a row in hand.
      *
-     * @param  object  $row  holding ADDRESS_COLUMNS
+     * @param  object  $row  holding addressColumns()
      */
     public static function failedSinceProof(object $row): bool
     {
@@ -124,6 +154,41 @@ class Verdicts
         $proven = static::date($row->proven_at ?? null);
 
         return $proven === null || $failed >= $proven;
+    }
+
+    /**
+     * What a validation service said of the address the row holds, or null:
+     * never asked, asked about the address it held before, or mail proved
+     * it since.
+     *
+     * @param  object  $row  holding addressColumns()
+     */
+    public static function answer(object $row): ?string
+    {
+        $answer = $row->validation ?? null;
+        $about = $row->validation_checksum ?? null;
+        $checksum = $row->address_checksum ?? null;
+
+        if ($answer === null || $about === null || $checksum === null || (int) $about !== (int) $checksum) {
+            return null;
+        }
+
+        $proven = static::date($row->proven_at ?? null);
+
+        return $proven === null || $proven <= (string) static::date($row->validated_at ?? null)
+            ? ($answer instanceof AddressValidation ? $answer->value : (string) $answer)
+            : null;
+    }
+
+    /**
+     * Whether a validation service said no mail reaches the address, or
+     * that none should be sent.
+     *
+     * @param  object  $row  holding addressColumns()
+     */
+    public static function saidAgainst(object $row): bool
+    {
+        return in_array(static::answer($row), static::BAD, true);
     }
 
     /**
@@ -203,18 +268,22 @@ class Verdicts
 
     /**
      * Why, as short keys: the address checks' own, a failure about the
-     * mailbox since the last proof, then the domain's. Empty when nothing is
-     * against the address.
+     * mailbox since the last proof, a validation service's word, then the
+     * domain's. Empty when nothing is against the address.
      *
      * @param  list<string>  $address  the subscriber's address_reasons
      * @param  ?object  $domain  holding DOMAIN_COLUMNS
-     * @param  ?object  $row  holding ADDRESS_COLUMNS
+     * @param  ?object  $row  holding addressColumns()
      * @return list<string>
      */
     public static function reasons(array $address, ?object $domain, ?object $row = null): array
     {
         if ($row !== null && static::failedSinceProof($row)) {
             $address = [...$address, 'failed'];
+        }
+
+        if ($row !== null && static::saidAgainst($row)) {
+            $address = [...$address, 'validation'];
         }
 
         if ($domain === null) {
@@ -385,24 +454,35 @@ class Verdicts
         $risky = $has(AddressVerdict::Risky);
         $likely = $has(AddressVerdict::Likely);
         $unknown = $has(AddressVerdict::Unknown);
+        // Whether the app can hold a validation's answers yet.
+        $asks = Stubs::ran('1.2', $query->getModel()->getConnection());
+        $real = $query->qualifyColumn('real_person_at');
 
         $against = fn (Builder $query): Builder => $query
-            ->whereIn($state, [AddressState::Warn, AddressState::Fail])
+            ->where(fn (Builder $query): Builder => $query
+                ->whereIn($state, [AddressState::Warn, AddressState::Fail])
+                ->when($asks, fn (Builder $query): Builder => $query->where(fn (Builder $query): Builder => static::notAnswered($query, static::GOOD))))
             ->orWhere(fn (Builder $query): Builder => static::failedSince($query))
+            ->when($asks, fn (Builder $query): Builder => $query->orWhere(fn (Builder $query): Builder => static::answered($query, static::BAD)))
             ->orWhereExists(static::onDomain(static::DOUBTFUL, marked: true));
 
-        // Nothing against it: its state passed, or no check said anything.
-        // A state is compared with its absence said apart, since NULL is
-        // neither equal nor unequal to anything.
-        $clear = function (Builder $query) use ($state, $likely, $unknown): Builder {
-            $query->where(fn (Builder $query): Builder => $query->whereNull($state)->orWhere($state, AddressState::Pass))
-                ->where(fn (Builder $query): Builder => static::notFailedSince($query));
+        // Nothing against it: its state passed, no check said anything, or a
+        // validation found the mailbox whatever its spelling. A state is
+        // compared with its absence said apart, since NULL is neither equal
+        // nor unequal to anything.
+        $clear = function (Builder $query) use ($state, $real, $asks, $likely, $unknown): Builder {
+            $query->where(fn (Builder $query): Builder => $query->whereNull($state)->orWhere($state, AddressState::Pass)
+                ->when($asks, fn (Builder $query): Builder => $query->orWhere(fn (Builder $query): Builder => static::answered($query, static::GOOD))))
+                ->where(fn (Builder $query): Builder => static::notFailedSince($query))
+                ->when($asks, fn (Builder $query): Builder => $query->where(fn (Builder $query): Builder => static::notAnswered($query, static::BAD)));
             Subqueries::none($query, static::onDomain([...static::DEAD, ...static::DOUBTFUL], marked: true));
 
             return match (true) {
                 $likely && $unknown => $query,
-                $likely => $query->whereNotNull($query->qualifyColumn('real_person_at')),
-                default => $query->whereNull($query->qualifyColumn('real_person_at')),
+                $likely => $query->where(fn (Builder $query): Builder => $query->whereNotNull($real)
+                    ->when($asks, fn (Builder $query): Builder => $query->orWhere(fn (Builder $query): Builder => static::answered($query, static::GOOD)))),
+                default => $query->whereNull($real)
+                    ->when($asks, fn (Builder $query): Builder => $query->where(fn (Builder $query): Builder => static::notAnswered($query, static::GOOD))),
             };
         };
 
@@ -460,6 +540,89 @@ class Verdicts
             $query->where(fn (Builder $query): Builder => static::notFailingByItself($query)->orWhereNull($checked)),
             static::onDomain(static::DEAD)->whereNotNull($checked),
         );
+    }
+
+    /**
+     * Keeps the subscribers a validation service may be asked about: unknown
+     * or risky, never asked about the address they have now, and only where
+     * an answer can move the verdict. So never someone risky through their
+     * domain, or whose mailbox failed since mail last reached it, and nobody
+     * whose domain no lookup has read yet, which costs nothing and may
+     * settle it.
+     *
+     * @template TBuilder of Builder<Subscriber>
+     *
+     * @param  TBuilder  $query
+     * @return TBuilder
+     */
+    public static function whereAskable(Builder $query): Builder
+    {
+        if (! Stubs::ran('1.2', $query->getModel()->getConnection())) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        $checksum = $query->qualifyColumn('address_checksum');
+        $about = $query->qualifyColumn('validation_checksum');
+
+        return $query
+            ->whereNotNull($query->qualifyColumn('address_checked_at'))
+            ->whereNotNull($checksum)
+            ->where(fn (Builder $query): Builder => $query->whereNull($about)->orWhereColumn($about, '!=', $checksum))
+            ->where(fn (Builder $query): Builder => static::notFailingByItself($query))
+            ->where(fn (Builder $query): Builder => static::notProven($query))
+            ->where(fn (Builder $query): Builder => static::notFailedSince($query))
+            ->where(fn (Builder $query): Builder => $query
+                ->whereIn($query->qualifyColumn('address_state'), [AddressState::Warn, AddressState::Fail])
+                ->orWhereNull($query->qualifyColumn('real_person_at')))
+            ->whereExists(Domain::query()
+                ->selectRaw('1')
+                ->whereColumn('campaign_domains.domain', 'campaign_subscribers.domain')
+                ->whereNotNull('campaign_domains.checked_at')
+                ->whereNotIn('campaign_domains.state', [...static::DEAD, ...static::DOUBTFUL])
+                ->where('campaign_domains.private_mx', false)
+                ->whereNull('campaign_domains.throwaway')
+                ->where('campaign_domains.parked', false));
+    }
+
+    /**
+     * A validation service gave one of these answers about the address, and
+     * no mail has proven it since: answer() for a query.
+     *
+     * @param  Builder<Subscriber>  $query
+     * @param  list<string>  $answers
+     * @return Builder<Subscriber>
+     */
+    protected static function answered(Builder $query, array $answers): Builder
+    {
+        $proven = $query->qualifyColumn('proven_at');
+
+        return $query->whereIn($query->qualifyColumn('validation'), $answers)
+            ->whereColumn($query->qualifyColumn('validation_checksum'), $query->qualifyColumn('address_checksum'))
+            ->where(fn (Builder $query): Builder => $query->whereNull($proven)->orWhereColumn($proven, '<=', $query->qualifyColumn('validated_at')));
+    }
+
+    /**
+     * Anything but answered(), each column that may be NULL said apart.
+     *
+     * @param  Builder<Subscriber>  $query
+     * @param  list<string>  $answers
+     * @return Builder<Subscriber>
+     */
+    protected static function notAnswered(Builder $query, array $answers): Builder
+    {
+        $answer = $query->qualifyColumn('validation');
+        $about = $query->qualifyColumn('validation_checksum');
+        $checksum = $query->qualifyColumn('address_checksum');
+        $proven = $query->qualifyColumn('proven_at');
+        $validated = $query->qualifyColumn('validated_at');
+
+        return $query->whereNull($answer)
+            ->orWhereNotIn($answer, $answers)
+            ->orWhereNull($about)
+            ->orWhereNull($checksum)
+            ->orWhereColumn($about, '!=', $checksum)
+            ->orWhere(fn (Builder $query): Builder => $query->whereNotNull($proven)
+                ->where(fn (Builder $query): Builder => $query->whereNull($validated)->orWhereColumn($proven, '>', $validated)));
     }
 
     /**

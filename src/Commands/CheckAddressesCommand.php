@@ -30,9 +30,10 @@ use Throwable;
  * The schedule runs it daily with --force and --scheduled, which does
  * nothing until a person has run it for everyone: what it writes will leave
  * people out of campaigns, so someone reads a dry run first. It also runs
- * it every few minutes with --requested, for a check a person approved
- * through the MCP server; the daily run starts one too, so an app that
- * schedules only that still gets to it.
+ * it every few minutes with --requested, which reads the addresses that
+ * came in since, once that first run was made, and starts a check a person
+ * approved through the MCP server; the daily run starts one too, so an app
+ * that schedules only that still gets to it.
  */
 class CheckAddressesCommand extends Command
 {
@@ -40,7 +41,7 @@ class CheckAddressesCommand extends Command
         {--list= : Check only the subscribers on the list with this key}
         {--id= : Check only the subscriber with this id}
         {--scheduled : Run as the daily schedule does: do nothing until someone has run it for everyone with --force}
-        {--requested : Run the check asked for through the MCP server, when one waits; it writes what it finds}
+        {--requested : Read the addresses no check has read yet, looking nothing up, and run the check asked for through the MCP server, when one waits; it writes what it finds}
         {--force : Write what is found; without it nothing is written}';
 
     protected $description = 'Check which subscribers\' addresses can exist and whose domains take mail';
@@ -68,7 +69,7 @@ class CheckAddressesCommand extends Command
         }
 
         if ($requested) {
-            return $this->checkRequested() ?? $this->nothingWaits();
+            return max($this->readNew(), $this->checkRequested() ?? $this->nothingWaits());
         }
 
         if ($scheduled) {
@@ -134,6 +135,33 @@ class CheckAddressesCommand extends Command
 
             return self::FAILURE;
         }
+    }
+
+    /**
+     * Reads the addresses that came in since the last check, once someone
+     * has run it for everyone. What stops it is reported and leaves a check
+     * that was asked for to run.
+     */
+    protected function readNew(): int
+    {
+        if (! AddressRun::startedByHand()) {
+            return self::SUCCESS;
+        }
+
+        try {
+            $read = DatabaseErrors::scrubbed('reading new addresses', fn (): int => app(CheckAddressesAction::class)->unread());
+        } catch (CampaignsException|DeadlockException $exception) {
+            report($exception);
+            $this->error($exception->getMessage());
+
+            return self::FAILURE;
+        }
+
+        if ($read > 0) {
+            $this->line("Read {$read} new addresses.");
+        }
+
+        return self::SUCCESS;
     }
 
     protected function nothingWaits(): int

@@ -97,19 +97,16 @@ it('reads each result, with its reasons as keys that can hold no address', funct
     ['unknown', AddressValidation::Unknown],
 ]);
 
-it('says which failure may be asked again, and never quotes the address', function (int $status, ValidationFailure $failure, array $headers = [], ?int $retryAfter = null): void {
+it('says which failure may be asked again, and never quotes the address', function (int $status, ValidationFailure $failure, array $headers = []): void {
     Http::fake(fn () => Http::response(['message' => 'no jane@company.io here'], $status, $headers));
 
     $failed = validationFailure();
 
     expect($failed->failure)->toBe($failure)
-        ->and($failed->retryAfter)->toBe($retryAfter)
         ->and($failed->getMessage())->toContain((string) $status)->not->toContain('jane')
         ->and($failed->getPrevious())->toBeNull();
 })->with([
     'too many at once' => [429, ValidationFailure::Later],
-    'too many at once, told for how long' => [429, ValidationFailure::Later, ['Retry-After' => '120'], 120],
-    'an unreadable wait' => [429, ValidationFailure::Later, ['Retry-After' => 'Wed, 21 Oct 2026 07:28:00 GMT'], null],
     'no server to ask' => [503, ValidationFailure::Later],
     'a wrong key' => [401, ValidationFailure::Refused],
     'no plan for it' => [402, ValidationFailure::Refused],
@@ -132,7 +129,6 @@ it('counts an answer it can\'t read, and a connection that failed, as unclear', 
     'not JSON' => ['<html>jane@company.io</html>'],
     'no result' => [['address' => 'jane@company.io']],
     'a result it doesn\'t know' => [['result' => 'splendid', 'address' => 'jane@company.io']],
-    'the package\'s own word' => [['result' => 'waiting']],
     'a lost connection' => [null],
 ]);
 
@@ -183,6 +179,14 @@ it('asks nobody in an app\'s own tests, whatever its environment holds', functio
         ->and(config('campaigns.drivers.mailgun.api_key'))->toBeNull();
 });
 
-it('refuses "waiting" as a service\'s answer', function (): void {
-    expect(fn () => new ValidationAnswer(AddressValidation::Waiting))->toThrow(InvalidArgumentException::class);
-});
+it('may ask again after a connection that was never made', function (string $message, ValidationFailure $failure): void {
+    Http::fake(fn () => Http::failedConnection($message));
+
+    expect(validationFailure()->failure)->toBe($failure);
+})->with([
+    'no such host' => ['cURL error 6: Could not resolve host: api.mailgun.net', ValidationFailure::Later],
+    'nothing listens' => ['cURL error 7: Failed to connect', ValidationFailure::Later],
+    'no secure connection' => ['cURL error 35: TLS connect error', ValidationFailure::Later],
+    'a timeout' => ['cURL error 28: Operation timed out after 30001 milliseconds', ValidationFailure::Unclear],
+    'cut off half way' => ['cURL error 56: Recv failure', ValidationFailure::Unclear],
+]);

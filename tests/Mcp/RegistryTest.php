@@ -24,6 +24,7 @@ use Mozex\Campaigns\Mcp\Tools\StartCampaignTool;
 use Mozex\Campaigns\Mcp\Tools\UnblockContactTool;
 use Mozex\Campaigns\Mcp\Tools\UndoBlockBatchTool;
 use Mozex\Campaigns\Mcp\Tools\UpdateSettingsTool;
+use Mozex\Campaigns\Mcp\Tools\ValidateAddressesTool;
 
 it('lists every tool the package has on its server', function (): void {
     $listed = (fn (): array => $this->tools)->call(app(CampaignsServer::class, ['transport' => new FakeTransporter]));
@@ -162,6 +163,7 @@ it('asks the person before exactly the risky calls', function (): void {
         UnblockContactTool::class,
         UndoBlockBatchTool::class,
         UpdateSettingsTool::class,
+        ValidateAddressesTool::class,
     ])
         ->and(app(ArchiveListTool::class)->toArray()['_meta'] ?? null)->toBe([CampaignsTool::APPROVAL_META => true]);
 });

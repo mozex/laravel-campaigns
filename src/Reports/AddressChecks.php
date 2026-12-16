@@ -9,10 +9,12 @@ use Mozex\Campaigns\Actions\ReadDeliveriesAction;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Contracts\Drivers\ReadsDeliveries;
 use Mozex\Campaigns\Enums\AddressRunStatus;
+use Mozex\Campaigns\Enums\ValidationRunStatus;
 use Mozex\Campaigns\Models\AddressRun;
 use Mozex\Campaigns\Models\DeliveryRead;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\Subscriber;
+use Mozex\Campaigns\Models\ValidationRun;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
 use Mozex\Campaigns\Support\Docs;
 use Mozex\Campaigns\Support\ShownText;
@@ -99,6 +101,40 @@ class AddressChecks
 
         return $last?->canary_failed === true
             ? 'The last address check stopped looking domains up: the server\'s resolver didn\'t find the mail servers of campaigns.addresses.canary, so it can\'t be trusted. php artisan campaigns:check --network shows what it answers.'.Docs::see(Docs::ADDRESSES)
+            : null;
+    }
+
+    /**
+     * What a paid validation would add while none is set, what it still
+     * lacks, or why the last one stopped; null otherwise, and until the
+     * first check has run, which costs nothing and comes before it.
+     */
+    public static function validationNote(): ?string
+    {
+        if (! Stubs::ran('1.2') || ! AddressRun::startedByHand()) {
+            return null;
+        }
+
+        try {
+            $validator = app(DriverManager::class)->validator();
+        } catch (CampaignsException $exception) {
+            return $exception->getMessage();
+        }
+
+        if ($validator === null) {
+            return 'No paid validation of addresses is set (campaigns.addresses.validation.driver). With one, validate_addresses asks a service about the unknown and risky addresses, at a price a person approves each time.'.Docs::see(Docs::EXTRAS);
+        }
+
+        $missing = $validator->missingSetup();
+
+        if ($missing !== null) {
+            return CampaignsException::validationNotSetUp($missing)->getMessage().Docs::see(Docs::EXTRAS);
+        }
+
+        $last = ValidationRun::query()->orderByDesc('id')->first();
+
+        return $last?->status() === ValidationRunStatus::Stopped
+            ? CampaignsException::validationStopped((string) ShownText::of($last->error, static::ERROR_LENGTH))->getMessage()
             : null;
     }
 

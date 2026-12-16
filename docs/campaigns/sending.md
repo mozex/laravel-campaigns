@@ -9,7 +9,7 @@ A campaign never goes out in one burst. A pump hands its emails to your queue a 
 
 `start_campaign` takes the recipient count the person approved. It claims the draft and queues a job that freezes the campaign in one transaction: the email (with its UTM tags) and one message row per recipient, in send order. If the count it finds differs from the one approved (someone unsubscribed in between), it rolls back and returns the campaign to a draft with `start_error` saying why, so nothing goes out on a number nobody agreed to.
 
-The freeze has 300 seconds. It writes roughly 3,000 recipients a second on MySQL and somewhat fewer on PostgreSQL, so an audience of about 750,000 or more may not fit: split it across campaigns by list or by a filter.
+The freeze has 300 seconds. It writes roughly 3,000 recipients a second on MySQL and somewhat fewer on PostgreSQL, so an audience of about 700,000 or more may not fit: split it across campaigns by list or by a filter.
 
 A campaign given a time (`at`, with its UTC offset, at most a year ahead) is frozen at once and waits as `scheduled`; the pump starts it when its time comes. A time up to 15 minutes in the past starts it now; one further back is refused, since a mistyped year would otherwise send at once.
 

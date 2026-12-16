@@ -94,6 +94,8 @@ CAMPAIGNS_MAILGUN_API_KEY=your-api-key
 
 Where your plan offers [key roles](https://documentation.mailgun.com/docs/mailgun/user-manual/api-key-mgmt/rbac-mgmt), Support is the narrowest one that reads logs, metrics and suppressions (Analyst can't read suppressions); a plan without roles gives only full keys. The key reads through `CAMPAIGNS_MAILGUN_ENDPOINT`, else the campaigns mailer's `endpoint`, else Mailgun's US host. Set `CAMPAIGNS_MAILGUN_LOG_DAYS` to how many days your plan keeps logs: 5 by default, as Foundation keeps; Free and Basic keep 1 and Scale 30 ([Mailgun's plans](https://www.mailgun.com/pricing/)). Nothing older is looked for.
 
+[Paid address validation](./optional-extras.md#paid-address-validation), which is off until you turn it on, uses this key too unless you give it one of its own.
+
 Without the key, nothing fails: the driver reads no logs, suppression lists, counts or usage. Events a webhook missed aren't replayed, a send that ended unclear stays `unknown` (never sent again), an email a killed worker left `sending` becomes `unknown` after 15 minutes so its campaign can complete, `campaigns:import-provider-suppressions` and `unblock_contact`'s check say they need the key, and `get_overview` has one note naming it and what it would add. Set it later and the next `campaigns:reconcile` looks up the unclear sends its logs still reach.
 
 ## Your plan's monthly volume

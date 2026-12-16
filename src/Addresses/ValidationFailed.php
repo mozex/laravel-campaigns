@@ -14,10 +14,7 @@ use Mozex\Campaigns\Enums\ValidationFailure;
  */
 class ValidationFailed extends CampaignsException
 {
-    /**
-     * @param  ?int  $retryAfter  the seconds the service asked to be left alone, for one that is busy
-     */
-    public function __construct(public readonly ValidationFailure $failure, string $message, public readonly ?int $retryAfter = null)
+    public function __construct(public readonly ValidationFailure $failure, string $message)
     {
         parent::__construct($message);
     }

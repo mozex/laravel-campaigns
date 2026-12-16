@@ -17,7 +17,7 @@ php artisan campaigns:check-addresses          # a dry run: looks everything up,
 php artisan campaigns:check-addresses --force  # the same, kept
 ```
 
-The dry run prints how many people each verdict would hold before and after, and for each default list how many it would call undeliverable and how many share a [Gmail inbox](#one-gmail-inbox-one-email). Those are the people your next campaign leaves out, so read the numbers before you run it with `--force`. From then on the schedule checks new and changed addresses every day, along with the domains due another look. [Commands](../reference/commands.md#checking-addresses) has the options and the time limits.
+The dry run prints how many people each verdict would hold before and after, and for each default list how many it would call undeliverable and how many share a [Gmail inbox](#one-gmail-inbox-one-email). Those are the people your next campaign leaves out, so read the numbers before you run it with `--force`. From then on a new or changed address is read within 5 minutes, and the daily run looks up its domain along with the others due a look. [Commands](../reference/commands.md#checking-addresses) has the options and the time limits.
 
 ## Verdicts
 
@@ -26,7 +26,7 @@ Each address has a verdict, worked out from what the checks found whenever somet
 | Verdict | What it means |
 |---|---|
 | `proven` | mail reached it lately: a delivery of a campaign or of your app's own mail, a person's open or click, a confirmed double opt-in, your app's own proof, or an imported delivery, open or click |
-| `likely` | your app knows a real person is behind it |
+| `likely` | your app knows a real person is behind it, or a [paid validation](#paid-validation) found the mailbox |
 | `unknown` | checked, with nothing for or against it |
 | `risky` | something about the address or its domain often goes with bounces, though most such people are real |
 | `undeliverable` | no mail can reach it: no mailbox can have the address, or its domain takes no mail |
@@ -90,6 +90,7 @@ The person's own new consent lifts the opt-out from every address of the inbox, 
 | `gibberish` | risky | a name that looks typed at random |
 | `role`, `test_name` | risky | `info@`, `sales@` and the like, or `test@` |
 | `failed` | risky | a bounce or a full mailbox since mail last reached it |
+| `validation` | risky | a [paid validation](#paid-validation) said no mail reaches it, or that none should be sent |
 
 A dead domain comes with why as well: `no_records` (no mail server and no address), `nxdomain` (no such domain), `null_mx` (it says itself that it takes no mail), `mx_nowhere` or `mx_loopback` (its mail servers lead nowhere).
 
@@ -126,6 +127,47 @@ A suggestion stays a suggestion. Nothing in the package changes an address becau
 
 An agent can ask for a check with `check_addresses`, after you approve, for a list that just came in or for a campaign's audience. Your app's scheduler starts it within 5 minutes, and `get_list_health` shows in `last_request` when it ends. It never takes the place of your own first run: an agent's request looks nothing up before you approve, so only the command's dry run shows how many people sit on domains that take no mail.
 
+## Refusing bad addresses at sign-up
+
+A typo is easiest to fix while the person is still looking at the form. `Mozex\Campaigns\Rules\Deliverable` is a validation rule for the email field, beside Laravel's own:
+
+```php
+use Mozex\Campaigns\Rules\Deliverable;
+
+$request->validate(['email' => ['required', 'string', 'max:254', 'email:filter_unicode', new Deliverable]]);
+```
+
+Turning a real person away costs you more than one bad address, so it refuses only what's reliable:
+
+- an address no mailbox can have, by the same rules as the checks, your own included (`jo@gmail.com`: Gmail gives out no name that short), unless mail has reached it before;
+- a domain kept for tests and examples;
+- a throwaway domain on the package's list or in your `deny_domains`, unless your `allow_domains` has it;
+- a domain that takes no mail and is one letter from a big provider's. The person reads "Did you mean jane@gmail.com?".
+
+Warnings (`risky`) never refuse anyone. Whether a domain takes mail comes from what the last address check found. With [the HTTPS resolver](../getting-started/optional-extras.md#faster-domain-lookups), a misspelled domain no check has seen is looked up on the spot, within one second in all; with the server's own resolver, which has no time limit, it isn't looked up and the address passes. The address also passes when the lookup can't tell in time, or when anything breaks.
+
+The messages are in the package's translations (`validation.php`, in English), which you can publish and translate. The rule can't tell whether a mailbox exists. Only an email can, so a [double opt-in](./subscriptions.md#double-opt-in) list is still the one real check.
+
+## Paid validation
+
+Some services know more about an address than DNS does, because they see its mail or ask its provider. Mailgun sells such a check at about $1.20 for 100 addresses ([its prices](https://www.mailgun.com/pricing/)). It's [off until you set it up](../getting-started/optional-extras.md#paid-address-validation), and it sends the addresses it asks about to that service.
+
+An agent asks for it with `validate_addresses`, for a campaign, lists, an audience or everyone. The dry run says how many addresses it would ask about and what that costs; the run needs your approval and takes the count back, refused when it has changed. Only the `unknown` and the `risky` are asked about, and only where an answer could change the verdict. Someone whose domain is the problem, or who bounced since mail last reached them, isn't worth the money, and neither is someone [the free check](#the-first-run) hasn't read yet. No address is asked about twice: the answer stays with the subscriber until their address changes.
+
+The schedule does the asking, one address at a time, every minute while a run is open, and it waits while a campaign is starting. People who opt out, are blocked or change their address meanwhile are passed over. What an answer does:
+
+| Answer | The address becomes |
+|---|---|
+| `deliverable` | `likely`, whatever its spelling |
+| `undeliverable`, `do_not_send` | `risky`, with the reason `validation` |
+| `catch_all`, `unknown`, `no_answer` | nothing changes |
+
+A paid answer never leaves anyone out of a campaign by itself: it's another company's word, and mail that arrives or bounces afterwards outweighs it. Expect `catch_all` or `unknown` for most Yahoo addresses, since Yahoo's servers take mail for every name.
+
+When the service refuses your key or plan, or ten questions in a row bring no answer, the run stops, your error tracker hears of it and `get_overview` says why. Whoever it hadn't reached takes a new approval. `validate_addresses` with `cancel` and a run's id stops one by hand; what it already asked is paid for.
+
+Your own code does the same through `ValidateAddressesAction` (`preview()`, `execute()`, `cancel()`), and another service joins as [a class of yours](../reference/configuration.md#a-validation-service-of-your-own).
+
 ## Blocking by filter
 
 Campaigns skip the undeliverable by themselves. To stop other people too, say the risky addresses a wave of fake sign-ups left on one list, an agent filters by verdict and blocks them with `block_by_filter`, once you approve:
@@ -144,7 +186,7 @@ Your own code does the same through `BlockByFilterAction` and `UndoBlockBatchAct
 
 ## Seeing one person's facts
 
-The facts sit on the subscriber (`address_state`, `address_reasons`, `domain`, `inbox`, and the evidence: `proven_at`, `proven_by`, `failed_at`, `failure_status`, `real_person_at`) and on `Mozex\Campaigns\Models\Domain`, one row per domain. They are about the address, so a new address starts without them. `get_subscriber` shows them to agents, with the address's own `bounce_chance`. `Mozex\Campaigns\Addresses\Verdicts` turns them into a verdict, for subscribers in hand or for a query:
+The facts sit on the subscriber (`address_state`, `address_reasons`, `domain`, `inbox`, and the evidence: `proven_at`, `proven_by`, `failed_at`, `failure_status`, `real_person_at`, and a paid validation's `validation`, `validation_reasons` and `validated_at`) and on `Mozex\Campaigns\Models\Domain`, one row per domain. They are about the address, so a new address starts without them. `get_subscriber` shows them to agents, with the address's own `bounce_chance`. `Mozex\Campaigns\Addresses\Verdicts` turns them into a verdict, for subscribers in hand or for a query:
 
 ```php
 use Mozex\Campaigns\Addresses\Verdicts;

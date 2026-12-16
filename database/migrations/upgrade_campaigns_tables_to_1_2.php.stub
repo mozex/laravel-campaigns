@@ -31,6 +31,43 @@ return new class extends Migration
             $table->jsonb('risk_groups')->nullable();
         });
 
+        Schema::table('campaign_subscribers', function (Blueprint $table): void {
+            // What a paid validation service said about the address
+            // (validate_addresses), with its reasons, and the checksum of the
+            // address it was asked about: an answer counts only while that
+            // is address_checksum.
+            $table->string('validation', 16)->nullable();
+            $table->jsonb('validation_reasons')->nullable();
+            $table->unsignedInteger('validation_checksum')->nullable();
+            $table->timestamp('validated_at')->nullable();
+        });
+
+        // Each approval to ask that service, which costs money: who gave it,
+        // for how many people at what cost, and how far it got. Whom it is
+        // about is kept as list ids and a stored audience until it ends,
+        // never an address.
+        Schema::create('campaign_validation_runs', function (Blueprint $table): void {
+            $table->id();
+            $table->string('by', 125)->nullable();
+            $table->jsonb('audience')->nullable();
+            // The people approved, whom it never asks about more than, and
+            // the highest subscriber id then, past which it asks about nobody.
+            $table->unsignedInteger('people');
+            $table->decimal('cost', 10, 2)->nullable();
+            $table->unsignedBigInteger('max_id');
+            // How far it has read, by subscriber id, and how many it asked
+            // about.
+            $table->unsignedBigInteger('last_id')->default(0);
+            $table->unsignedInteger('asked')->default(0);
+            // Questions in a row that brought no answer.
+            $table->unsignedSmallInteger('failures')->default(0);
+            $table->timestamp('finished_at')->nullable();
+            $table->timestamp('cancelled_at')->nullable();
+            // Why it ended early, in the package's words.
+            $table->string('error', 500)->nullable();
+            $table->timestamps();
+        });
+
         // A later change of 1.2 goes above this block: the package reads
         // order_settings, the last column, to know the whole migration ran.
         Schema::table('campaigns', function (Blueprint $table): void {

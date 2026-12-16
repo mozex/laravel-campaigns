@@ -21,6 +21,7 @@ use Mozex\Campaigns\Enums\MessageStatus;
 use Mozex\Campaigns\Enums\SendOrder;
 use Mozex\Campaigns\Enums\SubscriptionStatus;
 use Mozex\Campaigns\Enums\SunsetReason;
+use Mozex\Campaigns\Enums\ValidationRunStatus;
 use Mozex\Campaigns\Models\AddressRun;
 use Mozex\Campaigns\Reports\AssetSummary;
 use Mozex\Campaigns\Reports\CampaignSummary;
@@ -192,6 +193,24 @@ class Schemas
             'newly_undeliverable' => $schema->integer()->required()->description('People not opted out, blocked or sunset it made undeliverable, so far while it runs: a domain that takes no mail counts everyone on it, not only those the check was about.'),
             'domains_left' => $schema->integer()->required()->description('Domains it had no time to look up, which the next check takes first.'),
             'canary_failed' => $schema->boolean()->required()->description('True when the server\'s resolver couldn\'t be trusted, so no further domain was judged.'),
+            'error' => $schema->string()->nullable()->required(),
+        ]);
+    }
+
+    /**
+     * A paid validation a person approved (ValidationRunSummary::of()).
+     */
+    public static function validationRun(JsonSchema $schema): Type
+    {
+        return $schema->object([
+            'id' => $schema->integer()->required()->description('What cancel takes.'),
+            'status' => $schema->string()->enum(array_column(ValidationRunStatus::cases(), 'value'))->required()->description('asking: the app\'s scheduler asks, one address at a time; finished; stopped: the service refused or stopped answering, error says why, and whoever it didn\'t ask about takes a new run; cancelled.'),
+            'people' => $schema->integer()->required()->description('The people approved.'),
+            'asked' => $schema->integer()->required()->description('How many of them it has asked about. Fewer than people once it finished means some opted out, were blocked or were proven meanwhile.'),
+            'cost' => $schema->number()->nullable()->required()->description('The estimate approved for all of them.'),
+            'by' => $schema->string()->nullable()->required()->description('Who approved it.'),
+            'created_at' => $schema->string()->required(),
+            'updated_at' => $schema->string()->required()->description('While it asks, when it last did.'),
             'error' => $schema->string()->nullable()->required(),
         ]);
     }

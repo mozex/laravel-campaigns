@@ -7,9 +7,11 @@ namespace Mozex\Campaigns\Addresses;
 use Illuminate\Database\Eloquent\Builder;
 use Mozex\Campaigns\Audiences\AudienceDefinition;
 use Mozex\Campaigns\Audiences\CampaignAudience;
+use Mozex\Campaigns\Audiences\SubscriberFilters;
 use Mozex\Campaigns\CampaignsException;
 use Mozex\Campaigns\Models\AddressRun;
 use Mozex\Campaigns\Models\CampaignList;
+use Mozex\Campaigns\Models\SavedAudience;
 use Mozex\Campaigns\Models\Subscriber;
 
 /**
@@ -83,6 +85,49 @@ readonly class AddressScope
     public static function fromArray(array $stored): self
     {
         return static::audience($stored['lists'], $stored['audience']);
+    }
+
+    /**
+     * The scope with a saved audience's filters copied in, for what is
+     * approved now and done later (a block by filter, a paid validation), so
+     * editing that audience changes nothing there. Of one subscriber, an
+     * audience of one.
+     *
+     * @return array{lists: list<int>, audience: ?array<string, mixed>, saved_filters: ?array<string, mixed>}
+     *
+     * @throws CampaignsException for a saved audience that no longer exists
+     */
+    public function copy(): array
+    {
+        ['lists' => $lists, 'audience' => $audience] = $this->toArray();
+        $saved = null;
+
+        if (isset($audience['saved_audience'])) {
+            $saved = SavedAudience::query()->where('key', $audience['saved_audience'])->value('filters')
+                ?? throw CampaignsException::invalidAudience('saved_audience', "no saved audience has the key \"{$audience['saved_audience']}\" any more");
+            unset($audience['saved_audience']);
+        }
+
+        return ['lists' => $lists, 'audience' => $audience ?: null, 'saved_filters' => $saved];
+    }
+
+    /**
+     * Everyone a copy is about, as query() gives them.
+     *
+     * @param  array{lists: list<int>, audience: ?array<string, mixed>, saved_filters?: ?array<string, mixed>}  $copy
+     * @return Builder<Subscriber>
+     *
+     * @throws CampaignsException for a part of the audience that no longer exists
+     */
+    public static function copied(array $copy): Builder
+    {
+        $query = static::audience($copy['lists'], $copy['audience'])->query();
+
+        if (! empty($copy['saved_filters'])) {
+            SubscriberFilters::fromArray($copy['saved_filters'])->apply($query);
+        }
+
+        return $query;
     }
 
     /**
