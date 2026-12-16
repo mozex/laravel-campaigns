@@ -14,7 +14,7 @@ Listen to these to hook campaigns into the rest of your app: a Slack message whe
 | `QueueStalledEvent` | each minute the oldest job on the campaigns queue has waited longer than `campaigns.alerts.queue_minutes` (15), whether sending is on or off; only Redis and database connections can tell | `connection`, `queue`, `oldestJobAt` |
 | `CampaignFirstComplaintEvent` | a campaign's first spam report, while it keeps sending | `campaign` |
 | `SubscriberUnsubscribedEvent` | a person is opted out of everything, or leaves the sign-up box unticked | `subscriber`, `context` |
-| `SubscriberBlockedEvent` | an address is blocked | `subscriber`, `reason`, `context` |
+| `SubscriberBlockedEvent` | an address is blocked, and again when a bounce or spam report replaces a [block by filter](../lists-and-subscribers/address-checks.md#blocking-by-filter) on it, so an address can fire it twice | `subscriber`, `reason`, `context` |
 | `AddressesUndeliverableEvent` | an [address check](../lists-and-subscribers/address-checks.md#who-campaigns-leave-out) ended, or stopped with an error, having made more than 100 people undeliverable and more than 1% of those not opted out, blocked or sunset | `run` (the `AddressRun`), `people`, `reasons` (each with how many), `among` |
 | `SettingsChangedEvent` | the [settings or the house rules](../agents/mcp-server.md#settings-and-house-rules) changed (through `UpdateSettingsAction` or `SetHouseRulesAction`, which the server's tools call) | `changes` (each setting, or `house_rules`, with its `from` and `to` values), `by` (the token or person) |
 

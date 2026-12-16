@@ -318,6 +318,24 @@ describe('running it', function (): void {
             ->and($reader->fresh()?->proven_at?->toIso8601String())->toBe(now()->subHours(10)->toIso8601String());
     });
 
+    it('counts a route\'s forward to a web address apart from addresses it can\'t read', function (): void {
+        $reader = listed('reader@example.org');
+
+        fakeDriver()->deliver('mg.example.com',
+            deliveredTo('https://hooks.example.com/inbound', 12),
+            deliveredTo('http://example.com/mail?to=x', 11),
+            deliveredTo('not an address@', 11),
+            deliveredTo('reader@example.org', 10),
+        );
+
+        $output = readDeliveries(['--force' => true]);
+
+        expect(deliveriesCount($output, 'Forwards to a web address'))->toBe(2)
+            ->and(deliveriesCount($output, 'Addresses that can\'t be read'))->toBe(1)
+            ->and(deliveriesCount($output, 'Deliveries'))->toBe(1)
+            ->and($reader->fresh()?->proven_at?->toIso8601String())->toBe(now()->subHours(10)->toIso8601String());
+    });
+
     it('reads the drivers it can build when another can\'t be built', function (): void {
         Exceptions::fake();
         app(DriverManager::class)->extend('broken', fn (): never => throw new RuntimeException('the creator broke'));

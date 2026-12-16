@@ -45,6 +45,12 @@ class DeliveriesRead
     /** Test-mode mail and the package's own emails, left out. */
     public int $ignored = 0;
 
+    /**
+     * Mail a route forwarded to a web address rather than a mailbox, whose
+     * recipient holds no @.
+     */
+    public int $forwards = 0;
+
     public int $unreadable = 0;
 
     /** @var array<string, true> */

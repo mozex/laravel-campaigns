@@ -162,7 +162,25 @@ The package schedules seven runs itself:
 
 They run as long as your server runs Laravel's scheduler (`php artisan schedule:run` from cron, or `schedule:work`). To schedule them yourself, set `campaigns.schedule` to `false`.
 
-If you watch your schedule with `spatie/laravel-schedule-monitor`, its sync takes these seven in too, and a pump that runs every minute becomes a monitor of its own at a service such as Oh Dear. Schedule them yourself to leave them out; their locks then sit in your app's default cache store:
+If you watch your schedule with `spatie/laravel-schedule-monitor`, its sync takes these seven in too, and a pump that runs every minute becomes a monitor of its own at a service such as Oh Dear. Its default grace of 5 minutes is too short for three of them: the daily address check can run for over an hour, the deliveries read for up to 30 minutes, and `campaigns:check-addresses --requested` skips its runs while a check it started is still going. To keep the package's schedule, adjust those three in `routes/console.php`:
+
+```php
+use Illuminate\Support\Facades\Schedule;
+use Mozex\Campaigns\Actions\CheckAddressesAction;
+
+foreach (Schedule::events() as $event) {
+    $command = (string) $event->command;
+
+    match (true) {
+        str_ends_with($command, 'campaigns:check-addresses --requested') => $event->doNotMonitor(),
+        str_ends_with($command, 'campaigns:check-addresses --force --scheduled') => $event->graceTimeInMinutes(CheckAddressesAction::minutes() + 10),
+        str_ends_with($command, 'campaigns:read-deliveries --force --scheduled') => $event->graceTimeInMinutes(30),
+        default => null,
+    };
+}
+```
+
+A run a later version adds is then watched from the start, and a check an agent asked for that nothing picked up still shows in `check_addresses`' answer. Or schedule all seven yourself to leave them out of the monitor; their locks then sit in your app's default cache store:
 
 ```php
 Schedule::command('campaigns:pump')->everyMinute()->withoutOverlapping(5)->doNotMonitor();

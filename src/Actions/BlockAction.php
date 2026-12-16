@@ -21,15 +21,17 @@ use Mozex\Campaigns\Support\Stubs;
  * SubscriberBlockedEvent fires after the commit, once per block.
  *
  * A block by filter carries its batch, whose undo lifts it. Any other
- * reason given for an address a batch blocked takes its place, without the
- * event, since the address stays blocked: the undo must never lift a
- * bounce or a complaint.
+ * reason given for an address a batch blocked takes its place, so the undo
+ * never lifts a bounce or a complaint, and fires the event again with that
+ * reason: an app that stops its own mail on a spam report must hear of one
+ * from an address a batch already blocked.
  */
 class BlockAction
 {
     /**
      * Returns false when the address was already blocked; its first reason
-     * stands, unless that was a block by filter.
+     * stands, unless that was a block by filter, which the reason given
+     * replaces.
      */
     public function execute(Subscriber $subscriber, BlockReason $reason, ConsentContext $context, ?BlockBatch $batch = null): bool
     {
@@ -64,7 +66,8 @@ class BlockAction
     }
 
     /**
-     * Gives a block by filter the reason given instead, out of its batch.
+     * Gives a block by filter the reason given instead, out of its batch,
+     * telling of it as of a block of its own.
      */
     protected function replaceBulk(Subscriber $subscriber, BlockReason $reason, ConsentContext $context): void
     {
@@ -87,5 +90,7 @@ class BlockAction
         $subscriber->syncOriginalAttributes(['blocked_reason', 'blocked_batch_id']);
 
         ConsentRecord::record($subscriber, ConsentAction::Block, $context, meta: ['reason' => $reason->value, 'replaces' => BlockReason::Bulk->value]);
+
+        AfterCommit::dispatch($subscriber->getConnection(), new SubscriberBlockedEvent(Subscriber::query()->findOrFail($subscriber->id), $reason, $context));
     }
 }

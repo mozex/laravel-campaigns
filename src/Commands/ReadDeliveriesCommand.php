@@ -139,6 +139,7 @@ class ReadDeliveriesCommand extends Command
             ['Bounces that count against an address', $read->bounced],
             ['Other events', $read->other],
             ['Left out: test mode, or campaign and test emails', $read->ignored],
+            ['Forwards to a web address', $read->forwards],
             ['Addresses', count($read->addresses)],
             ['Addresses that can\'t be read', $read->unreadable],
             ['Subscribers among them', count($read->matched)],

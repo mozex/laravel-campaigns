@@ -114,6 +114,24 @@ it('reads a saved audience as it was approved', function (): void {
         ->and($other->refresh()->blocked_at)->toBeNull();
 });
 
+it('tells of a spam report from an address a batch blocked, as of a block of its own', function (): void {
+    $list = CampaignList::factory()->create();
+    $person = subscriberOn([$list], ['locale' => 'xx']);
+    subscriberOn([$list], ['locale' => 'en']);
+    $batch = app(BlockByFilterAction::class)->execute(byFilters(['locales' => ['xx']]), 1, bulkContext());
+    $heard = [];
+    Event::listen(SubscriberBlockedEvent::class, function (SubscriberBlockedEvent $event) use (&$heard): void {
+        $heard[] = [$event->subscriber->id, $event->reason, $event->context->source];
+    });
+
+    expect(app(BlockAction::class)->execute($person, BlockReason::Complaint, new ConsentContext('mailgun')))->toBeFalse()
+        // Blocked already for that reason: nothing replaced, nothing told.
+        ->and(app(BlockAction::class)->execute($person, BlockReason::HardBounce, new ConsentContext('mailgun')))->toBeFalse()
+        ->and($heard)->toBe([[$person->id, BlockReason::Complaint, 'mailgun']])
+        ->and($person->refresh())->blocked_reason->toBe(BlockReason::Complaint)->blocked_batch_id->toBeNull()
+        ->and($batch->refresh()->blocked)->toBe(1);
+});
+
 it('undoes a wrong block as one batch, leaving blocks made since for another reason', function (): void {
     $list = CampaignList::factory()->create();
     $byHand = subscriberOn([$list], ['locale' => 'xx', 'blocked_at' => now()->subDay(), 'blocked_reason' => BlockReason::Manual]);

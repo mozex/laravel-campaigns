@@ -294,6 +294,13 @@ class ReadDeliveriesAction
                 continue;
             }
 
+            // A route's forward to a web address: no mailbox to prove.
+            if (! str_contains($delivery->recipient, '@')) {
+                $read->forwards++;
+
+                continue;
+            }
+
             $address = EmailAddress::normalize($delivery->recipient);
 
             if ($address === null) {
