@@ -2,6 +2,40 @@
 
 All notable changes to `laravel-campaigns` will be documented in this file.
 
+## 1.2.0 - 2026-12-16
+
+### What's Changed
+
+* New campaigns go out in the `verified` order. People your mail has reached lately go first, then those your app knows are real people, and everyone else is spread evenly through the rest of the campaign once its first day is done. The stored setting `send_order.default`, or a draft's own `send_order`, set to `engagement` gives the earlier order, which campaigns made before this version keep. [The send order](https://github.com/mozex/laravel-campaigns/blob/1.2.0/docs/campaigns/sending.md#the-send-order) explains both.
+* `hold_back` (off by default) limits how many expected hard bounces a campaign may carry from addresses nobody has proved. The rest of those people wait for a later campaign: `preview_audience` counts them in `waiting`, and `get_campaign_status` in `waiting_count`.
+* `forecast_campaign` and `preview_audience` answer `fits_budget`, whether the expected bounces stay within `risk_budget` (half of what pauses a campaign). When a campaign may pause, the forecast names a `hold_back` that would fit, if one does.
+* A group of addresses bouncing well above its estimate is held while the rest of the campaign keeps sending. The alert address is told, `CampaignGroupHeldEvent` fires, and `get_campaign_status` lists the group in `held_groups`. The new `release_held` tool sends the group's emails after all, once a person approves. `send_order.hold_groups` (on by default) turns holding off. It applies to campaigns started on this version, through a driver that reads bounces back.
+* The `Mozex\Campaigns\Rules\Deliverable` validation rule refuses a sign-up address no mail can reach: one no mailbox can have, a throwaway or test domain, or a dead domain one letter from a big provider's, answered with "Did you mean jane@gmail.com?". An address passes whenever the rule can't tell.
+* New and changed addresses are read within 5 minutes, with no DNS lookup, once you've run `campaigns:check-addresses --force` for everyone.
+* Mailgun's paid address validation can be asked about `unknown` and `risky` addresses, off until you set `campaigns.addresses.validation.driver`. The new `validate_addresses` tool shows the number of addresses and the cost first, a person approves them, and no address is asked about twice. Another service joins by implementing `Contracts\AddressValidator`. `get_subscriber` shows the answer.
+* A campaign's report counts `held` emails, and its tiers are the ones people were in when the campaign started.
+* `campaigns:read-deliveries` counts forwards to a web address (a Mailgun route) on a row of their own, not as unreadable recipients.
+* A bounce or spam report on an address a block by filter already stopped fires `SubscriberBlockedEvent`, so an app that stops its own mail on a complaint hears of it.
+* A campaign whose start runs out of time says how large its audience was.
+* The installation docs show how to keep the package's schedule under `spatie/laravel-schedule-monitor` without false alarms.
+
+The server has 60 tools. Claude Code asks the person before `release_held` and `validate_addresses`.
+
+### Upgrading
+
+Run `composer update mozex/laravel-campaigns`, then `php artisan campaigns:install` and `php artisan migrate` in the same deploy, while no campaign is `starting`. The migration adds columns to `campaigns`, `campaign_messages` and `campaign_subscribers`, an index on `campaign_messages`, and one table. A campaign that is sending carries on in its own order.
+
+Check these:
+
+- A campaign's `recipient_count` is the emails it sends. With a `hold_back`, the count you approve at the start is everyone, the people held back included.
+- `SubscriberBlockedEvent` can fire twice for one address: for the block by filter, then for the bounce or spam report that replaces it.
+- `MessageStatus` has a new case, `Held`: a `match` on the status without a default arm needs it.
+- If your app schedules the package's commands itself, `campaigns:check-addresses --requested` is also what reads new addresses, and `campaigns:validate-addresses` joins the schedule only when you set a validation service.
+- For subclasses: `FreezeCampaignAction`'s protected `freeze()` and `messages()` and `Forecaster`'s constructor take new parameters, `EnforceStopLossAction` and `PumpCampaignsAction` take `HoldGroupsAction` in their constructors, and `Verdicts::ADDRESS_COLUMNS` is now `Verdicts::addressColumns()`.
+- `config/campaigns.php` has new `send_order`, `addresses.validation` and `addresses.rates.reasons.validation` keys. A published file gets them from the package's own, key by key.
+
+**Full Changelog**: https://github.com/mozex/laravel-campaigns/compare/1.1.1...1.2.0
+
 ## 1.1.1 - 2026-12-15
 
 ### What's Changed
