@@ -19,6 +19,7 @@ use Mozex\Campaigns\Sending\Drivers\DriverManager;
 use Mozex\Campaigns\Support\Docs;
 use Mozex\Campaigns\Support\ShownText;
 use Mozex\Campaigns\Support\Stubs;
+use Throwable;
 
 /**
  * Where the address checks stand: the last run, what waits for the next,
@@ -97,7 +98,13 @@ class AddressChecks
             return 'The daily address check waits for a first run by a person on the server: php artisan campaigns:check-addresses, a dry run, then again with --force once its numbers look right. It finds the addresses no mail can reach.'.Docs::see(Docs::ADDRESSES);
         }
 
-        $last = AddressRun::query()->whereNotNull('finished_at')->orderByDesc('id')->first();
+        // Not the read of new addresses, which asks no resolver: the one row
+        // about some people that nobody asked for.
+        $last = AddressRun::query()
+            ->whereNotNull('finished_at')
+            ->where(fn (Builder $query): Builder => $query->where('by_hand', true)->orWhereNotNull('requested_at')->orWhere('scope', '!=', AddressRun::AUDIENCE))
+            ->orderByDesc('id')
+            ->first();
 
         return $last?->canary_failed === true
             ? 'The last address check stopped looking domains up: the server\'s resolver didn\'t find the mail servers of campaigns.addresses.canary, so it can\'t be trusted. php artisan campaigns:check --network shows what it answers.'.Docs::see(Docs::ADDRESSES)
@@ -117,15 +124,17 @@ class AddressChecks
 
         try {
             $validator = app(DriverManager::class)->validator();
+            $missing = $validator?->missingSetup();
         } catch (CampaignsException $exception) {
             return $exception->getMessage();
+        } catch (Throwable $exception) {
+            // An app's own class: its message may hold its key.
+            return CampaignsException::validatorFailed($exception)->getMessage();
         }
 
         if ($validator === null) {
             return 'No paid validation of addresses is set (campaigns.addresses.validation.driver). With one, validate_addresses asks a service about the unknown and risky addresses, at a price a person approves each time.'.Docs::see(Docs::EXTRAS);
         }
-
-        $missing = $validator->missingSetup();
 
         if ($missing !== null) {
             return CampaignsException::validationNotSetUp($missing)->getMessage().Docs::see(Docs::EXTRAS);

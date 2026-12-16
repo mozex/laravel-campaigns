@@ -16,7 +16,8 @@ use SensitiveParameter;
  * An address is asked about once: whatever comes back is its answer. Throw
  * ValidationFailed instead of answering, and say which kind it is: "later"
  * only when the service took no question, since the address is then asked
- * about again.
+ * about again. Word it without the address or the service's own text, since
+ * it is reported and shown to agents; an address in it is taken out.
  */
 interface AddressValidator
 {

@@ -7,6 +7,7 @@ namespace Mozex\Campaigns\Actions;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Mozex\Campaigns\Addresses\Address;
 use Mozex\Campaigns\Addresses\ValidationAnswer;
 use Mozex\Campaigns\Addresses\ValidationFailed;
 use Mozex\Campaigns\CampaignsException;
@@ -17,6 +18,7 @@ use Mozex\Campaigns\Enums\ValidationFailure;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\ValidationRun;
+use Mozex\Campaigns\Sending\SendFailed;
 use Mozex\Campaigns\Support\DatabaseErrors;
 use PDOException;
 use stdClass;
@@ -34,7 +36,9 @@ use Throwable;
  * approved number: a process killed before the answer was written never asks
  * about them again. Only a service that took no question gives the claim
  * back. Who opted out, was blocked or changed their address since the run
- * was approved is passed over.
+ * was approved is passed over, and so is a row whose address a query
+ * changed, which no check has read yet: its answer would be kept for the
+ * address before it, and lost.
  */
 class AskValidatorAction
 {
@@ -44,11 +48,23 @@ class AskValidatorAction
     protected const CHUNK = 50;
 
     /**
+     * Subscribers they are looked for among at a time: asked over the whole
+     * table, MySQL works out who may be mailed for everyone first, which
+     * takes seconds at each step.
+     */
+    protected const SPAN = 5000;
+
+    /**
      * Questions in a row with no answer that end a run. Each ends the turn,
      * so a service that is down has that many minutes to come back, and one
      * that may have charged is never asked in a loop.
      */
     public const MOST_FAILURES = 10;
+
+    /**
+     * What a failure's own words are cut to.
+     */
+    protected const WHY_LENGTH = 400;
 
     /**
      * Tries at writing an answer that is paid for, past other writers' locks.
@@ -92,7 +108,7 @@ class AskValidatorAction
     protected function work(ValidationRun $run, AddressValidator $validator, float $until): void
     {
         while (true) {
-            $people = $run->asked < $run->people ? $this->next($run) : [];
+            $people = $run->asked < $run->people ? $this->next($run, $until) : [];
 
             if ($people === []) {
                 $run->finish();
@@ -103,6 +119,11 @@ class AskValidatorAction
             }
 
             foreach ($people as $person) {
+                // As many as were approved, however many more came since.
+                if ($run->asked >= $run->people) {
+                    break;
+                }
+
                 if (microtime(true) >= $until || ! $this->askAbout($run, $person, $validator)) {
                     return;
                 }
@@ -111,24 +132,35 @@ class AskValidatorAction
     }
 
     /**
-     * The next people to ask about, or null when they can't be read, which
-     * ends the run: a part of its audience is gone, or the app's own one
-     * breaks, as it would at every turn.
+     * The next people to ask about, none once the run has read everyone, or
+     * null when the turn ends first: its time is up, or they can't be read,
+     * which ends the run, since a part of its audience is gone or the app's
+     * own one breaks, as it would at every turn.
      *
      * @return ?list<stdClass>
      */
-    protected function next(ValidationRun $run): ?array
+    protected function next(ValidationRun $run, float $until): ?array
     {
         try {
-            /** @var list<stdClass> */
-            return ValidationRun::askableIn($run->audience ?? throw CampaignsException::unknownValidationRun())
-                ->where('id', '>', $run->last_id)
-                ->where('id', '<=', $run->max_id)
-                ->orderBy('id')
-                ->limit(static::CHUNK)
-                ->toBase()
-                ->get(['id', 'email', 'address_checksum'])
-                ->all();
+            while ($run->last_id < $run->max_id) {
+                $to = min($run->max_id, (int) (Subscriber::query()->where('id', '>', $run->last_id)->orderBy('id')->offset(static::SPAN - 1)->limit(1)->value('id') ?? $run->max_id));
+                $people = $this->among($run, $to);
+
+                if ($people !== []) {
+                    return $people;
+                }
+
+                // Nobody there, and nobody will be: kept, so no later turn
+                // looks again.
+                ValidationRun::query()->open()->whereKey($run->id)->where('last_id', '<', $to)->update(['last_id' => $to]);
+                $run->last_id = $to;
+
+                if (microtime(true) >= $until) {
+                    return null;
+                }
+            }
+
+            return [];
         } catch (CampaignsException $exception) {
             $this->stop($run, $exception->getMessage());
         } catch (Throwable $exception) {
@@ -144,6 +176,27 @@ class AskValidatorAction
         }
 
         return null;
+    }
+
+    /**
+     * The next people up to this id, only those whose address was read
+     * before the approval: a later date means another address, which nobody
+     * approved asking about, or other rules.
+     *
+     * @return list<stdClass>
+     */
+    protected function among(ValidationRun $run, int $to): array
+    {
+        /** @var list<stdClass> */
+        return ValidationRun::askableIn($run->audience ?? throw CampaignsException::unknownValidationRun())
+            ->where('id', '>', $run->last_id)
+            ->where('id', '<=', $to)
+            ->where('address_checked_at', '<=', $run->created_at)
+            ->orderBy('id')
+            ->limit(static::CHUNK)
+            ->toBase()
+            ->get(['id', 'email', 'address_checksum'])
+            ->all();
     }
 
     /**
@@ -201,7 +254,7 @@ class AskValidatorAction
                 return null;
             }
 
-            $claimed = Subscriber::query()->toBase()
+            $claimed = Address::parse((string) $person->email)->checksum() === (int) $person->address_checksum && Subscriber::query()->toBase()
                 ->where('id', $person->id)
                 ->where('email', $person->email)
                 ->where('address_checksum', $person->address_checksum)
@@ -255,11 +308,13 @@ class AskValidatorAction
         }));
 
         $run->refresh();
+        // An app's own class words it, and may have quoted the service.
+        $why = SendFailed::scrub($failed->getMessage(), static::WHY_LENGTH);
 
         if ($failed->failure === ValidationFailure::Refused) {
-            $this->stop($run, $failed->getMessage());
+            $this->stop($run, $why);
         } elseif ($run->failures >= static::MOST_FAILURES) {
-            $this->stop($run, "{$run->failures} questions in a row brought no answer. The last one: {$failed->getMessage()}");
+            $this->stop($run, "{$run->failures} questions in a row brought no answer. The last one: {$why}");
         }
     }
 

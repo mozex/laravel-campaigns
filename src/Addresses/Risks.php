@@ -136,8 +136,9 @@ class Risks
         $reasons = $row->address_reasons ?? null;
         $domain = $this->facts[$key] ?? null;
         $address = ($this->verdict)($row, $domain->provider ?? null);
-        // What is against the address itself, as far as its risk reads it.
-        $own = $address === AddressVerdict::Risky ? $reasons.(Verdicts::failedSinceProof($row) ? '|failed' : '').(Verdicts::saidAgainst($row) ? '|validation' : '') : '';
+        // What is against the address itself, as far as its risk reads it: a
+        // likely one's spelling counts once its domain makes it risky.
+        $own = in_array($address, [AddressVerdict::Risky, AddressVerdict::Likely], true) ? $reasons.(Verdicts::failedSinceProof($row) ? '|failed' : '').(Verdicts::saidAgainst($row) ? '|validation' : '') : '';
 
         return $this->risks["{$provider->value}|{$address->value}|{$key}|{$own}"] ??= $this->rates->risk(
             $provider,

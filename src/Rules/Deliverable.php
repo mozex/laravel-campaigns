@@ -66,6 +66,14 @@ class Deliverable implements ValidationRule
 
         $address = Address::parse($value);
 
+        // Whatever the app's own checks leave out, nothing below reads a
+        // form's worth of text as an address.
+        if (mb_strlen($address->email) > EmailAddress::MAX_LENGTH) {
+            $fail($this->message('invalid'));
+
+            return;
+        }
+
         // Each by itself, so one that breaks leaves the others.
         foreach ([$this->refusedByChecks(...), $this->refusedByDomain(...), $this->refusedAsTypo(...)] as $refused) {
             try {

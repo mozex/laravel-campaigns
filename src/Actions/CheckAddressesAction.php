@@ -180,7 +180,8 @@ class CheckAddressesAction
      * import's or one just changed, and gives each domain never seen a row,
      * due a lookup at the next run. Nothing is looked up, so it takes
      * moments. It leaves a run's row only when it made so many people
-     * undeliverable that the app is told. Returns how many it read.
+     * undeliverable that the app is told, stopped by an error or not.
+     * Returns how many it read.
      *
      * Its caller asks AddressRun::startedByHand() first, as the daily run
      * does.
@@ -193,22 +194,32 @@ class CheckAddressesAction
         $result = new CheckResult;
         $started = now();
 
-        $domains = $this->addresses(
-            Subscriber::query()->whereNull('address_checked_at')->select(static::columns())->toBase(),
-            [], true, new VerdictTally([]), new InboxTally([]), $result, null,
-        );
-        $this->due(array_map(strval(...), array_keys($domains)), true);
+        $run = fn (): AddressRun => AddressRun::query()->create([
+            'by_hand' => false,
+            'scope' => AddressRun::AUDIENCE,
+            'addresses' => $result->read,
+            'newly_undeliverable' => $result->newlyUndeliverable,
+            'started_at' => $started,
+        ]);
 
-        if ($result->newlyUndeliverable > static::TOLD_OVER) {
-            $this->tell($result, AddressRun::query()->create([
-                'by_hand' => false,
-                'scope' => AddressRun::AUDIENCE,
-                'addresses' => $result->read,
-                'newly_undeliverable' => $result->newlyUndeliverable,
-                'started_at' => $started,
-                'finished_at' => now(),
-            ]));
+        try {
+            $domains = $this->addresses(
+                Subscriber::query()->whereNull('address_checked_at')->select(static::columns())->toBase(),
+                [], true, new VerdictTally([]), new InboxTally([]), $result, null,
+            );
+            $this->due(array_map(strval(...), array_keys($domains)), true);
+        } catch (Throwable $exception) {
+            $this->tell($result, function () use ($run, $exception): AddressRun {
+                $stopped = $run();
+                $stopped->fail($exception);
+
+                return $stopped;
+            });
+
+            throw $exception;
         }
+
+        $this->tell($result, fn (): AddressRun => tap($run(), fn (AddressRun $run) => $run->update(['finished_at' => now()])));
 
         return $result->read;
     }
@@ -226,8 +237,10 @@ class CheckAddressesAction
      * day brings, whether it ended or stopped with an error: they are left
      * out of campaigns, and no later run counts them again. What stops it
      * from telling is reported and never fails the run.
+     *
+     * @param  AddressRun|(Closure(): AddressRun)|null  $run  the run, or what makes its row once there is something to tell
      */
-    protected function tell(CheckResult $result, ?AddressRun $run): void
+    protected function tell(CheckResult $result, AddressRun|Closure|null $run): void
     {
         if ($run === null || $result->newlyUndeliverable <= static::TOLD_OVER) {
             return;
@@ -240,6 +253,7 @@ class CheckAddressesAction
                 return;
             }
 
+            $run = $run instanceof Closure ? $run() : $run;
             $reasons = $result->undeliverableBy;
             arsort($reasons);
 

@@ -57,6 +57,7 @@ use Mozex\Campaigns\Models\CampaignMessage;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\ProviderEvent;
 use Mozex\Campaigns\Models\Subscriber;
+use Mozex\Campaigns\Reports\AddressChecks;
 use Mozex\Campaigns\Sending\Feedback;
 use Mozex\Campaigns\Support\ConsentContext;
 use Mozex\Campaigns\Support\Stubs;
@@ -1266,6 +1267,43 @@ describe('the addresses that come in between the daily checks', function (): voi
         expect($reached->refresh()->proven_by)->toBe('delivered')
             ->and($run)->newly_undeliverable->toBe(101)->by_hand->toBeFalse()->addresses->toBe(102)->finished_at->not->toBeNull();
         Event::assertDispatched(AddressesUndeliverableEvent::class, fn (AddressesUndeliverableEvent $event): bool => $event->people === 101 && $event->reasons === ['gmail_name' => 101]);
+    });
+
+    it('are told of when an error stops the read too, and leave no row when it was too few to tell', function (): void {
+        Event::fake([AddressesUndeliverableEvent::class]);
+        Exceptions::fake();
+        AddressRun::factory()->create(['canary_failed' => false]);
+        AddressRun::factory()->create(['canary_failed' => true, 'by_hand' => false]);
+        $make = function (int $count, string $name): void {
+            foreach (range(1, $count) as $number) {
+                Subscriber::factory()->create(['email' => "{$name}{$number}@gmail.com"]);
+            }
+        };
+        $make(600, 'a');
+        $blocks = 0;
+        DB::connection()->beforeExecuting(function (string $query) use (&$blocks): void {
+            // The second chunk of rows can't be read.
+            if (str_contains($query, 'from "campaign_subscribers"') && str_contains($query, '"address_checked_at" is null') && ++$blocks === 2) {
+                throw new PDOException('SQLSTATE[HY000]: General error: 1 a1@gmail.com');
+            }
+        });
+
+        expect(checkAddresses(['--requested' => true])[0])->toBe(1);
+        $run = AddressRun::query()->orderByDesc('id')->first();
+
+        expect($run)->newly_undeliverable->toBe(500)->error->not->toBeNull()->error->not->toContain('a1@')
+            // The resolver's trouble still shows past it.
+            ->and(AddressChecks::note())->toContain('stopped looking domains up');
+        Event::assertDispatched(AddressesUndeliverableEvent::class, fn (AddressesUndeliverableEvent $event): bool => $event->people === 500);
+
+        // 101 of them among 11,000 people are no news.
+        $runs = AddressRun::query()->count();
+        checkAddresses(['--requested' => true]);
+        Subscriber::query()->insert(array_map(fn (int $number): array => ['email' => "person{$number}@company.io", 'address_checked_at' => now()], range(1, 11000)));
+        $make(101, 'b');
+
+        expect(checkAddresses(['--requested' => true])[1])->toContain('Read 101 new addresses')
+            ->and(AddressRun::query()->count())->toBe($runs);
     });
 
     it('leave a check that was asked for to run, whatever stops them', function (): void {

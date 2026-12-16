@@ -87,6 +87,13 @@ it('tells apart two people alike but for what a validation said of them', functi
         ->and($read('info2@mail.io', 'do_not_send', ['role'])->group())->toBe('risky:validation')
         ->and($read('info3@mail.io', 'catch_all', ['role'])->group())->toBe('risky:role')
         ->and($read('info4@mail.io', 'deliverable', ['role'])->group())->toBe('other:likely');
+
+    // On a doubtful domain both are risky again, each for its own reasons,
+    // whichever is read first.
+    Domain::factory()->create(['domain' => 'parked.io', 'parked' => true]);
+
+    expect($read('asdfgh@parked.io', 'deliverable', ['gibberish'])->group())->toBe('risky:gibberish')
+        ->and($read('jane@parked.io', 'deliverable')->group())->toBe('other:risky');
 });
 
 it('takes the configured rate of the provider and the verdict until the app has sent anything', function (): void {

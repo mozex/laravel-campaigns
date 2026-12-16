@@ -677,6 +677,11 @@ class CampaignsException extends RuntimeException
         return new self('campaigns.addresses.validation.driver (CAMPAIGNS_VALIDATION_DRIVER) names "'.mb_strimwidth($name, 0, 80, '...').'": it is "'.implode('", "', $known).'", or a class implementing '.AddressValidator::class.'.');
     }
 
+    public static function validatorFailed(Throwable $exception): self
+    {
+        return new self('The validation service campaigns.addresses.validation.driver names failed before it could be asked ('.class_basename($exception).').');
+    }
+
     public static function validationOff(): self
     {
         return new self('No validation service is set (campaigns.addresses.validation.driver, CAMPAIGNS_VALIDATION_DRIVER), so nobody can be asked about an address.');

@@ -15,6 +15,7 @@ use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\ValidationRun;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
 use Mozex\Campaigns\Support\Stubs;
+use Throwable;
 
 /**
  * Approves asking a paid validation service about people's addresses
@@ -126,7 +127,12 @@ class ValidateAddressesAction
     protected function ready(): AddressValidator
     {
         $validator = $this->drivers->validator() ?? throw CampaignsException::validationOff();
-        $missing = $validator->missingSetup();
+
+        try {
+            $missing = $validator->missingSetup();
+        } catch (Throwable $exception) {
+            throw CampaignsException::validatorFailed($exception);
+        }
 
         return match (true) {
             $missing !== null => throw CampaignsException::validationNotSetUp($missing),

@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Mozex\Campaigns\Actions\AskValidatorAction;
 use Mozex\Campaigns\Actions\BlockAction;
+use Mozex\Campaigns\Actions\CheckAddressesAction;
 use Mozex\Campaigns\Actions\ForgetSubscriberAction;
 use Mozex\Campaigns\Actions\OptOutAction;
 use Mozex\Campaigns\Actions\ValidateAddressesAction;
@@ -16,6 +17,7 @@ use Mozex\Campaigns\Addresses\ValidationAnswer;
 use Mozex\Campaigns\Addresses\ValidationFailed;
 use Mozex\Campaigns\Addresses\Verdicts;
 use Mozex\Campaigns\CampaignsException;
+use Mozex\Campaigns\Contracts\AddressValidator;
 use Mozex\Campaigns\Enums\AddressState;
 use Mozex\Campaigns\Enums\AddressValidation;
 use Mozex\Campaigns\Enums\AddressVerdict;
@@ -23,12 +25,14 @@ use Mozex\Campaigns\Enums\BlockReason;
 use Mozex\Campaigns\Enums\CampaignStatus;
 use Mozex\Campaigns\Enums\ValidationFailure;
 use Mozex\Campaigns\Enums\ValidationRunStatus;
+use Mozex\Campaigns\Models\AddressRun;
 use Mozex\Campaigns\Models\Campaign;
 use Mozex\Campaigns\Models\CampaignList;
 use Mozex\Campaigns\Models\Domain;
 use Mozex\Campaigns\Models\SavedAudience;
 use Mozex\Campaigns\Models\Subscriber;
 use Mozex\Campaigns\Models\ValidationRun;
+use Mozex\Campaigns\Reports\AddressChecks;
 use Mozex\Campaigns\Support\ConsentContext;
 use Mozex\Campaigns\Tests\Fixtures\ScriptedValidator;
 
@@ -128,19 +132,91 @@ it('is refused on another number than the one approved, with nobody to ask, or b
         ->and(ValidationRun::query()->count())->toBe(1);
 });
 
-it('never asks about more people than were approved, nor about anyone who came after', function (): void {
-    $people = askable(4);
-    // Two more than the number approved come into the scope: one already
-    // there whom a check reads now, and a new one.
-    $late = Subscriber::factory()->create(['email' => 'late@mail.io']);
-    $run = approve(4);
-    $late->forceFill(['address_state' => AddressState::Pass, 'address_checksum' => Address::parse('late@mail.io')->checksum(), 'address_checked_at' => now()])->save();
-    askable(1, name: 'newcomer');
-    app(OptOutAction::class)->execute($people[0], new ConsentContext('test'));
+it('never asks about more people than were approved, however many come into the scope since', function (): void {
+    $people = askable(5);
+    $blocked = array_slice($people, 0, 3);
+    Subscriber::query()->whereKey(array_column($blocked, 'id'))->update(['blocked_at' => now(), 'blocked_reason' => BlockReason::Manual]);
+    $run = approve(2);
+    Subscriber::query()->update(['blocked_at' => null, 'blocked_reason' => null]);
 
     expect(askNow()?->status())->toBe(ValidationRunStatus::Finished)
-        ->and(ScriptedValidator::$asked)->toBe(['person2@mail.io', 'person3@mail.io', 'person4@mail.io', 'late@mail.io'])
-        ->and($run->refresh()->asked)->toBe(4);
+        ->and(ScriptedValidator::$asked)->toBe(['person1@mail.io', 'person2@mail.io'])
+        ->and($run->refresh()->asked)->toBe(2);
+});
+
+it('never asks about anyone who came after, or an address nobody approved asking about', function (): void {
+    [$moves, $changedByQuery] = askable(3);
+    $unread = Subscriber::factory()->create(['email' => 'unread@mail.io']);
+    approve(3);
+    $this->travel(1)->minutes();
+    $moves->update(['email' => 'private@mail.io']);
+    AddressRun::factory()->create();
+    askable(1, name: 'newcomer');
+    app(CheckAddressesAction::class)->unread();
+    Subscriber::query()->whereKey($changedByQuery->id)->update(['email' => 'by-query@mail.io']);
+
+    $run = askNow();
+
+    expect(ScriptedValidator::$asked)->toBe(['person3@mail.io'])
+        ->and($run)->asked->toBe(1)->status()->toBe(ValidationRunStatus::Finished)
+        ->and($unread->refresh())->address_checked_at->not->toBeNull()->validation->toBeNull();
+
+    // Once a check has read it, the changed one is asked about under its
+    // own checksum, once.
+    resolveDomains(['mail.io' => 'mx.mail.io'], ['mx.mail.io' => '93.184.216.34']);
+    app(CheckAddressesAction::class)->execute(true);
+    approve(4);
+    askNow();
+
+    expect(array_count_values(ScriptedValidator::$asked))->toBe(array_fill_keys(['person3@mail.io', 'private@mail.io', 'by-query@mail.io', 'unread@mail.io', 'newcomer1@mail.io'], 1));
+});
+
+it('asks about nobody twice when two turns run at once', function (string $driver): void {
+    useDatabase($driver);
+    askable(5);
+    $run = approve(5);
+    $turns = 1;
+    ScriptedValidator::answers(function (string $email) use (&$turns): AddressValidation {
+        // Another server's turn, while this one waits for its first answer
+        // with the others' rows in hand; it ends before the run does.
+        if ($turns === 1) {
+            $turns = 2;
+            askNow();
+            $turns = 3;
+        } elseif ($turns === 2 && $email === 'person4@mail.io') {
+            throw new ValidationFailed(ValidationFailure::Later, 'Busy.');
+        }
+
+        return AddressValidation::Deliverable;
+    });
+
+    askNow();
+
+    expect(array_count_values(ScriptedValidator::$asked))->toBe(['person1@mail.io' => 1, 'person2@mail.io' => 1, 'person3@mail.io' => 1, 'person4@mail.io' => 2, 'person5@mail.io' => 1])
+        ->and($run->refresh())->asked->toBe(5)->status()->toBe(ValidationRunStatus::Finished)
+        ->and(Subscriber::query()->where('validation', AddressValidation::Deliverable)->count())->toBe(5);
+})->with('databases');
+
+it('walks past the people it has nothing to ask about, a stretch at a time, and ends', function (): void {
+    $action = new class extends AskValidatorAction
+    {
+        protected const SPAN = 3;
+    };
+    askable(7);
+    askable(1, name: 'middle');
+    askable(7, name: 'later');
+    askable(1, name: 'last');
+    Subscriber::query()->where('email', 'not like', 'middle%')->where('email', 'not like', 'last%')->update(['real_person_at' => now()]);
+    $run = approve(2);
+
+    // With no time left it stops after a stretch, and keeps how far it got.
+    $action->execute(new ScriptedValidator, 0);
+    expect($run->refresh())->last_id->toBeGreaterThan(0)->asked->toBe(0)->finished_at->toBeNull();
+
+    $action->execute(new ScriptedValidator, 60);
+
+    expect(ScriptedValidator::$asked)->toBe(['middle1@mail.io', 'last1@mail.io'])
+        ->and($run->refresh()->status())->toBe(ValidationRunStatus::Finished);
 });
 
 it('passes over whoever opted out, was blocked, moved or left between the approval and their turn', function (string $driver): void {
@@ -241,16 +317,54 @@ it('stops when the service refuses the account, or after ten questions in a row 
     'unclear' => [ValidationFailure::Unclear, 10, 10, '10 questions in a row brought no answer. The last one: The service said no.'],
 ]);
 
-it('keeps an app\'s own failure from naming the address, and counts it as asked', function (): void {
-    askable(1);
-    $run = approve(1);
-    ScriptedValidator::answers(fn (string $email) => throw new RuntimeException("no {$email} here"));
+it('keeps an app\'s own failure from naming the address, and counts it as asked', function (string $class): void {
+    Exceptions::fake();
+    askable(10);
+    $run = approve(10);
+    ScriptedValidator::answers(fn (string $email) => throw ($class === ValidationFailed::class
+        ? new ValidationFailed(ValidationFailure::Unclear, "The service lost {$email} here.")
+        : new RuntimeException("no {$email} here")));
 
-    askNow();
-    $run->refresh();
+    foreach (range(1, 10) as $turn) {
+        askNow();
+    }
 
-    expect($run)->asked->toBe(1)->failures->toBe(1)
-        ->and(Subscriber::query()->sole()->validation)->toBe(AddressValidation::Unknown);
+    expect($run->refresh())->asked->toBe(10)->status()->toBe(ValidationRunStatus::Stopped)
+        ->and((string) $run->error)->toContain('brought no answer')->toContain($class === ValidationFailed::class ? 'The service lost [address] here.' : 'The validator failed (RuntimeException).')->not->toContain('mail.io')
+        ->and(Subscriber::query()->where('validation', AddressValidation::Unknown)->count())->toBe(10);
+
+    Exceptions::assertReportedCount(1);
+    Exceptions::assertReported(fn (CampaignsException $exception): bool => ! str_contains($exception->getMessage(), 'mail.io') && $exception->getPrevious() === null);
+})->with([
+    'any exception' => [RuntimeException::class],
+    'its own words' => [ValidationFailed::class],
+]);
+
+it('names a class that can\'t be made, or asked what it lacks, by its exception\'s class alone', function (): void {
+    $broken = new class implements AddressValidator
+    {
+        public static bool $made = false;
+
+        public function __construct()
+        {
+            self::$made ? throw new LogicException('secret-key') : self::$made = true;
+        }
+
+        public function missingSetup(): ?string
+        {
+            return null;
+        }
+
+        public function validate(string $email): ValidationAnswer
+        {
+            return new ValidationAnswer(AddressValidation::Unknown);
+        }
+    };
+    config()->set('campaigns.addresses.validation.driver', $broken::class);
+    AddressRun::factory()->create();
+
+    expect(fn () => app(ValidateAddressesAction::class)->preview(AddressScope::everyone()))->toThrow(CampaignsException::class, 'failed before it could be asked (LogicException).')
+        ->and(AddressChecks::validationNote())->toContain('(LogicException)')->not->toContain('secret-key');
 });
 
 it('asks about nobody further once cancelled, in the middle of a turn too', function (): void {

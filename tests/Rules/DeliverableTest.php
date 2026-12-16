@@ -176,6 +176,14 @@ it('lets the address through when DNS can\'t answer within a second', function (
         ->and($asked)->toBe(1);
 });
 
+it('reads no more than an address\'s worth of text, whatever checks the app dropped', function (): void {
+    config()->set('campaigns.addresses.checks', []);
+    $from = microtime(true);
+
+    expect(refusalOf('jane@'.str_repeat('a.', 16000).'io'))->toStartWith('No mailbox can have')
+        ->and(microtime(true) - $from)->toBeLessThan(0.5);
+});
+
 it('lets the address through when the tables can\'t be read, and never names the domain', function (): void {
     Exceptions::fake();
     Domain::query()->getConnection()->getSchemaBuilder()->drop('campaign_domains');

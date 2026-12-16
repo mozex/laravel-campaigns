@@ -377,7 +377,7 @@ class DriverManager extends Manager
      * addresses: one of the package's by name, or a class of the app's,
      * made by the container. Null while it names none.
      *
-     * @throws CampaignsException for a name that is neither
+     * @throws CampaignsException for a name that is neither, or a class that can't be made
      */
     public function validator(): ?AddressValidator
     {
@@ -388,7 +388,12 @@ class DriverManager extends Manager
         }
 
         $class = is_string($name) ? static::VALIDATORS[trim($name)] ?? trim($name) : '';
-        $validator = class_exists($class) ? $this->container->make($class) : null;
+
+        try {
+            $validator = class_exists($class) ? $this->container->make($class) : null;
+        } catch (Throwable $exception) {
+            throw CampaignsException::validatorFailed($exception);
+        }
 
         return $validator instanceof AddressValidator ? $validator : throw CampaignsException::unknownValidator(is_string($name) ? $name : get_debug_type($name), array_keys(static::VALIDATORS));
     }
