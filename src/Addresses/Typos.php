@@ -30,8 +30,23 @@ class Typos
 
     public function meant(string $domain): ?string
     {
-        $targets = [...$this->lists->bigProviders(), ...$this->proven()];
+        return static::nearest($domain, [...$this->lists->bigProviders(), ...$this->proven()]);
+    }
 
+    /**
+     * meant() among the big providers alone, which reads no table, for a
+     * sign-up form.
+     */
+    public function ofBigProvider(string $domain): ?string
+    {
+        return static::nearest($domain, $this->lists->bigProviders());
+    }
+
+    /**
+     * @param  list<string>  $targets
+     */
+    protected static function nearest(string $domain, array $targets): ?string
+    {
         if (in_array($domain, $targets, true)) {
             return null;
         }

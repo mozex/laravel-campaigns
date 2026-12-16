@@ -6,6 +6,7 @@ namespace Mozex\Campaigns;
 
 use Mozex\Campaigns\Addresses\Dns\Resolver;
 use Mozex\Campaigns\Contracts\AddressCheck;
+use Mozex\Campaigns\Contracts\AddressValidator;
 use Mozex\Campaigns\Contracts\CampaignDriver;
 use Mozex\Campaigns\Contracts\ListSource;
 use Mozex\Campaigns\Enums\BlockReason;
@@ -666,6 +667,14 @@ class CampaignsException extends RuntimeException
     public static function unknownBlockBatch(): self
     {
         return new self('No block by filter has that batch id.');
+    }
+
+    /**
+     * @param  list<string>  $known
+     */
+    public static function unknownValidator(string $name, array $known): self
+    {
+        return new self('campaigns.addresses.validation.driver (CAMPAIGNS_VALIDATION_DRIVER) names "'.mb_strimwidth($name, 0, 80, '...').'": it is "'.implode('", "', $known).'", or a class implementing '.AddressValidator::class.'.');
     }
 
     public static function unknownResolver(string $name): self

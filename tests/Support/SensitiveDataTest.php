@@ -239,6 +239,15 @@ it('censors the recipient one address\'s log read filters by, and every recipien
         ->and(json_encode($answered))->not->toContain('person@example.com');
 });
 
+it('censors a validation\'s address in what it asks and what comes back', function (string $host): void {
+    $url = "https://{$host}/v4/address/validate";
+
+    expect(SensitiveData::body("{$url}?provider_lookup=true", ['address' => 'person@example.com']))->toBe(CENSORED_VALUE)
+        ->and(SensitiveData::body("{$url}?provider_lookup=true", 'address=person%40example.com'))->toBe(CENSORED_VALUE)
+        ->and(SensitiveData::body($url, '{"address":"person@example.com","did_you_mean":"other@example.com"}', response: true))->toBe(CENSORED_VALUE)
+        ->and(SensitiveData::url("{$url}?address=person%40example.com&provider_lookup=true"))->toBe("{$url}?address=".CENSORED_VALUE.'&provider_lookup=true');
+})->with(['api.mailgun.net', 'api.eu.mailgun.net']);
+
 it('censors the outgoing requests\' headers and bodies by their host', function (): void {
     expect(SensitiveData::headers('https://api.mailgun.net/v3/domains/mg.example.com', ['Authorization' => 'Basic a2V5', 'Accept' => 'application/json']))->toBe(['Authorization' => CENSORED_VALUE, 'Accept' => 'application/json'])
         ->and(SensitiveData::headers('https://email.us-east-1.amazonaws.com/v2/email/account', ['Authorization' => 'AWS4-HMAC-SHA256 x', 'X-Amz-Security-Token' => 't']))->toBe(['Authorization' => CENSORED_VALUE, 'X-Amz-Security-Token' => CENSORED_VALUE])

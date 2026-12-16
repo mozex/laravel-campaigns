@@ -24,6 +24,12 @@ class HttpsResolver implements Resolver
 
     protected const AT_ONCE = 20;
 
+    /**
+     * The seconds below which a lookup isn't worth starting; one given no
+     * time at all would have no limit.
+     */
+    protected const LEAST = 0.05;
+
     protected const A = 1;
 
     protected const MX = 15;
@@ -33,6 +39,36 @@ class HttpsResolver implements Resolver
     protected const NO_ERROR = 0;
 
     protected const NO_SUCH_NAME = 3;
+
+    /**
+     * When every lookup must have ended (microtime), or null for the time
+     * limit of each alone.
+     */
+    protected ?float $until = null;
+
+    /**
+     * The addresses of the resolvers the config ships, for within(): curl
+     * looks a host up through the server's own resolver first, and waits for
+     * that past any time limit it was given.
+     */
+    protected const ADDRESSES = [
+        'cloudflare-dns.com' => ['1.1.1.1', '1.0.0.1'],
+        'dns.google' => ['8.8.8.8', '8.8.4.4'],
+    ];
+
+    /**
+     * The same resolver with one time limit over all it is asked, for a
+     * person waiting on a form: whatever it hasn't heard by then it couldn't
+     * tell. One of the app's own named by a host is never asked then, since
+     * finding that host has no limit; one named by its IP address is.
+     */
+    public function within(float $seconds): static
+    {
+        $resolver = clone $this;
+        $resolver->until = microtime(true) + $seconds;
+
+        return $resolver;
+    }
 
     public function mx(array $domains): array
     {
@@ -95,19 +131,28 @@ class HttpsResolver implements Resolver
         foreach ((array) config('campaigns.addresses.https_resolvers') as $resolver) {
             $open = array_keys(array_filter($answers, fn (array $answer): bool => $answer[0] === null));
 
-            if ($open === [] || ! is_string($resolver)) {
+            $options = is_string($resolver) ? $this->options($resolver) : null;
+
+            if ($open === [] || ! is_string($resolver) || $options === null) {
                 continue;
             }
 
             $open = array_map(strval(...), $open);
 
             foreach (array_chunk($open, static::AT_ONCE) as $chunk) {
+                $seconds = $this->until === null ? static::TIMEOUT : min(static::TIMEOUT, $this->until - microtime(true));
+
+                if ($seconds < static::LEAST) {
+                    return $answers;
+                }
+
                 $responses = Http::pool(fn (Pool $pool): array => array_map(
                     fn (int $index): mixed => $pool->as((string) $index)
                         ->accept('application/dns-json')
-                        ->connectTimeout(static::TIMEOUT)
-                        ->timeout(static::TIMEOUT)
+                        ->connectTimeout($seconds)
+                        ->timeout($seconds)
                         ->withoutRedirecting()
+                        ->withOptions($options)
                         ->get($resolver, ['name' => $chunk[$index], 'type' => $type]),
                     array_keys($chunk),
                 ));
@@ -119,6 +164,31 @@ class HttpsResolver implements Resolver
         }
 
         return $answers;
+    }
+
+    /**
+     * The request options that keep the server's own DNS out of a lookup
+     * with a limit over all of it, or null for a resolver that needs it.
+     *
+     * @return ?array<string, mixed>
+     */
+    protected function options(string $resolver): ?array
+    {
+        if ($this->until === null) {
+            return [];
+        }
+
+        $host = strtolower((string) parse_url($resolver, PHP_URL_HOST));
+
+        if (filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false) {
+            return [];
+        }
+
+        $port = parse_url($resolver, PHP_URL_PORT) ?: 443;
+
+        return isset(static::ADDRESSES[$host])
+            ? ['curl' => [CURLOPT_RESOLVE => ["{$host}:{$port}:".implode(',', static::ADDRESSES[$host])]]]
+            : null;
     }
 
     /**

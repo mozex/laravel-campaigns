@@ -496,6 +496,17 @@ return [
      * no mailbox can have. "reasons" are for a risky address, by what is
      * against it, where that goes with more bounces than its provider; add
      * your own checks' reasons here, or set one to null to drop it.
+     *
+     * "validation" asks a paid service about single addresses, only those
+     * unknown or risky and only when a person approves the number and the
+     * cost of a run (validate_addresses): it sends the address to that
+     * service. "driver" is the service: "mailgun", or a class of yours
+     * implementing Mozex\Campaigns\Contracts\AddressValidator; null asks
+     * nobody. "key" is a key of its own, else the Mailgun driver's
+     * "api_key" does. With "provider_lookup" Mailgun may ask the mailbox's
+     * own provider when it has no data on it; without, such an address
+     * comes back unknown. "price_per_100" is what your plan charges for 100
+     * addresses, for the estimate a run shows first.
      */
     'addresses' => [
         'leave_out_undeliverable' => true,
@@ -549,7 +560,14 @@ return [
                 'gibberish' => 42,
                 'role' => 9,
                 'short_name' => 11,
+                'validation' => 50,
             ],
+        ],
+        'validation' => [
+            'driver' => env('CAMPAIGNS_VALIDATION_DRIVER'),
+            'key' => env('CAMPAIGNS_VALIDATION_KEY'),
+            'provider_lookup' => true,
+            'price_per_100' => 1.20,
         ],
     ],
 

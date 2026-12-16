@@ -82,14 +82,26 @@ class DomainMarks
     }
 
     /**
+     * What the lists say of the domain by its name alone: the app's own two,
+     * then the package's. The app's allow list wins.
+     */
+    public function named(string $domain): ?Throwaway
+    {
+        return match (true) {
+            static::isAllowed($domain) => null,
+            DomainLists::covers(static::configured('deny_domains'), $domain) => Throwaway::Denied,
+            $this->throwaway->names($domain) => Throwaway::Listed,
+            default => null,
+        };
+    }
+
+    /**
      * @param  list<string>  $hosts
      */
     protected function throwaway(string $domain, array $hosts): ?Throwaway
     {
-        return match (true) {
-            DomainLists::covers(static::configured('allow_domains'), $domain) => null,
-            DomainLists::covers(static::configured('deny_domains'), $domain) => Throwaway::Denied,
-            $this->throwaway->names($domain) => Throwaway::Listed,
+        return $this->named($domain) ?? match (true) {
+            static::isAllowed($domain) => null,
             array_filter($hosts, fn (string $host): bool => count($this->servers[$host] ?? []) >= static::LEARNED_FROM) !== [] => Throwaway::MailServer,
             default => null,
         };
@@ -97,7 +109,12 @@ class DomainMarks
 
     protected function isListed(string $domain): bool
     {
-        return $this->throwaway->names($domain) && ! DomainLists::covers(static::configured('allow_domains'), $domain);
+        return $this->throwaway->names($domain) && ! static::isAllowed($domain);
+    }
+
+    protected static function isAllowed(string $domain): bool
+    {
+        return DomainLists::covers(static::configured('allow_domains'), $domain);
     }
 
     /**

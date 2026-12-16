@@ -218,3 +218,39 @@ it('gives tests fixed answers, a name left out one it can\'t tell about', functi
         ->and(readsAs($resolver->addresses(['mx.a.io'])['mx.a.io']))->toBe('93.184.216.34')
         ->and($resolver->asked)->toBe(['mx a.io', 'mx b.io', 'mx c.io', 'mx d.io', 'addresses mx.a.io']);
 });
+
+it('shares one time limit over all it is asked, and then never waits on the server\'s own DNS', function (): void {
+    Http::preventStrayRequests();
+    $asked = [];
+    Http::fake(function (Request $request, array $options) use (&$asked) {
+        $asked[] = [parse_url($request->url(), PHP_URL_HOST), $options['curl'][CURLOPT_RESOLVE] ?? null, $options['timeout'] <= 5];
+
+        return Http::response(dnsJson(2));
+    });
+    config()->set('campaigns.addresses.https_resolvers', [
+        'https://cloudflare-dns.com/dns-query', 'https://dns.google/resolve', 'https://dns.example.org/resolve', 'https://9.9.9.9:5053/dns-query', 7,
+    ]);
+
+    expect(readsAs(app(HttpsResolver::class)->within(5)->mx(['works.io'])['works.io']))->toBe('unknown')
+        ->and($asked)->toBe([
+            ['cloudflare-dns.com', ['cloudflare-dns.com:443:1.1.1.1,1.0.0.1'], true],
+            ['dns.google', ['dns.google:443:8.8.8.8,8.8.4.4'], true],
+            ['9.9.9.9', null, true],
+        ]);
+
+    // With no limit over it, each is asked as before, by its own.
+    $asked = [];
+    app(HttpsResolver::class)->mx(['works.io']);
+
+    expect($asked)->toBe([
+        ['cloudflare-dns.com', null, true], ['dns.google', null, true], ['dns.example.org', null, true], ['9.9.9.9', null, true],
+    ]);
+
+    // Nothing is asked once the time is gone.
+    $asked = [];
+    $resolver = app(HttpsResolver::class)->within(0);
+
+    expect(readsAs($resolver->mx(['works.io'])['works.io']))->toBe('unknown')
+        ->and(readsAs($resolver->addresses(['mx.works.io'])['mx.works.io']))->toBe('unknown')
+        ->and($asked)->toBe([]);
+});

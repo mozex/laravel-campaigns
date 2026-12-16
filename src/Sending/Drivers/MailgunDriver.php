@@ -39,6 +39,7 @@ use Mozex\Campaigns\Sending\Suppression;
 use Mozex\Campaigns\Sending\Usage;
 use Mozex\Campaigns\Support\Docs;
 use Mozex\Campaigns\Support\Sender;
+use Mozex\Campaigns\Support\SensitiveData;
 use Mozex\Campaigns\Support\WebhookAddress;
 use SensitiveParameter;
 use Symfony\Component\Mailer\Bridge\Mailgun\Transport\MailgunApiTransport;
@@ -157,8 +158,8 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsD
      * What an error tracker must never see of this driver's traffic
      * (Support\SensitiveData): its webhook's signature and event-data (the
      * recipient's address and IP), the address in a suppression lookup's
-     * path and in a suppression list's next page's address= query, and the
-     * API key on every request to either region's API.
+     * path and in a suppression list's next page's address= query, the one
+     * a validation asks about, and the API key on every request to either region's API.
      *
      * @return array{webhook: array{body: list<string>}, outgoing: list<array{host: string, path?: string, query?: list<string>, headers?: list<string>, body?: list<string>, response_body?: list<string>}>}
      */
@@ -173,6 +174,9 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsD
                 // The Logs API: one address's read names it in the filter,
                 // and every answer names each email's recipient.
                 ['host' => $api, 'path' => '#^/v1/analytics/logs/?$#i', 'body' => ['filter'], 'response_body' => ['items']],
+                // A validation (MailgunValidator) names its address both
+                // ways, the answer with what it may have been meant to be.
+                ['host' => $api, 'path' => '#^/v4/address/validate/?$#i', 'query' => ['address'], 'body' => [SensitiveData::WHOLE], 'response_body' => [SensitiveData::WHOLE]],
                 ['host' => $api, 'headers' => ['Authorization']],
             ],
         ];
@@ -1065,7 +1069,7 @@ class MailgunDriver implements CampaignDriver, ChecksMailer, ChecksSetup, ReadsD
      * Laravel uses for a mailer with no secret of its own), else Mailgun's US
      * host.
      */
-    protected function apiBase(): string
+    public function apiBase(): string
     {
         $endpoint = config('campaigns.drivers.mailgun.endpoint');
 

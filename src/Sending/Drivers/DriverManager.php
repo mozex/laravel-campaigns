@@ -10,6 +10,7 @@ use Illuminate\Config\Repository;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Manager;
 use Mozex\Campaigns\CampaignsException;
+use Mozex\Campaigns\Contracts\AddressValidator;
 use Mozex\Campaigns\Contracts\CampaignDriver;
 use Mozex\Campaigns\Contracts\Drivers\ChecksSetup;
 use Mozex\Campaigns\Contracts\Drivers\ReadsDeliveries;
@@ -93,6 +94,15 @@ class DriverManager extends Manager
      */
     protected const REQUIRES = [
         'ses' => SesV2Client::class,
+    ];
+
+    /**
+     * The services the package can ask about one address, by the name
+     * campaigns.addresses.validation.driver gives each. No sending driver's
+     * ability: the app may send through one service and ask another.
+     */
+    protected const VALIDATORS = [
+        'mailgun' => MailgunValidator::class,
     ];
 
     /**
@@ -345,19 +355,42 @@ class DriverManager extends Manager
 
     /**
      * The test runner's defaults (campaigns.testing_defaults): the fake
-     * driver, and no credential any built-in driver reads its service back
-     * with, so a test can neither send nor read a real account. A test's
-     * own config() still wins, being set later.
+     * driver, no credential any built-in driver reads its service back
+     * with, and no service to ask about addresses, so a test can neither
+     * send, read a real account nor spend its money. A test's own config()
+     * still wins, being set later.
      */
     public static function testingDefaults(Repository $config): void
     {
         $config->set('campaigns.driver', 'fake');
+        $config->set('campaigns.addresses.validation.driver', null);
 
         foreach (static::BUILT_IN as $driver => $credentials) {
             foreach ($credentials as $credential) {
                 $config->set("campaigns.drivers.{$driver}.{$credential}", null);
             }
         }
+    }
+
+    /**
+     * What campaigns.addresses.validation.driver names to ask about
+     * addresses: one of the package's by name, or a class of the app's,
+     * made by the container. Null while it names none.
+     *
+     * @throws CampaignsException for a name that is neither
+     */
+    public function validator(): ?AddressValidator
+    {
+        $name = config('campaigns.addresses.validation.driver');
+
+        if ($name === null || $name === false || (is_string($name) && trim($name) === '')) {
+            return null;
+        }
+
+        $class = is_string($name) ? static::VALIDATORS[trim($name)] ?? trim($name) : '';
+        $validator = class_exists($class) ? $this->container->make($class) : null;
+
+        return $validator instanceof AddressValidator ? $validator : throw CampaignsException::unknownValidator(is_string($name) ? $name : get_debug_type($name), array_keys(static::VALIDATORS));
     }
 
     /**
