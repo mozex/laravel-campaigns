@@ -84,6 +84,6 @@ The app reads new and changed addresses within 5 minutes and looks up the domain
 
 - Run `check_addresses` first. `unchecked` in the dry run counts the people it will have to wait for.
 - The dry run, the default, gives `people` and the estimated `cost`. Tell the person both and that the addresses go to the service, then run it with `dry_run` false and `people` set to that number. `cost` null means the app set no price: say so.
-- The app's scheduler asks, one address at a time, so a thousand can take an hour or more. `last_run` in a dry run shows `asked` of `people`; `cancel` with its `id` stops it. One run is open at a time.
+- The app's scheduler asks, one address at a time, so a thousand may take an hour. `last_run` in a dry run shows `asked` of `people`; `cancel` with its `id` stops it. One run is open at a time.
 - `deliverable` makes an address `likely`, `undeliverable` and `do_not_send` make it `risky`, and the rest change nothing (Yahoo's addresses mostly come back `catch_all` or `unknown`). Nobody is left out of campaigns for it: read the forecast again, and use a `verdicts` filter if the person wants the risky left out.
 - No address is asked about twice. `stopped` says why in `error`: a refused key or plan is the person's to fix, and the rest then takes a new run and a new approval.

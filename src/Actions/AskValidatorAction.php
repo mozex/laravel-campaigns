@@ -308,8 +308,10 @@ class AskValidatorAction
         }));
 
         $run->refresh();
-        // An app's own class words it, and may have quoted the service.
-        $why = SendFailed::scrub($failed->getMessage(), static::WHY_LENGTH);
+        // An app's own class words it, and may have quoted the service or
+        // the address of the request, which holds the person's encoded.
+        $email = (string) $person->email;
+        $why = SendFailed::scrub(str_ireplace([$email, rawurlencode($email), urlencode($email)], '[address]', $failed->getMessage()), static::WHY_LENGTH);
 
         if ($failed->failure === ValidationFailure::Refused) {
             $this->stop($run, $why);

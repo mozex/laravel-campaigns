@@ -206,7 +206,7 @@ class Schemas
             'id' => $schema->integer()->required()->description('What cancel takes.'),
             'status' => $schema->string()->enum(array_column(ValidationRunStatus::cases(), 'value'))->required()->description('asking: the app\'s scheduler asks, one address at a time; finished; stopped: the service refused or stopped answering, error says why, and whoever it didn\'t ask about takes a new run; cancelled.'),
             'people' => $schema->integer()->required()->description('The people approved.'),
-            'asked' => $schema->integer()->required()->description('How many of them it has asked about. Fewer than people once it finished means some opted out, were blocked or were proven meanwhile.'),
+            'asked' => $schema->integer()->required()->description('How many of them it has asked about. Fewer than people once it finished means some opted out, were blocked, were proven, changed their address or were read again by a check meanwhile; a dry run counts whoever is left.'),
             'cost' => $schema->number()->nullable()->required()->description('The estimate approved for all of them.'),
             'by' => $schema->string()->nullable()->required()->description('Who approved it.'),
             'created_at' => $schema->string()->required(),

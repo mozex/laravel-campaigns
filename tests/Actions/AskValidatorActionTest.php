@@ -317,12 +317,12 @@ it('stops when the service refuses the account, or after ten questions in a row 
     'unclear' => [ValidationFailure::Unclear, 10, 10, '10 questions in a row brought no answer. The last one: The service said no.'],
 ]);
 
-it('keeps an app\'s own failure from naming the address, and counts it as asked', function (string $class): void {
+it('keeps an app\'s own failure from naming the address, and counts it as asked', function (string $class, string $written, string $kept): void {
     Exceptions::fake();
     askable(10);
     $run = approve(10);
     ScriptedValidator::answers(fn (string $email) => throw ($class === ValidationFailed::class
-        ? new ValidationFailed(ValidationFailure::Unclear, "The service lost {$email} here.")
+        ? new ValidationFailed(ValidationFailure::Unclear, str_replace(['{email}', '{encoded}'], [$email, rawurlencode($email)], $written))
         : new RuntimeException("no {$email} here")));
 
     foreach (range(1, 10) as $turn) {
@@ -330,14 +330,15 @@ it('keeps an app\'s own failure from naming the address, and counts it as asked'
     }
 
     expect($run->refresh())->asked->toBe(10)->status()->toBe(ValidationRunStatus::Stopped)
-        ->and((string) $run->error)->toContain('brought no answer')->toContain($class === ValidationFailed::class ? 'The service lost [address] here.' : 'The validator failed (RuntimeException).')->not->toContain('mail.io')
+        ->and((string) $run->error)->toContain('brought no answer')->toContain($kept)->not->toContain('mail.io')
         ->and(Subscriber::query()->where('validation', AddressValidation::Unknown)->count())->toBe(10);
 
     Exceptions::assertReportedCount(1);
     Exceptions::assertReported(fn (CampaignsException $exception): bool => ! str_contains($exception->getMessage(), 'mail.io') && $exception->getPrevious() === null);
 })->with([
-    'any exception' => [RuntimeException::class],
-    'its own words' => [ValidationFailed::class],
+    'any exception' => [RuntimeException::class, '', 'The validator failed (RuntimeException).'],
+    'its own words' => [ValidationFailed::class, 'The service lost {email} here.', 'The service lost [address] here.'],
+    'a request\'s address' => [ValidationFailed::class, 'Refused at https://api.example.org/verify?email={encoded} today.', 'verify?email=[address] today.'],
 ]);
 
 it('names a class that can\'t be made, or asked what it lacks, by its exception\'s class alone', function (): void {
