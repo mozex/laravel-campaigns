@@ -46,10 +46,11 @@ use Mozex\Campaigns\Support\Stubs;
  * them: an update by group would lock every pending row of the campaign on
  * MySQL. Queued ones go out: a send job locks its message and then reads
  * the campaign under a shared lock, so changing them under the campaign's
- * lock could deadlock it, and the pump hands out at most a minute's worth.
- * A campaign
- * whose start kept no estimate for a group (started before the 1.2
- * migration, or a group nobody could give a chance) never holds it.
+ * lock could deadlock it, and the pump hands out about a minute's worth
+ * while the workers keep up (up to PumpCampaignsAction::STALLED_AFTER's
+ * when they don't). A campaign whose start kept no estimate for a group
+ * (started before the 1.2 migration, or a group nobody could give a
+ * chance) never holds it.
  * CampaignGroupHeldEvent follows the commit; the alert address is told.
  */
 class HoldGroupsAction
