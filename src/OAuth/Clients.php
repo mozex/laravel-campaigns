@@ -77,7 +77,7 @@ class Clients
             throw OAuthException::busy('Too many new clients registered this hour; try again later.', $limiter->availableIn('campaigns.oauth.new-clients'));
         }
 
-        $limiter->hit('campaigns.oauth.new-clients', 3600);
+        $limiter->increment('campaigns.oauth.new-clients', 3600);
 
         return Rows::firstOrCreate(OAuthClient::query(), ['registration_hash' => $hash], [
             'client_key' => Str::random(static::ID_LENGTH),

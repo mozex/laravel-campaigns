@@ -189,7 +189,7 @@ describe('the MCP server\'s throttle', function (): void {
         $key = 'campaigns.mcp:'.ApiToken::class.':'.ApiToken::query()->where('name', 'laptop')->sole()->id;
 
         foreach (range(1, 120) as $ignored) {
-            RateLimiter::hit(md5('campaigns.mcp'.$key));
+            RateLimiter::increment(md5('campaigns.mcp'.$key));
         }
 
         bearerCall($raw)->assertStatus(429);

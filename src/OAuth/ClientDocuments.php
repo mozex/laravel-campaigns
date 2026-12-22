@@ -84,7 +84,7 @@ class ClientDocuments
         }
 
         foreach ($limits as $name => [, $seconds]) {
-            $limiter->hit($name, $seconds);
+            $limiter->increment($name, $seconds);
         }
 
         try {

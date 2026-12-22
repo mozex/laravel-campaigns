@@ -135,7 +135,7 @@ it('takes in a capped number of new clients an hour across the app, while known 
     register(['client_name' => 'Claude', 'redirect_uris' => ['https://claude.ai/api/mcp/auth_callback']])->assertCreated();
 
     for ($i = 1; $i < Clients::NEW_PER_HOUR; $i++) {
-        SignIn::limiter()->hit('campaigns.oauth.new-clients', 3600);
+        SignIn::limiter()->increment('campaigns.oauth.new-clients', 3600);
     }
 
     register(['client_name' => 'Flood', 'redirect_uris' => ['https://flood.example.com/callback']])

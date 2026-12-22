@@ -174,7 +174,7 @@ class Connections
             : null;
         $connection = $row?->connection;
 
-        if ($row === null || $connection === null || $connection->revoked_at !== null || $row->expires_at->lte(now())
+        if ($connection === null || $connection->revoked_at !== null || $row->expires_at->lte(now())
             || ($clientId !== null && $clientId !== $connection->client->clientId())) {
             throw static::invalidGrant('The refresh token isn\'t valid.');
         }

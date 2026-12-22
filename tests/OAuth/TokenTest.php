@@ -218,7 +218,7 @@ it('holds each address to a ceiling far above one app\'s people, never a limit p
     $key = 'campaigns.oauth.token-address:'.hash('sha256', '127.0.0.1');
 
     foreach (range(1, TokenController::PER_MINUTE) as $ignored) {
-        SignIn::limiter()->hit($key, 60);
+        SignIn::limiter()->increment($key, 60);
     }
 
     tokenRequest(['grant_type' => 'refresh_token', 'refresh_token' => 'x'])

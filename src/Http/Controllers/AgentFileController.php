@@ -115,7 +115,7 @@ class AgentFileController
             throw CampaignsException::linkThrottled(RateLimiter::availableIn($key));
         }
 
-        RateLimiter::hit($key);
+        RateLimiter::increment($key);
     }
 
     protected static function refused(CampaignsException $exception): JsonResponse

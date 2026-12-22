@@ -64,7 +64,7 @@ class TokenController
             throw OAuthException::busy('Too many requests from this address; try again in a minute.', $limiter->availableIn($key));
         }
 
-        $limiter->hit($key, 60);
+        $limiter->increment($key, 60);
     }
 
     /**
