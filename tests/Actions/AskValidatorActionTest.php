@@ -394,11 +394,11 @@ it('stops when its time is up, and goes on from there', function (): void {
     expect(ScriptedValidator::$asked)->toBe([])->and($run->refresh()->status())->toBe(ValidationRunStatus::Asking);
 
     ScriptedValidator::answers(function (string $email): AddressValidation {
-        usleep(60_000);
+        usleep(300_000);
 
         return AddressValidation::Deliverable;
     });
-    askNow(0.1);
+    askNow(0.5);
     expect(ScriptedValidator::$asked)->toBe(['person1@mail.io', 'person2@mail.io']);
 
     askNow();
