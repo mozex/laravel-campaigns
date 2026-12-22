@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mozex\Campaigns\Support\Flare;
 
 use Closure;
+use Illuminate\Support\Str;
 use Mozex\Campaigns\Support\SensitiveData;
 use Spatie\FlareClient\FlareMiddleware\FlareMiddleware;
 use Spatie\FlareClient\ReportFactory;
@@ -50,6 +51,17 @@ class CensorSensitiveData implements FlareMiddleware
         'http.request.headers',
         'http.response.headers',
         'laravel.route.parameters',
+    ];
+
+    /**
+     * What the name of an attribute holding one header starts with, and
+     * whether it is the answer's: flare-client-php 3.7 writes an attribute
+     * for each header, where earlier versions write one for all of them
+     * (http.request.headers).
+     */
+    protected const HEADERS = [
+        'http.request.header.' => false,
+        'http.response.header.' => true,
     ];
 
     public function handle(ReportFactory $report, Closure $next): ReportFactory
@@ -103,9 +115,11 @@ class CensorSensitiveData implements FlareMiddleware
         try {
             return static::censor($attributes);
         } catch (Throwable) {
-            foreach (static::ATTRIBUTES as $key) {
-                if (array_key_exists($key, $attributes)) {
+            foreach (array_keys($attributes) as $key) {
+                if (in_array($key, static::ATTRIBUTES, true)) {
                     $attributes[$key] = SensitiveData::CENSORED;
+                } elseif (Str::startsWith((string) $key, array_keys(static::HEADERS))) {
+                    $attributes[$key] = [SensitiveData::CENSORED];
                 }
             }
 
@@ -169,6 +183,33 @@ class CensorSensitiveData implements FlareMiddleware
             if (is_array($attributes[$key] ?? null)) {
                 $attributes[$key] = SensitiveData::headers($request, $attributes[$key], $response);
             }
+        }
+
+        foreach (static::HEADERS as $prefix => $response) {
+            $attributes = static::headerAttributes($request, $attributes, $prefix, $response);
+        }
+
+        return $attributes;
+    }
+
+    /**
+     * Censors the headers that have an attribute each.
+     *
+     * @param  array<array-key, mixed>  $attributes
+     * @return array<array-key, mixed>
+     */
+    protected static function headerAttributes(string $request, array $attributes, string $prefix, bool $response): array
+    {
+        $headers = [];
+
+        foreach ($attributes as $key => $value) {
+            if (str_starts_with((string) $key, $prefix)) {
+                $headers[substr((string) $key, strlen($prefix))] = $value;
+            }
+        }
+
+        foreach (SensitiveData::headers($request, $headers, $response) as $name => $value) {
+            $attributes[$prefix.$name] = $value;
         }
 
         return $attributes;

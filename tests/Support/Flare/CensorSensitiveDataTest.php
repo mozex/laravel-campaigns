@@ -53,6 +53,27 @@ function requestAttributes(Request $request): array
     return (new SymfonyRequestAttributesProvider(new Redactor, $request))->toArray();
 }
 
+/**
+ * The request's or the answer's headers Flare recorded, by their name in
+ * lower case: an attribute for each from flare-client-php 3.7, one for all
+ * of them before.
+ *
+ * @param  array<array-key, mixed>  $attributes
+ * @return array<string, mixed>
+ */
+function flareHeaders(array $attributes, string $side = 'request'): array
+{
+    $headers = $attributes["http.{$side}.headers"] ?? [];
+
+    foreach ($attributes as $key => $value) {
+        if (str_starts_with((string) $key, "http.{$side}.header.")) {
+            $headers[substr((string) $key, strlen("http.{$side}.header."))] = $value;
+        }
+    }
+
+    return array_map(fn (mixed $value): mixed => is_array($value) ? implode(', ', $value) : $value, array_change_key_case($headers));
+}
+
 it('censors the request, the route and the outgoing requests a report carries', function (): void {
     $flare = offlineFlare(FlareConfig::make('key')->collectExternalHttp(withTraces: false, withErrors: true));
     $flare->tracer->startTrace();
@@ -78,7 +99,7 @@ it('censors the request, the route and the outgoing requests a report carries', 
         ->and($request['http.request.body.contents'])->toBe(['List-Unsubscribe' => 'One-Click', 'utm_source' => 'mail'])
         ->and($lookup['url.full'])->toBe('https://api.mailgun.net/v3/mg.example.com/bounces/'.SensitiveData::CENSORED)
         ->and($lookup['url.path'])->toBe('/v3/mg.example.com/bounces/'.SensitiveData::CENSORED)
-        ->and($lookup['http.request.headers'])->toBe(['Authorization' => SensitiveData::CENSORED])
+        ->and(flareHeaders($lookup))->toBe(['authorization' => SensitiveData::CENSORED])
         // The stack trace's code snippets quote this file, so only what
         // Flare recorded is read.
         ->and(json_encode([$payload['attributes'], $payload['events']]))->not->toContain(FLARE_TOKEN)->not->toContain('person%40example.com');
@@ -98,7 +119,7 @@ it('censors a tool call\'s arguments and token by the server\'s path, keeping th
     (new CensorSensitiveData)->handle($own, fn (ReportFactory $report): ReportFactory => $report);
 
     expect($report->attributes['http.request.body.contents']['params'])->toBe(['name' => 'find_subscriber', 'arguments' => SensitiveData::CENSORED])
-        ->and($report->attributes['http.request.headers']['authorization'])->toBe(SensitiveData::CENSORED)
+        ->and(flareHeaders($report->attributes)['authorization'])->toBe(SensitiveData::CENSORED)
         ->and(json_encode($report->toArray()['attributes']))->not->toContain(FLARE_ADDRESS)->not->toContain('secret-token')
         ->and($own->attributes)->toBe($before);
 });
@@ -164,9 +185,64 @@ it('censors each sampled span as it ends: a request\'s name, address, body and a
         ->and($opened?->attributes['laravel.route.parameters'])->toBe(['token' => SensitiveData::CENSORED])
         ->and(json_encode($opened?->attributes))->not->toContain(FLARE_TOKEN)
         ->and($approved?->attributes['http.request.body.contents'])->toBe(['approval' => SensitiveData::CENSORED, '_token' => 'csrf'])
-        ->and($approved?->attributes['http.response.headers']['location'])->toBe(SensitiveData::CENSORED)
+        ->and(flareHeaders($approved->attributes ?? [], 'response')['location'])->toBe(SensitiveData::CENSORED)
+        ->and(json_encode($approved?->attributes))->not->toContain('the-code')
         ->and($lookup?->attributes['url.full'])->toBe('https://email.eu-west-1.amazonaws.com/v2/email/suppression/addresses/'.SensitiveData::CENSORED)
-        ->and($lookup?->attributes['http.request.headers'])->toBe(['Authorization' => SensitiveData::CENSORED, 'X-Amz-Security-Token' => SensitiveData::CENSORED]);
+        ->and(flareHeaders($lookup->attributes ?? []))->toBe(['authorization' => SensitiveData::CENSORED, 'x-amz-security-token' => SensitiveData::CENSORED]);
+});
+
+it('censors a webhook\'s key as Flare records it, keeping the other headers', function (): void {
+    $report = offlineFlare(FlareConfig::make('key'))->reporter->createReport(new RuntimeException('Failed.'));
+    $report->addAttributes(requestAttributes(Request::create('https://app.example.com/campaigns/webhooks/ses', 'POST', server: ['CONTENT_TYPE' => 'application/json', 'HTTP_X_CAMPAIGNS_WEBHOOK_KEY' => 'the-webhook-key', 'HTTP_X_TRACE' => 'kept'], content: '{"detail":{}}')));
+    (new CensorSensitiveData)->handle($report, fn (ReportFactory $report): ReportFactory => $report);
+
+    expect(flareHeaders($report->attributes))
+        ->toMatchArray(['x-campaigns-webhook-key' => SensitiveData::CENSORED, 'x-trace' => 'kept'])
+        ->and(json_encode($report->attributes))->not->toContain('the-webhook-key');
+});
+
+it('censors headers in either form Flare writes them, a list of values staying a list', function (array $attributes, array $censored): void {
+    $span = new Span('trace', 'span', null, 'Request', 1, 2, ['url.full' => 'https://app.example.com/mcp/campaigns/oauth/authorize', ...$attributes]);
+
+    CensorSensitiveData::span($span);
+
+    expect($span->attributes)->toBe(['url.full' => 'https://app.example.com/mcp/campaigns/oauth/authorize', ...$censored]);
+})->with([
+    'one attribute for all, before 3.7' => [
+        ['http.response.headers' => ['location' => ['https://claude.ai/?code=the-code'], 'x-trace' => ['kept']]],
+        ['http.response.headers' => ['location' => [SensitiveData::CENSORED], 'x-trace' => ['kept']]],
+    ],
+    'an attribute for each, from 3.7' => [
+        ['http.response.header.location' => ['https://claude.ai/?code=the-code'], 'http.response.header.x-trace' => ['kept'], 'http.request.header.location' => ['kept']],
+        ['http.response.header.location' => [SensitiveData::CENSORED], 'http.response.header.x-trace' => ['kept'], 'http.request.header.location' => ['kept']],
+    ],
+]);
+
+it('censors whole whatever may carry a secret when censoring fails', function (): void {
+    $broken = new class extends CensorSensitiveData
+    {
+        protected static function censor(array $attributes): array
+        {
+            throw new RuntimeException('Broken.');
+        }
+    };
+    $span = new Span('trace', 'span', null, 'Request', 1, 2, [
+        'url.path' => '/campaigns/u/'.FLARE_TOKEN,
+        'http.request.headers' => ['authorization' => 'Bearer secret-token'],
+        'http.request.header.authorization' => ['Bearer secret-token'],
+        'http.response.header.location' => ['https://claude.ai/?code=the-code'],
+        'http.request.method' => 'GET',
+    ]);
+
+    $broken::span($span);
+
+    expect($span->attributes)->toBe([
+        'url.path' => SensitiveData::CENSORED,
+        'http.request.headers' => SensitiveData::CENSORED,
+        'http.request.header.authorization' => [SensitiveData::CENSORED],
+        'http.response.header.location' => [SensitiveData::CENSORED],
+        'http.request.method' => 'GET',
+    ]);
 });
 
 it('censors a span\'s events, and leaves attributes it can\'t read as they are', function (): void {
