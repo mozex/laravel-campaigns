@@ -2,6 +2,23 @@
 
 All notable changes to `laravel-campaigns` will be documented in this file.
 
+## 1.2.1 - 2026-12-22
+
+### What's Changed
+
+* `campaigns:reconcile` no longer deadlocks with the send jobs on MySQL. While a campaign was sending, the database could stop either side: the reconciler, whose run then failed and was reported, or a send job. A send job stopped right after its email went out left that email `unknown` instead of `sent`. No email went out twice. The reconciler now finds those emails without locking them and changes them by id, and tries that again if it still meets a deadlock.
+* `CensorSensitiveData` censors headers again with `spatie/flare-client-php` 3.7 (out since 21 December 2026), which records each header under a name of its own. With 3.7 and an earlier version of this package, those headers reached Flare unless your app's own `censor.headers` list named them. Flare 3.6 was never affected.
+* If you run `ReconcileCampaignsAction` inside a database transaction of your own, a deadlock is now thrown to your code, so Laravel can retry the whole transaction. It used to be reported and passed over.
+* The Boost skill says that a list source's proof of an address is read only by `campaigns:sync-list`, so schedule it daily; that published views and language files need comparing after an update; and which scheduled tasks outrun the 5-minute grace of `spatie/laravel-schedule-monitor`.
+
+### Upgrading
+
+Run `composer update mozex/laravel-campaigns`. There's no migration.
+
+If you use `CensorSensitiveData` with `spatie/flare-client-php` 3.7 and take Amazon SES webhooks, the key in their `X-Campaigns-Webhook-Key` header may be in your Flare errors and traces, so change it after updating. Empty `CAMPAIGNS_SES_WEBHOOK_SECRET` first: while SES is your driver, EventBridge then keeps each event and tries again, for up to a day. Put the new value in your EventBridge connection, then in `CAMPAIGNS_SES_WEBHOOK_SECRET`. An event that arrives with a key that doesn't match is refused, and EventBridge doesn't send it again.
+
+**Full Changelog**: https://github.com/mozex/laravel-campaigns/compare/1.2.0...1.2.1
+
 ## 1.2.0 - 2026-12-16
 
 ### What's Changed
