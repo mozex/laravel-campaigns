@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 use Carbon\CarbonInterface;
 use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -84,6 +86,28 @@ class SmallReplayReconciler extends ReconcileCampaignsAction
     public const REPLAY_READ = 100;
 }
 
+/**
+ * The reconciler changing two messages an update.
+ */
+class SmallChunkReconciler extends ReconcileCampaignsAction
+{
+    protected const CHUNK = 2;
+}
+
+/**
+ * Ends the next updates of the messages as MySQL ends a deadlock's victim.
+ */
+function failWithDeadlocks(int $times): void
+{
+    DB::beforeExecuting(function (string $query, array $bindings) use (&$times): void {
+        if ($times > 0 && str_starts_with($query, 'update "campaign_messages"')) {
+            $times--;
+
+            throw new QueryException('testing', $query, $bindings, new PDOException('SQLSTATE[40001]: Serialization failure: 1213 Deadlock found when trying to get lock; try restarting transaction'));
+        }
+    });
+}
+
 beforeEach(function (): void {
     $this->travelTo(Carbon::parse('2026-03-02 12:00:00'));
 });
@@ -157,6 +181,109 @@ describe('queued messages whose job was lost', function (): void {
             ->and(fakeDriver()->sent())->toBe([])
             ->and(app(PumpCampaignsAction::class)->execute()->claimed)->toBe([$campaign->id => 3]);
     })->with('databases');
+
+    it('puts back every one, however many updates that takes', function (): void {
+        app()->bind(ReconcileCampaignsAction::class, SmallChunkReconciler::class);
+        $campaign = sendingCampaign(7);
+        $campaign->messages()->update(['status' => MessageStatus::Queued, 'claim_id' => (string) Str::uuid(), 'claimed_at' => now()->subHour()]);
+        $updates = 0;
+        DB::beforeExecuting(function (string $query) use (&$updates): void {
+            $updates += (int) str_starts_with($query, 'update "campaign_messages"');
+        });
+
+        expect(reconcile()->released)->toBe(7)
+            ->and($updates)->toBe(4)
+            ->and($campaign->messages()->where('status', MessageStatus::Pending)->count())->toBe(7);
+    });
+});
+
+describe('beside the send jobs', function (): void {
+    // One update over the status locked these rows too on MySQL, and
+    // deadlocked the jobs working on them.
+    it('never waits for a message a send job is working on', function (string $driver): void {
+        useDatabase($driver);
+        $campaign = sendingCampaign(5);
+        app(DriverManager::class)->swap('fake', new FakeDriver);
+        $ids = $campaign->messages()->orderBy('position')->pluck('id');
+        $set = fn (int $index, array $values): int => CampaignMessage::query()->whereKey($ids[$index])->update(['claim_id' => (string) Str::uuid(), 'driver' => 'fake', ...$values]);
+        $set(0, ['status' => MessageStatus::Queued, 'claimed_at' => now()->subHour()]);
+        $set(1, ['status' => MessageStatus::Queued, 'claimed_at' => now()]);
+        $set(2, ['status' => MessageStatus::Sending, 'claimed_at' => now(), 'sending_at' => now()]);
+        $set(3, ['status' => MessageStatus::Sending, 'claimed_at' => now()->subHour(), 'sending_at' => now()->subHour(), 'driver' => 'gone']);
+        $set(4, ['status' => MessageStatus::Sending, 'claimed_at' => now()->subDays(6), 'sending_at' => now()->subDays(6)]);
+
+        config()->set('database.connections.second', config("database.connections.{$driver}"));
+        $job = DB::connection('second');
+        $job->beginTransaction();
+        $job->table('campaign_messages')->whereIn('id', [$ids[1], $ids[2]])->lockForUpdate()->get();
+
+        DB::statement($driver === 'mysql' ? 'SET SESSION innodb_lock_wait_timeout = 1' : "SET lock_timeout = '1s'");
+
+        try {
+            $result = reconcile();
+        } finally {
+            $job->rollBack();
+            DB::purge('second');
+        }
+
+        expect($result->problems)->toBe([])
+            ->and($result->released)->toBe(1)
+            ->and($result->settled)->toBe(1)
+            ->and($ids->map(fn (int $id): MessageStatus => CampaignMessage::query()->findOrFail($id)->status)->all())
+            ->toBe([MessageStatus::Pending, MessageStatus::Queued, MessageStatus::Sending, MessageStatus::Unknown, MessageStatus::Unknown]);
+    })->with(['mysql', 'pgsql']);
+
+    it('leaves a message alone that moved on after its id was read', function (): void {
+        $campaign = sendingCampaign(2);
+        [$lost, $taken] = $campaign->messages()->orderBy('position')->get()->all();
+        $campaign->messages()->update(['status' => MessageStatus::Queued, 'claim_id' => (string) Str::uuid(), 'claimed_at' => now()->subHour()]);
+        $moved = false;
+        DB::beforeExecuting(function (string $query) use (&$moved, $taken): void {
+            if (! $moved && str_starts_with($query, 'update "campaign_messages"')) {
+                $moved = true;
+                DB::table('campaign_messages')->where('id', $taken->id)->update(['status' => MessageStatus::Sending, 'claimed_at' => now(), 'sending_at' => now()]);
+            }
+        });
+
+        expect(reconcile()->released)->toBe(1)
+            ->and($moved)->toBeTrue()
+            ->and($lost->refresh()->status)->toBe(MessageStatus::Pending)
+            ->and($taken->refresh()->status)->toBe(MessageStatus::Sending)
+            ->and($taken->claim_id)->not->toBeNull();
+    });
+
+    it('tries an update the database ended for a deadlock again, and reports only one that keeps failing', function (int $failures, int $released): void {
+        Exceptions::fake();
+        $campaign = sendingCampaign(1);
+        $campaign->messages()->update(['status' => MessageStatus::Queued, 'claim_id' => (string) Str::uuid(), 'claimed_at' => now()->subHour()]);
+        failWithDeadlocks($failures);
+
+        $result = reconcile();
+
+        expect($result->released)->toBe($released)
+            ->and($result->problems)->toHaveCount($released === 1 ? 0 : 1)
+            ->and($campaign->messages()->sole()->status)->toBe($released === 1 ? MessageStatus::Pending : MessageStatus::Queued);
+        Exceptions::assertReportedCount($released === 1 ? 0 : 1);
+    })->with(['once' => [1, 1], 'twice' => [2, 1], 'every time' => [3, 0]]);
+
+    it('leaves a deadlock inside the app\'s own transaction to that transaction', function (): void {
+        Exceptions::fake();
+        $campaign = sendingCampaign(1);
+        $campaign->messages()->update(['status' => MessageStatus::Queued, 'claim_id' => (string) Str::uuid(), 'claimed_at' => now()->subHour()]);
+        failWithDeadlocks(1);
+
+        // The app's transaction is tried again as a whole.
+        expect(DB::transaction(fn (): int => reconcile()->released, 2))->toBe(1)
+            ->and($campaign->messages()->sole()->status)->toBe(MessageStatus::Pending);
+
+        // An update that runs in no transaction of its own too.
+        $message = unclearMessage($campaign, 0, MessageStatus::Unknown, now()->subMinutes(61));
+        failWithDeadlocks(1);
+
+        expect(DB::transaction(fn (): int => reconcile()->lost, 2))->toBe(1)
+            ->and($message->refresh()->status)->toBe(MessageStatus::Failed);
+        Exceptions::assertNothingReported();
+    });
 });
 
 it('queues again an event left unprocessed for 15 minutes, for a day at most, a click after its delay', function (): void {

@@ -25,6 +25,8 @@ use Mozex\Campaigns\Models\TestSend;
 use Mozex\Campaigns\Sending\Drivers\DriverManager;
 use Mozex\Campaigns\Sending\Feedback;
 use Mozex\Campaigns\Sending\ReconcileResult;
+use Mozex\Campaigns\Support\DatabaseErrors;
+use PDOException;
 use Throwable;
 
 /**
@@ -109,6 +111,18 @@ class ReconcileCampaignsAction
      */
     protected const BATCH = 100;
 
+    /**
+     * How many messages one update of changeById() changes. MySQL reads the
+     * whole table instead of the ids once they are about a tenth of it, so
+     * a small number keeps that to small tables.
+     */
+    protected const CHUNK = 100;
+
+    /**
+     * How many times an update that meets a deadlock is tried.
+     */
+    protected const ATTEMPTS = 3;
+
     protected float $deadline = 0;
 
     protected int $stored = 0;
@@ -157,14 +171,46 @@ class ReconcileCampaignsAction
      */
     protected function releaseQueued(): int
     {
-        return CampaignMessage::query()
+        $lost = CampaignMessage::query()
             ->where('status', MessageStatus::Queued)
-            ->where('claimed_at', '<', now()->subSeconds(SendMessageJob::CLAIM_EXPIRES))
-            ->update([
-                'status' => MessageStatus::Pending,
-                ...CampaignMessage::UNCLAIMED,
-                'updated_at' => now(),
-            ]);
+            ->where('claimed_at', '<', now()->subSeconds(SendMessageJob::CLAIM_EXPIRES));
+
+        return $this->changeById($lost, [
+            'status' => MessageStatus::Pending,
+            ...CampaignMessage::UNCLAIMED,
+        ]);
+    }
+
+    /**
+     * Changes the messages the query finds, their ids read first without a
+     * lock, then updated by id, a chunk at a time. The update repeats the
+     * query's conditions, so a message that moved on in between is left
+     * alone.
+     *
+     * Never one update of the query itself: on MySQL that locks every
+     * message with the status, the ones send jobs are working on included,
+     * through the status index first and the row after, while a send job
+     * locks its row first and then moves it in that index. The two deadlock,
+     * and the one the database ends can be a send job whose email has gone.
+     * By id, the update locks the row first too, even where a small table is
+     * read whole.
+     *
+     * @param  Builder<CampaignMessage>  $messages
+     * @param  array<string, mixed>  $values
+     */
+    protected function changeById(Builder $messages, array $values): int
+    {
+        $ids = (clone $messages)->orderBy('id')->pluck('id')->all();
+        $changed = 0;
+
+        foreach (array_chunk($ids, static::CHUNK) as $chunk) {
+            $changed += $messages->getModel()->getConnection()->transaction(
+                fn (): int => (clone $messages)->whereKey($chunk)->update([...$values, 'updated_at' => now()]),
+                static::ATTEMPTS,
+            );
+        }
+
+        return $changed;
     }
 
     /**
@@ -201,12 +247,13 @@ class ReconcileCampaignsAction
      */
     protected function settleUnread(array $readers): int
     {
-        return CampaignMessage::query()
+        $unread = CampaignMessage::query()
             ->where('status', MessageStatus::Sending)
             ->where('sending_at', '<', now()->subSeconds(static::LOOK_AFTER))
             // NOT IN leaves out a null, so one is named on its own.
-            ->where(fn (Builder $query): Builder => $query->whereNull('driver')->orWhereNotIn('driver', $readers))
-            ->update(['status' => MessageStatus::Unknown, 'failure_reason' => SendFailure::Unclear->value, 'updated_at' => now()]);
+            ->where(fn (Builder $query): Builder => $query->whereNull('driver')->orWhereNotIn('driver', $readers));
+
+        return $this->changeById($unread, ['status' => MessageStatus::Unknown, 'failure_reason' => SendFailure::Unclear->value]);
     }
 
     /**
@@ -446,11 +493,12 @@ class ReconcileCampaignsAction
         $found = $lost = 0;
         $reach = now()->subDays($reader->logDays())->addHour();
 
-        CampaignMessage::query()
+        $pastReach = CampaignMessage::query()
             ->where('status', MessageStatus::Sending)
             ->where('driver', $name)
-            ->where('sending_at', '<', $reach)
-            ->update(['status' => MessageStatus::Unknown, 'failure_reason' => SendFailure::Unclear->value, 'updated_at' => now()]);
+            ->where('sending_at', '<', $reach);
+
+        $this->changeById($pastReach, ['status' => MessageStatus::Unknown, 'failure_reason' => SendFailure::Unclear->value]);
 
         $messages = CampaignMessage::query()
             ->whereIn('status', [MessageStatus::Sending, MessageStatus::Unknown])
@@ -528,18 +576,26 @@ class ReconcileCampaignsAction
 
     /**
      * Runs a step, keeping what it returns, or noting its failure as a
-     * problem and returning null.
+     * problem and returning null. A deadlock inside an app's own transaction
+     * is thrown on, whichever write met it: the database ended that
+     * transaction, so only the app can try it again.
      *
      * @template TResult
      *
      * @param  Closure(): TResult  $step
      * @return ?TResult
+     *
+     * @throws PDOException
      */
     protected function attempt(Closure $step): mixed
     {
         try {
             return $step();
         } catch (Throwable $exception) {
+            if (DatabaseErrors::isConcurrency($exception) && (new CampaignMessage)->getConnection()->transactionLevel() > 0) {
+                throw $exception;
+            }
+
             $this->problems[] = $this->problem($exception);
 
             return null;
