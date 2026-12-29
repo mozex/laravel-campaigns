@@ -96,7 +96,7 @@ A contact on a static list who's sunset this way gets no more campaigns, so they
 
 Give `lastDeliveredAt` (`last_delivered_at`) when the export says when the old service last delivered to an address. It proves the address takes mail, as a campaign's delivery does, for the [address checks](./address-checks.md#proof-that-mail-arrived). An open or click date (`last_opened_at`, `last_clicked_at`) proves it too: the old service's mail reached that address, whoever opened it. The latest of the three dates becomes the proof, and `get_subscriber` names it `import` for a delivery and `import_engaged` for an open or click.
 
-Leave all three empty for someone whose mail failed after the latest of them, when the export has a column for that. The file can't carry the later failure, so the address would read as proven when it's likely to bounce.
+An export often says when mail to someone last failed, too. If that came after the latest of these dates, the address would read as proven when it's likely to bounce. Give a hard bounce as `blocked` with `hard_bounce`. For any other failure, leave the three dates empty and put the latest open or click in `last_active_at`, which keeps the person's engagement and proves nothing.
 
 Proof only ever moves later, never lands on a row kept only for its opt-out or block, and is never the first email's date. It's about the address the row names: a run without a list proves the subscribers that already have that address and makes no row for proof alone. Dates the subscriber already holds prove nothing, since engagement moves with a person to a new address. Proof is written once the `1.1` migration has run, and left out before.
 

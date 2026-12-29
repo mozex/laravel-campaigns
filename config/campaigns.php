@@ -491,12 +491,14 @@ return [
      * are estimates to start from, not promises. "providers" is the rate by
      * the mailbox provider an address's name says ("other" for any not
      * named); "proven" replaces it for an address mail has reached lately,
-     * by provider in the same way (or one number for all of them), and
-     * never counts for more than it. "likely_share" is the percentage of it
-     * that applies to one the app knows a real person is behind, and
-     * "undeliverable" is for an address no mailbox can have. "reasons" are for a risky address, by what is
-     * against it, where that goes with more bounces than its provider; add
-     * your own checks' reasons here, or set one to null to drop it.
+     * by provider in the same way or as one number for all of them, and
+     * starts no higher than an address there without proof is rated.
+     * "likely_share" is the percentage of the provider's rate for one the
+     * app knows a real person is behind, and "undeliverable" is for an
+     * address no mailbox can have. "reasons" are for a risky address, by
+     * what is against it, where that goes with more bounces than its
+     * provider; add your own checks' reasons here, or set one to null to
+     * drop it.
      *
      * "validation" asks a paid service about single addresses, only those
      * unknown or risky and only when a person approves the number and the

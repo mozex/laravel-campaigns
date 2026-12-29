@@ -150,16 +150,28 @@ class BounceRates
     }
 
     /**
+     * The configured rate of the proven never starts above what an unproven
+     * address at the provider is rated now, the app's own results included:
+     * otherwise people whose list hardly bounced would be rated worse once
+     * their mail arrived. What the proven themselves showed counts whole.
+     *
      * @return array{rate: float, low: float, high: float, own_emails: int}
      */
     protected function rate(MailboxProvider $provider, AddressVerdict $verdict): array
     {
         $group = "{$provider->value}:{$verdict->value}";
 
-        return $this->rates[$group] ??= $this->blend(
-            static::configured($provider, $verdict),
-            $this->results[$group] ?? null,
-        );
+        if (isset($this->rates[$group])) {
+            return $this->rates[$group];
+        }
+
+        $configured = static::configured($provider, $verdict);
+
+        if ($verdict === AddressVerdict::Proven) {
+            $configured = min($configured, $this->rate($provider, AddressVerdict::Unknown)['rate']);
+        }
+
+        return $this->rates[$group] = $this->blend($configured, $this->results[$group] ?? null);
     }
 
     /**
@@ -200,15 +212,13 @@ class BounceRates
         ];
     }
 
-    /**
-     * The config's rate for a provider and a verdict. A proven address never
-     * takes more than an unproven one at its provider, so an app that
-     * lowered only its providers' rates doesn't have proof count against
-     * anyone.
-     */
     protected static function configured(MailboxProvider $provider, AddressVerdict $verdict): float
     {
         $rates = (array) config('campaigns.addresses.rates');
+
+        if ($verdict === AddressVerdict::Proven) {
+            return static::byProvider($rates['proven'] ?? null, $provider) ?? static::PROVEN_RATE;
+        }
 
         if ($verdict === AddressVerdict::Undeliverable) {
             return static::percent($rates['undeliverable'] ?? null) ?? static::UNDELIVERABLE_RATE;
@@ -216,11 +226,9 @@ class BounceRates
 
         $rate = static::byProvider((array) ($rates['providers'] ?? []), $provider) ?? static::PROVIDER_RATE;
 
-        return match ($verdict) {
-            AddressVerdict::Proven => min($rate, static::byProvider($rates['proven'] ?? null, $provider) ?? static::PROVEN_RATE),
-            AddressVerdict::Likely => $rate * (static::percent($rates['likely_share'] ?? null) ?? static::LIKELY_SHARE) / 100,
-            default => $rate,
-        };
+        return $verdict === AddressVerdict::Likely
+            ? $rate * (static::percent($rates['likely_share'] ?? null) ?? static::LIKELY_SHARE) / 100
+            : $rate;
     }
 
     /**

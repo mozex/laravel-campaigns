@@ -132,11 +132,28 @@ it('takes the proven rate by provider, or one number for every provider as a con
     'none' => [null, 2.0, 2.0, 2.0],
 ]);
 
-it('never takes a proven address for more likely to bounce than an unproven one at its provider', function (): void {
+it('never estimates a proven address above an unproven one at its provider until its own bounces say so', function (): void {
     config(['campaigns.addresses.rates.providers.other' => 1.2]);
 
     expect(rateOf(MailboxProvider::Other, AddressVerdict::Unknown)['rate'])->toBe(1.2)
         ->and(rateOf(MailboxProvider::Other, AddressVerdict::Proven)['rate'])->toBe(1.2);
+
+    // The app's own campaigns brought the unproven down, from the shipped rate.
+    config(['campaigns.addresses.rates.providers.other' => 8.0]);
+    $campaign = Campaign::factory()->create(['status' => CampaignStatus::Completed, 'started_at' => now()->subDays(3)]);
+    grouped($campaign, 'other:unknown', delivered: 1799, hard: 1);
+    Cache::flush();
+    $unknown = rateOf(MailboxProvider::Other, AddressVerdict::Unknown)['rate'];
+
+    expect($unknown)->toBe(round(100 * 17 / 2000, 3))
+        ->and(rateOf(MailboxProvider::Other, AddressVerdict::Proven))->rate->toBe($unknown)->own_emails->toBe(0)
+        ->and(rateOf(MailboxProvider::Gmail, AddressVerdict::Proven))->rate->toBe(0.1);
+
+    // What the proven themselves showed counts whole.
+    grouped($campaign, 'other:proven', delivered: 90, hard: 10);
+    Cache::flush();
+
+    expect(rateOf(MailboxProvider::Other, AddressVerdict::Proven))->rate->toBe(round(100 * (0.0085 * 200 + 10) / 300, 3))->own_emails->toBe(100);
 });
 
 it('keeps a published number for the proven whole, and fills a published map in from the defaults', function (mixed $published, mixed $merged): void {
@@ -156,9 +173,16 @@ it('has the docs state the rates the config ships', function (): void {
 
     expect($docs)->toContain($row('Gmail', $rates['providers']['gmail'], $rates['proven']['gmail']))
         ->toContain($row('Yahoo and AOL', $rates['providers']['yahoo'], $rates['proven']['yahoo']))
-        ->toContain($row('Outlook, Hotmail and iCloud', $rates['providers']['other'], $rates['proven']['microsoft']))
+        ->toContain($row('Outlook, Hotmail and iCloud', $rates['providers']['microsoft'] ?? $rates['providers']['other'], $rates['proven']['microsoft']))
         ->toContain($row('Everyone else, business domains included', $rates['providers']['other'], $rates['proven']['other']))
-        ->and($rates['proven']['apple'])->toBe($rates['proven']['microsoft']);
+        ->and($rates['proven']['apple'])->toBe($rates['proven']['microsoft'])
+        ->and($rates['providers']['apple'] ?? $rates['providers']['other'])->toBe($rates['providers']['microsoft'] ?? $rates['providers']['other'])
+        // "half the rate"
+        ->and($rates['likely_share'])->toBe(50);
+
+    foreach ($rates['reasons'] as $reason => $rate) {
+        expect($docs)->toContain("`{$reason}` {$rate}%");
+    }
 });
 
 it('lets the app\'s own results outweigh the configured rate as they add up', function (string $driver): void {
