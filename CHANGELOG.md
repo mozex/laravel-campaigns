@@ -2,6 +2,35 @@
 
 All notable changes to `laravel-campaigns` will be documented in this file.
 
+## 1.2.2 - 2026-12-29
+
+### What's Changed
+
+* The bounce forecast rates an address that mail has already reached (`proven`) by its mailbox provider: 0.1% at Gmail, Outlook, Yahoo and iCloud, and 2% everywhere else, business domains included. It used to expect 0.5% from all of them. The new numbers come from campaigns to real lists, and your own campaigns' results still replace them as they add up.
+* `campaigns.addresses.rates.proven` takes a number for each provider (`gmail`, `microsoft`, `yahoo`, `apple`, and `other` for the rest). One number for all of them still works.
+* The starting estimate of a proven address is never higher than that of an unproven one at the same provider, even when your own campaigns have brought the unproven one down.
+* The docs list every starting rate. They also say how to import someone whose mail failed after their last open or click: give a hard bounce as `blocked` with `hard_bounce`. For any other failure, leave `last_delivered_at`, `last_opened_at` and `last_clicked_at` empty and put the latest open or click in `last_active_at`.
+
+### Upgrading
+
+Run `composer update mozex/laravel-campaigns`. There's no migration.
+
+A draft that goes mostly to proven business addresses may now be forecast to pause where it wasn't before. The forecast only warns. In campaigns you start after updating, a group of proven addresses is held after fewer hard bounces than before at the four big providers, and after more at other domains. Campaigns already started keep their estimates.
+
+If your published `config/campaigns.php` has `'proven' => 0.5`, it keeps that number for every provider. To take the new rates, replace it with:
+
+```php
+'proven' => [
+    'gmail' => 0.1,
+    'microsoft' => 0.1,
+    'yahoo' => 0.1,
+    'apple' => 0.1,
+    'other' => 2.0,
+],
+
+```
+**Full Changelog**: https://github.com/mozex/laravel-campaigns/compare/1.2.1...1.2.2
+
 ## 1.2.1 - 2026-12-22
 
 ### What's Changed
