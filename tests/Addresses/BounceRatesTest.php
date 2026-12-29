@@ -102,7 +102,8 @@ it('takes the configured rate of the provider and the verdict until the app has 
         // A provider without a rate of its own takes the others'.
         ->and(rateOf(MailboxProvider::Microsoft, AddressVerdict::Unknown))->rate->toBe(8.0)
         ->and(rateOf(MailboxProvider::Yahoo, AddressVerdict::Likely))->rate->toBe(5.85)
-        ->and(rateOf(MailboxProvider::Yahoo, AddressVerdict::Proven))->rate->toBe(0.5)
+        ->and(rateOf(MailboxProvider::Yahoo, AddressVerdict::Proven))->rate->toBe(0.1)
+        ->and(rateOf(MailboxProvider::Other, AddressVerdict::Proven))->rate->toBe(2.0)
         ->and(rateOf(MailboxProvider::Gmail, AddressVerdict::Undeliverable))->rate->toBe(100.0);
 
     // Wilson's range around 5.6 of 200: 3.430 in the middle, 2.008 either side.
@@ -115,6 +116,49 @@ it('takes the configured rate of the provider and the verdict until the app has 
         ->and(rateOf(MailboxProvider::Gmail, AddressVerdict::Unknown))->rate->toBe(8.0)
         ->and(rateOf(MailboxProvider::Gmail, AddressVerdict::Proven))->rate->toBe(0.0)
         ->and(rateOf(MailboxProvider::Gmail, AddressVerdict::Undeliverable))->rate->toBe(100.0);
+});
+
+it('takes the proven rate by provider, or one number for every provider as a config published before had it', function (mixed $proven, float $gmail, float $microsoft, float $other): void {
+    config(['campaigns.addresses.rates.proven' => $proven]);
+
+    expect(rateOf(MailboxProvider::Gmail, AddressVerdict::Proven)['rate'])->toBe($gmail)
+        ->and(rateOf(MailboxProvider::Microsoft, AddressVerdict::Proven)['rate'])->toBe($microsoft)
+        ->and(rateOf(MailboxProvider::Other, AddressVerdict::Proven)['rate'])->toBe($other);
+})->with([
+    'one number' => [0.5, 0.5, 0.5, 0.5],
+    'a provider of its own, the others by "other"' => [['gmail' => 0.3, 'other' => 1.5], 0.3, 1.5, 1.5],
+    'one set to null, by "other" too' => [['gmail' => 0.3, 'microsoft' => null, 'other' => 1.5], 0.3, 1.5, 1.5],
+    'no "other"' => [['gmail' => 0.3], 0.3, 2.0, 2.0],
+    'none' => [null, 2.0, 2.0, 2.0],
+]);
+
+it('never takes a proven address for more likely to bounce than an unproven one at its provider', function (): void {
+    config(['campaigns.addresses.rates.providers.other' => 1.2]);
+
+    expect(rateOf(MailboxProvider::Other, AddressVerdict::Unknown)['rate'])->toBe(1.2)
+        ->and(rateOf(MailboxProvider::Other, AddressVerdict::Proven)['rate'])->toBe(1.2);
+});
+
+it('keeps a published number for the proven whole, and fills a published map in from the defaults', function (mixed $published, mixed $merged): void {
+    bootWithConfig(['campaigns' => ['addresses' => ['rates' => ['proven' => $published]]]]);
+
+    expect(config('campaigns.addresses.rates.proven'))->toEqual($merged)
+        ->and(config('campaigns.addresses.rates.providers.gmail'))->toBe(2.8);
+})->with([
+    'a number' => [0.5, 0.5],
+    'a map' => [['other' => 1], ['gmail' => 0.1, 'microsoft' => 0.1, 'yahoo' => 0.1, 'apple' => 0.1, 'other' => 1]],
+]);
+
+it('has the docs state the rates the config ships', function (): void {
+    $rates = config('campaigns.addresses.rates');
+    $docs = (string) file_get_contents(__DIR__.'/../../docs/lists-and-subscribers/address-checks.md');
+    $row = fn (string $who, int|float $first, int|float $proven): string => "| {$who} | {$first}% | {$proven}% |";
+
+    expect($docs)->toContain($row('Gmail', $rates['providers']['gmail'], $rates['proven']['gmail']))
+        ->toContain($row('Yahoo and AOL', $rates['providers']['yahoo'], $rates['proven']['yahoo']))
+        ->toContain($row('Outlook, Hotmail and iCloud', $rates['providers']['other'], $rates['proven']['microsoft']))
+        ->toContain($row('Everyone else, business domains included', $rates['providers']['other'], $rates['proven']['other']))
+        ->and($rates['proven']['apple'])->toBe($rates['proven']['microsoft']);
 });
 
 it('lets the app\'s own results outweigh the configured rate as they add up', function (string $driver): void {
@@ -248,7 +292,7 @@ describe('the risk of an address', function (): void {
     });
 
     it('takes mail that arrived over what is against the address, and knows nothing of one no check has read', function (): void {
-        expect(riskOf('info@company.io', ['address_state' => 'warn', 'address_reasons' => ['role'], 'proven_at' => now()->subWeek()]))->group()->toBe('other:proven')->chance->toBe(50)
+        expect(riskOf('info@company.io', ['address_state' => 'warn', 'address_reasons' => ['role'], 'proven_at' => now()->subWeek()]))->group()->toBe('other:proven')->chance->toBe(200)
             ->and(riskOf('sales@company.io', ['address_state' => 'warn', 'address_reasons' => ['role'], 'address_checked_at' => null]))->group()->toBe('other:unchecked')->chance->toBe(800)
             ->and(riskOf('jd@gmail.com', ['address_state' => 'fail', 'address_reasons' => ['gmail_name']]))->group()->toBe('gmail:undeliverable')->chance->toBe(10000);
     });

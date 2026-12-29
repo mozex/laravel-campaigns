@@ -38,6 +38,8 @@ use Mozex\Campaigns\Sending\Drivers\FakeSendOnlyDriver;
 beforeEach(function (): void {
     sendFromExample();
     config(['campaigns.driver' => 'fake', 'campaigns.enabled' => true, 'campaigns.addresses.rates.reasons.our_own' => 30]);
+    // One low rate for the proven, so they are the people a campaign goes well with, whatever the package ships.
+    config(['campaigns.addresses.rates.proven' => 0.5]);
     Domain::factory()->create(['domain' => 'company.io']);
 });
 

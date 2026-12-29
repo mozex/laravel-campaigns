@@ -115,7 +115,18 @@ Each recipient gets a chance of a hard bounce, from the provider their address n
 
 `forecast_campaign` adds the groups the bounces come from and, when the campaign may pause, the same forecast without the risky, the unchecked or another group, so you can see what leaving them out would buy.
 
-The rates start as estimates (`campaigns.addresses.rates`). Each campaign you send replaces them a little: once a day the package counts which emails were delivered and which bounced, by group, and lets those counts outweigh the estimate as they grow. A campaign's report then shows the hard bounces expected of each group beside the ones that came.
+The rates start as estimates, taken from campaigns to real lists (`campaigns.addresses.rates`):
+
+| Mailbox provider | Not proven | Proven |
+|---|---|---|
+| Gmail | 2.8% | 0.1% |
+| Yahoo and AOL | 11.7% | 0.1% |
+| Outlook, Hotmail and iCloud | 8% | 0.1% |
+| Everyone else, business domains included | 8% | 2% |
+
+A `likely` address takes half the rate of one that isn't proven. That half sits between two results: buyers the app had been emailing for a while bounced far less often, and buyers no email had reached before bounced nearly as often as strangers. Proof is what lowers a forecast, so let the package know which mail already arrived, from your app or your old service ([Proof that mail arrived](#proof-that-mail-arrived)). Proof counts for less at a business domain, where a proven address still bounced about twenty times as often as one at Gmail. Four of the reasons have rates of their own: `gibberish` 42%, `a_only` 39%, `short_name` 11% and `role` 9%.
+
+Each campaign you send replaces these estimates a little: once a day the package counts which emails were delivered and which bounced, by group, and lets those counts outweigh the estimate as they grow. A campaign's report then shows the hard bounces expected of each group beside the ones that came.
 
 `pause_chance` is `null` when nobody can tell. That happens when only addresses no check has read would cause the pause, which is the whole list until your first run, and when your driver hears nothing back from its service. The forecast leaves out your other campaigns on the same domain, and it can't see a closed mailbox any better than a check can. It refuses nothing: `start_campaign` repeats the warning, and the decision stays with you.
 

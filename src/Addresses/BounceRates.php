@@ -68,7 +68,7 @@ class BounceRates
     /** Rates when the config gives none, in percent. */
     protected const PROVIDER_RATE = 8.0;
 
-    protected const PROVEN_RATE = 0.5;
+    protected const PROVEN_RATE = 2.0;
 
     protected const LIKELY_SHARE = 50.0;
 
@@ -200,24 +200,38 @@ class BounceRates
         ];
     }
 
+    /**
+     * The config's rate for a provider and a verdict. A proven address never
+     * takes more than an unproven one at its provider, so an app that
+     * lowered only its providers' rates doesn't have proof count against
+     * anyone.
+     */
     protected static function configured(MailboxProvider $provider, AddressVerdict $verdict): float
     {
         $rates = (array) config('campaigns.addresses.rates');
-
-        if ($verdict === AddressVerdict::Proven) {
-            return static::percent($rates['proven'] ?? null) ?? static::PROVEN_RATE;
-        }
 
         if ($verdict === AddressVerdict::Undeliverable) {
             return static::percent($rates['undeliverable'] ?? null) ?? static::UNDELIVERABLE_RATE;
         }
 
-        $providers = (array) ($rates['providers'] ?? []);
-        $rate = static::percent($providers[$provider->value] ?? null) ?? static::percent($providers[MailboxProvider::Other->value] ?? null) ?? static::PROVIDER_RATE;
+        $rate = static::byProvider((array) ($rates['providers'] ?? []), $provider) ?? static::PROVIDER_RATE;
 
-        return $verdict === AddressVerdict::Likely
-            ? $rate * (static::percent($rates['likely_share'] ?? null) ?? static::LIKELY_SHARE) / 100
-            : $rate;
+        return match ($verdict) {
+            AddressVerdict::Proven => min($rate, static::byProvider($rates['proven'] ?? null, $provider) ?? static::PROVEN_RATE),
+            AddressVerdict::Likely => $rate * (static::percent($rates['likely_share'] ?? null) ?? static::LIKELY_SHARE) / 100,
+            default => $rate,
+        };
+    }
+
+    /**
+     * A provider's rate in a map of them, "other" standing for any it
+     * doesn't name, or the one number given for every provider.
+     */
+    protected static function byProvider(mixed $rates, MailboxProvider $provider): ?float
+    {
+        return is_array($rates)
+            ? static::percent($rates[$provider->value] ?? null) ?? static::percent($rates[MailboxProvider::Other->value] ?? null)
+            : static::percent($rates);
     }
 
     /**

@@ -287,6 +287,7 @@ it('plays a campaign as often as its bounces allow, however sure some of them ar
 ]);
 
 it('says what leaving each group out would change', function (): void {
+    config(['campaigns.addresses.rates.proven' => 0.5]);
     $rates = new BounceRates;
     $forecaster = people(forecaster(), 900, $rates->risk(MailboxProvider::Gmail, AddressVerdict::Proven), EngagementTier::Engaged);
     people($forecaster, 300, $rates->risk(MailboxProvider::Other, AddressVerdict::Risky, ['gibberish']), EngagementTier::Engaged);

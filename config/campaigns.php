@@ -491,9 +491,10 @@ return [
      * are estimates to start from, not promises. "providers" is the rate by
      * the mailbox provider an address's name says ("other" for any not
      * named); "proven" replaces it for an address mail has reached lately,
-     * "likely_share" is the percentage of it that applies to one the app
-     * knows a real person is behind, and "undeliverable" is for an address
-     * no mailbox can have. "reasons" are for a risky address, by what is
+     * by provider in the same way (or one number for all of them), and
+     * never counts for more than it. "likely_share" is the percentage of it
+     * that applies to one the app knows a real person is behind, and
+     * "undeliverable" is for an address no mailbox can have. "reasons" are for a risky address, by what is
      * against it, where that goes with more bounces than its provider; add
      * your own checks' reasons here, or set one to null to drop it.
      *
@@ -552,7 +553,13 @@ return [
                 'yahoo' => 11.7,
                 'other' => 8.0,
             ],
-            'proven' => 0.5,
+            'proven' => [
+                'gmail' => 0.1,
+                'microsoft' => 0.1,
+                'yahoo' => 0.1,
+                'apple' => 0.1,
+                'other' => 2.0,
+            ],
             'likely_share' => 50,
             'undeliverable' => 100,
             'reasons' => [
