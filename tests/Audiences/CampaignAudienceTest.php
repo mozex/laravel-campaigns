@@ -198,7 +198,8 @@ describe('the audience', function (): void {
 
         expect($messages->pluck('bounce_risk')->all())->toBe($played)
             ->and(array_count_values($played))->toHaveCount(2)
-            // In id order, and so the same whichever way the places went.
+            // Not simply by id, where a forecast and a freeze that both left
+            // the places out would agree too.
             ->and($messages->sortBy('subscriber_id')->pluck('bounce_risk')->all())->not->toBe($played);
     });
 

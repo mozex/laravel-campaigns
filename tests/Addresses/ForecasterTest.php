@@ -396,6 +396,33 @@ it('names only a hold back that fits once it is set, and judges a stretch at the
     expect($fits->invoke($level, 42_000, 6))->toBeTrue()->and($fits->invoke($level, 42_001, 6))->toBeFalse();
 });
 
+it('plays the verified order\'s places too where it leaves a group out or takes it for harmless', function (): void {
+    // Three groups whose mail the same servers take, so one stream.
+    $risks = [
+        chanceOf(10, AddressVerdict::Proven, MailboxProvider::Gmail),
+        chanceOf(200, AddressVerdict::Proven),
+        chanceOf(50, AddressVerdict::Proven, MailboxProvider::Yahoo),
+    ];
+    mt_srand(11);
+    $everyone = [0, 1, 2, ...array_map(fn (): int => mt_rand(0, 2), range(1, 57))];
+    $order = function (array $people, array $without = [], array $harmless = []) use ($risks): array {
+        $forecaster = forecaster(order: SendOrder::Verified);
+
+        foreach ($people as $group) {
+            $forecaster->add(EngagementTier::Silent, $risks[$group], MailboxProvider::Gmail);
+        }
+
+        return (new ReflectionMethod(Forecaster::class, 'inOrder'))->invoke($forecaster, $without, $harmless);
+    };
+    $others = array_values(array_filter($everyone, fn (int $group): bool => $group !== 1));
+
+    // Harmless, they keep their places; left out, the others take theirs
+    // as a campaign without them would give them.
+    expect($order($everyone, harmless: [1 => true]))->toBe(array_map(fn (int $chance): int => $chance === 200 ? 0 : $chance, $order($everyone)))
+        ->and($order($everyone, without: [1 => true]))->toBe($order($others))
+        ->and($order($others))->not->toBe(array_map(fn (int $group): ?int => $risks[$group]->chance, $others));
+});
+
 it('tells of the people sent alone under a hold back, and of everyone again once somebody joins', function (): void {
     $rates = new BounceRates;
     $forecaster = people(forecaster(order: SendOrder::Verified, holdBack: 3), 4000, $rates->risk(MailboxProvider::Gmail, AddressVerdict::Proven));

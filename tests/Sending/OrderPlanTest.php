@@ -164,11 +164,12 @@ it('spreads a run of ids evenly over their stream, and people alike at a regular
 
     // A quarter of the stream added in one go: 12 or 13 of any 50 when it
     // is spread as evenly as can be, all 50 in id order. The nearest step
-    // alone, without a look at its quotients, gives 28 to 50 here.
+    // alone, without a look at its quotients, bunches up to all 50 for most
+    // of these counts, and for a thousand only people at a regular distance.
     expect($most(fn (int $rank): bool => $rank >= 0.7 * $count && $rank < 0.95 * $count))->toBeLessThanOrEqual(16);
 
     // One in so many, as an app's ids may have it: no more bunched than
-    // chance would leave them, where the nearest step can give 48 of 50.
+    // chance would leave them, where the nearest step can give all 50.
     foreach ([2, 5, 10, 13, 21] as $every) {
         expect($most(fn (int $rank): bool => $rank % $every === 0))->toBeLessThanOrEqual((int) ceil(50 / $every) + 8);
     }
