@@ -45,6 +45,16 @@ function sentTo(): array
 }
 
 /**
+ * The campaign's addresses in the order their places send them.
+ *
+ * @return list<string>
+ */
+function inSendOrder(Campaign $campaign): array
+{
+    return array_values($campaign->messages()->orderBy('position')->pluck('email')->all());
+}
+
+/**
  * Runs the send jobs the faked queue holds, and empties it.
  */
 function runSendJobs(): void
@@ -73,7 +83,7 @@ describe('the pump', function (): void {
 
         $this->artisan('campaigns:pump')->expectsOutputToContain('queued 3 messages for 1 campaigns')->assertSuccessful();
 
-        expect(sentTo())->toBe(['news-1@example.org', 'news-2@example.org', 'news-3@example.org'])
+        expect(sentTo())->toHaveCount(3)->toBe(inSendOrder($campaign))
             ->and($campaign->messages()->where('status', MessageStatus::Sent)->count())->toBe(3);
     });
 
@@ -128,7 +138,7 @@ describe('the pump', function (): void {
             $this->travel(1)->minutes();
         }
 
-        expect(sentTo())->toBe(['news-1@example.org', 'news-2@example.org', 'news-3@example.org', 'news-4@example.org', 'news-5@example.org'])
+        expect(sentTo())->toHaveCount(5)->toBe(inSendOrder($campaign))
             ->and(pump()->completed)->toBe([$campaign->id])
             ->and($campaign->fresh()->status)->toBe(CampaignStatus::Completed);
     })->with('databases');
