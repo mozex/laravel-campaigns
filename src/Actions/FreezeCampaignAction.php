@@ -48,9 +48,10 @@ use Throwable;
  * The verified order (OrderPlan) places people by how many go in each
  * stream, so its freeze reads the audience twice: once as plain rows, as
  * the preview does, to plan, then as models to write, each person taking
- * the next place of their stream. Whoever the second read finds that the
- * first didn't (READ COMMITTED lets a row change between them) goes after
- * the last, or waits where their stream was cut. The approved count is of
+ * the place in their stream that their rank by id gives (OrderPlan::places()),
+ * so both reads go by id. Whoever the second read finds past a stream's
+ * count in the first (READ COMMITTED lets a row change between them) goes
+ * after the last, or waits where their stream was cut. The approved count is of
  * everyone before a hold back's cut, so both reads are held to it; the
  * messages written are recipient_count and those held back waiting_count.
  */
@@ -280,6 +281,7 @@ class FreezeCampaignAction
         $tiers = EngagementTier::cases();
         $providers = count(MailboxProvider::cases());
         $ranks = [];
+        $places = [];
         $rows = [];
         $now = now();
         $tierOf = Engagement::tiers();
@@ -288,7 +290,7 @@ class FreezeCampaignAction
         // After the last place the plan gives, for whoever it didn't count.
         $after = $plan === null ? 0 : array_sum($plan['kept']);
 
-        $count = CampaignAudience::for($campaign)->each(function (Subscriber $subscriber, array $lists, Risk $risk, MailboxProvider $turn) use ($campaign, $tiers, $providers, $plan, &$ranks, &$rows, &$waiting, &$after, &$groups, $now, $tierOf, $migrated, $keepsTier): void {
+        $count = CampaignAudience::for($campaign)->each(function (Subscriber $subscriber, array $lists, Risk $risk, MailboxProvider $turn) use ($campaign, $tiers, $providers, $plan, &$ranks, &$places, &$rows, &$waiting, &$after, &$groups, $now, $tierOf, $migrated, $keepsTier): void {
             $tier = $tierOf($subscriber);
 
             if ($plan === null) {
@@ -299,11 +301,14 @@ class FreezeCampaignAction
             } else {
                 $stream = OrderPlan::stream($tier, $risk, $turn);
                 $rank = $ranks[$stream] = ($ranks[$stream] ?? -1) + 1;
+                $counted = $plan['counts'][$stream] ?? 0;
                 $kept = $plan['kept'][$stream] ?? null;
-                $cut = $kept === null ? $plan['hold_back'] && $stream[0] === 'r' : $kept < $plan['counts'][$stream];
+                $cut = $kept === null ? $plan['hold_back'] && $stream[0] === 'r' : $kept < $counted;
+                // Past the first read's count there is no place to take.
+                $place = $rank < $counted ? ($places[$stream] ??= OrderPlan::places($counted))($rank) : null;
 
-                if ($kept !== null && $rank < $kept) {
-                    $position = (int) unpack('V', $plan['positions'][$stream], $rank * 4)[1];
+                if ($place !== null && $place < $kept) {
+                    $position = (int) unpack('V', $plan['positions'][$stream], $place * 4)[1];
                 } elseif ($cut) {
                     $waiting++;
 

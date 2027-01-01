@@ -141,6 +141,39 @@ it('holds back the rest beyond its expected bounces, lowest chance first, and an
         ->and(planned([streamOf(AddressVerdict::Unknown, 0) => 3], holdBack: 0)[1])->toBe([streamOf(AddressVerdict::Unknown, 0) => 3]);
 });
 
+it('gives each person of a stream one place', function (): void {
+    foreach ([...range(1, 400), 1_000, 3_795, 30_030] as $count) {
+        $places = array_map(OrderPlan::places($count), range(0, $count - 1));
+        sort($places);
+
+        expect($places)->toBe(range(0, $count - 1));
+    }
+});
+
+it('spreads a run of ids evenly over their stream, and people alike at a regular distance too', function (int $count): void {
+    $most = function (Closure $marked) use ($count): int {
+        $order = OrderPlan::placed(array_map(fn (int $rank): int => $marked($rank) ? 1 : 0, range(0, $count - 1)));
+        $among = $most = array_sum(array_slice($order, 0, 50));
+
+        for ($at = 50; $at < $count; $at++) {
+            $most = max($most, $among += $order[$at] - $order[$at - 50]);
+        }
+
+        return $most;
+    };
+
+    // A quarter of the stream added in one go: 12 or 13 of any 50 when it
+    // is spread as evenly as can be, all 50 in id order. The nearest step
+    // alone, without a look at its quotients, gives 28 to 50 here.
+    expect($most(fn (int $rank): bool => $rank >= 0.7 * $count && $rank < 0.95 * $count))->toBeLessThanOrEqual(16);
+
+    // One in so many, as an app's ids may have it: no more bunched than
+    // chance would leave them, where the nearest step can give 48 of 50.
+    foreach ([2, 5, 10, 13, 21] as $every) {
+        expect($most(fn (int $rank): bool => $rank % $every === 0))->toBeLessThanOrEqual((int) ceil(50 / $every) + 8);
+    }
+})->with([1_000, 3_795, 30_185, 224_925]);
+
 it('plans a million people at once, the rest\'s places compared in whole numbers', function (): void {
     $counts = [
         streamOf(AddressVerdict::Proven, turn: MailboxProvider::Gmail) => 600_000,

@@ -262,9 +262,10 @@ class Forecaster
     }
 
     /**
-     * The verified order's places, for the freeze: each stream's, packed as
-     * unsigned 32-bit numbers in the order its people were added, with how
-     * many of each stream were added and how many of them go.
+     * The verified order's positions, for the freeze: each stream's, packed
+     * as unsigned 32-bit numbers by place in the stream (OrderPlan::places()
+     * gives a person's), with how many of each stream were added and how
+     * many of them go.
      *
      * @return array{positions: array<string, string>, counts: array<string, int>, kept: array<string, int>}
      */
@@ -729,7 +730,7 @@ class Forecaster
                     continue;
                 }
 
-                $codes = array_values((array) unpack('v*', $this->codes[$stream]));
+                $codes = OrderPlan::placed(array_values((array) unpack('v*', $this->codes[$stream])));
 
                 for ($at = $going; $at < count($list); $at++) {
                     $this->sent[$codes[$at]]--;
@@ -744,8 +745,9 @@ class Forecaster
     }
 
     /**
-     * The verified order's chances by OrderPlan for a hold back, with which
-     * go to the rest ("1") and which to the safe ("0").
+     * The verified order's chances by OrderPlan for a hold back, each
+     * stream's by the places its people take, with which go to the rest
+     * ("1") and which to the safe ("0").
      *
      * @param  array<int, true>  $without
      * @param  array<int, true>  $harmless
@@ -756,7 +758,10 @@ class Forecaster
         $chances = [];
 
         foreach (array_keys($this->chances) as $stream) {
-            $chances[$stream] = $this->chancesOf($stream, $without, $harmless);
+            $list = $this->chancesOf($stream, $without, $harmless);
+            // Chances all alike read the same in any order, which spares a
+            // large audience most of the work at each new plan.
+            $chances[$stream] = $list === [] || min($list) === max($list) ? $list : OrderPlan::placed($list);
         }
 
         $counts = array_map(count(...), $chances);

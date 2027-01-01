@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Arr;
 use Mozex\Campaigns\Actions\StartCampaignAction;
+use Mozex\Campaigns\Addresses\Forecaster;
 use Mozex\Campaigns\Addresses\Risk;
 use Mozex\Campaigns\Audiences\AudienceDefinition;
 use Mozex\Campaigns\Audiences\CampaignAudience;
@@ -172,6 +173,56 @@ describe('the audience', function (): void {
         'the verified order, holding back' => [SendOrder::Verified, 1.5],
         'the engagement order' => [SendOrder::Engagement, null],
     ]);
+
+    it('plays each person\'s chance at the very place the freeze gives them', function (): void {
+        $this->freezeTime();
+        $list = CampaignList::factory()->create();
+        // Google takes the business domain's mail, so its people share the
+        // Gmail addresses' stream at twenty times their chance.
+        Domain::factory()->create(['domain' => 'company.io', 'mail_provider' => 'gmail']);
+        mt_srand(3);
+
+        foreach (range(1, 50) as $i) {
+            subscriberOn([$list], ['email' => "p{$i}@".(mt_rand(0, 2) ? 'gmail.com' : 'company.io')])->forceFill([
+                'address_state' => 'pass', 'address_reasons' => [], 'address_checked_at' => now(),
+                'proven_at' => now()->subDays(3), 'proven_by' => 'delivered',
+            ])->save();
+        }
+
+        $campaign = Campaign::factory()->create(['target_lists' => [$list->id], 'send_order' => SendOrder::Verified]);
+        Revision::factory()->of($campaign)->withContent()->create();
+        $played = (new ReflectionMethod(Forecaster::class, 'inOrder'))->invoke(CampaignAudience::for($campaign)->forecaster(), [], []);
+
+        app(StartCampaignAction::class)->execute($campaign, 50);
+        $messages = CampaignMessage::query()->orderBy('position')->get();
+
+        expect($messages->pluck('bounce_risk')->all())->toBe($played)
+            ->and(array_count_values($played))->toHaveCount(2)
+            // In id order, and so the same whichever way the places went.
+            ->and($messages->sortBy('subscriber_id')->pluck('bounce_risk')->all())->not->toBe($played);
+    });
+
+    it('tells the groups of whom a hold back leaves waiting as the freeze leaves them', function (): void {
+        $this->freezeTime();
+        $list = CampaignList::factory()->create();
+
+        // One stream, its chance the same, half of it read by no check.
+        foreach (range(1, 40) as $i) {
+            subscriberOn([$list], ['email' => "p{$i}@gmail.com"])->forceFill($i > 20 ? [] : ['address_state' => 'pass', 'address_reasons' => [], 'address_checked_at' => now()])->save();
+        }
+
+        $campaign = Campaign::factory()->create(['target_lists' => [$list->id], 'send_order' => SendOrder::Verified, 'order_settings' => ['hold_back' => 0.42]]);
+        Revision::factory()->of($campaign)->withContent()->create();
+        $forecaster = CampaignAudience::for($campaign)->forecaster();
+        $forecaster->forecast();
+        $sent = array_filter($forecaster->byVerdict(sent: true));
+
+        app(StartCampaignAction::class)->execute($campaign, 40);
+
+        expect($sent)->toHaveCount(2)
+            ->and(array_sum($sent))->toBe(15)
+            ->and(CampaignMessage::query()->pluck('risk_group')->countBy(fn (string $group): string => explode(':', $group)[1])->sortKeys()->all())->toBe(collect($sent)->sortKeys()->all());
+    });
 
     it('forecasts at the pace its sending domain\'s cap leaves', function (): void {
         $list = CampaignList::factory()->create();

@@ -21,13 +21,15 @@ Each campaign keeps the order it was created with, `send_order` in its settings.
 
 **Verified.** The people mail has reached lately go first (proven), then those your app knows a real person is behind (likely), each group engaged readers first. Everyone else, the addresses nobody has proved yet, is spread evenly through the campaign once its first day is done, so the first day warms the domain up on good mail and no stretch of emails bunches the riskiest addresses. Mailbox providers are spread in proportion to their numbers rather than in strict turns, so the small ones aren't used up early, and a business domain hosted by Google or Microsoft counts as that provider (its mail servers say so after an [address check](../lists-and-subscribers/address-checks.md)).
 
+People added together don't go out together. Inside each group they're spread by when they were added, so if 200 contacts you imported last week turn out to be half dead, their bounces fall across the campaign instead of in its last few hundred emails.
+
 The spread is by expected hard bounces: someone at 12% takes four times the room of someone at 3%. `risk_budget` (0.5) is the share of what pauses a stretch of emails those bounces may reach. The order never moves anyone for it; the [forecast](../lists-and-subscribers/address-checks.md#the-bounce-forecast) answers `fits_budget` and, when the campaign may pause, names a `hold_back` that would fit.
 
 **Holding back.** `hold_back` is how many expected hard bounces of the people neither proven nor likely a campaign may carry. The freeze takes them lowest chance first up to that number, and the rest wait for a later campaign; nobody is told. The approved count is everyone before the cut, the campaign's `recipient_count` is the emails it sends, and `waiting_count` is the people it held back. It's off by default. Set before your first address check, it holds back nearly everyone, since nobody is proven yet.
 
 **Held groups.** While a campaign sends, in either order, a group of addresses bouncing well above its estimate waits until someone releases it ([Held groups](./feedback.md#held-groups)). `hold_groups` in its `order_settings` turns that off for one campaign.
 
-**Engagement.** The order every campaign had before 1.2: engaged, active, then silent, the mailbox providers taking turns by the address's own name within each. A campaign made before 1.2 keeps it, and any campaign can choose it with `send_order: engagement`.
+**Engagement.** The order every campaign had before 1.2: engaged, active, then silent, the mailbox providers taking turns by the address's own name within each. Inside a provider's turn people go in the order they were added, so a bad import still bounces in one stretch. A campaign made before 1.2 keeps it, and any campaign can choose it with `send_order: engagement`.
 
 `get_campaign_status` says in one line which order a campaign uses and how many it held back.
 

@@ -19,8 +19,11 @@ use SplPriorityQueue;
  * then places each person it writes by their stream and their place in it,
  * and the forecast plays the chances it kept in the same order.
  *
- * A stream is the people who go out alike, taken in id order. The safe are
- * those mail has reached lately (proven), then those a real person is known
+ * A stream is the people who go out alike. Inside one they go spread by id
+ * (places()), never in id order: people added together, an import's above
+ * all, hold ids in a row, and a bad batch of them would bounce in one stretch
+ * that nobody foresaw, since the forecast takes a stream's people to be
+ * alike. The safe are those mail has reached lately (proven), then those a real person is known
  * to be behind (likely); inside each, the engagement tiers in order, and
  * inside a tier the mailbox providers whose servers take the mail spread in
  * proportion to their numbers, so no provider is used up early and none
@@ -56,6 +59,17 @@ class OrderPlan
      * The place of a chance nobody can give, after every chance.
      */
     protected const NO_CHANCE = self::CERTAIN + 1;
+
+    /**
+     * The step between two neighbours' places in a stream, as a share of
+     * it: the golden ratio's, which keeps any run of steps spread evenly.
+     */
+    protected const STEP = 0.6180339887498949;
+
+    /**
+     * How far from that share the whole numbers tried for a step reach.
+     */
+    protected const STEP_REACH = 16;
 
     /**
      * The stream a person goes out in.
@@ -103,6 +117,86 @@ class OrderPlan
         static::merge($safeOrder, $safeTotal - $first, static::rest($rest), $rest, $emit);
 
         return $kept;
+    }
+
+    /**
+     * The place each person of a stream takes in it, from their rank by id:
+     * one each, and any run of ids spread evenly over the whole stream. The
+     * freeze and the forecast both go by it, so they agree on who goes
+     * where. Only ranks below the count have a place.
+     *
+     * @return Closure(int): int
+     */
+    public static function places(int $count): Closure
+    {
+        $step = static::step($count);
+
+        return static fn (int $rank): int => $rank * $step % $count;
+    }
+
+    /**
+     * A stream's people, listed by id, in the order they go.
+     *
+     * @template TPerson
+     *
+     * @param  list<TPerson>  $people
+     * @return list<TPerson>
+     */
+    public static function placed(array $people): array
+    {
+        $place = static::places(count($people));
+        $placed = $people;
+
+        foreach ($people as $rank => $person) {
+            $placed[$place($rank)] = $person;
+        }
+
+        return array_values($placed);
+    }
+
+    /**
+     * The step for a stream of this many: a whole number near STEP of it
+     * that shares no factor with it, so every place is taken once, and of
+     * those the one whose largest quotient in Euclid's algorithm is the
+     * smallest. A large quotient means that the step is almost a simple
+     * fraction of the stream, where a run of ids would still land in
+     * blocks, as the nearest number alone does for some counts.
+     */
+    protected static function step(int $count): int
+    {
+        $middle = (int) round($count * static::STEP);
+        $best = 1;
+        $least = PHP_INT_MAX;
+
+        for ($away = 0; $away <= static::STEP_REACH; $away++) {
+            foreach ([$middle + $away, $middle - $away] as $step) {
+                $largest = $step > 0 && $step < $count ? static::largestQuotient($count, $step) : null;
+
+                if ($largest !== null && $largest < $least) {
+                    [$best, $least] = [$step, $largest];
+                }
+            }
+        }
+
+        return $best;
+    }
+
+    /**
+     * The largest quotient Euclid's algorithm meets on two numbers, or null
+     * when they share a factor. The last counts one less, since a fraction's
+     * last quotient can always be written as one less and a 1.
+     */
+    protected static function largestQuotient(int $count, int $step): ?int
+    {
+        $largest = 0;
+
+        while ($step > 0) {
+            $left = $count % $step;
+            $largest = max($largest, intdiv($count, $step) - ($left === 0 ? 1 : 0));
+            [$count, $step] = [$step, $left];
+        }
+
+        return $count === 1 ? $largest : null;
     }
 
     /**

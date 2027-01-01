@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Collection;
 use Mozex\Campaigns\Actions\CreateCampaignAction;
 use Mozex\Campaigns\Actions\DuplicateCampaignAction;
 use Mozex\Campaigns\Actions\FreezeCampaignAction;
@@ -210,6 +211,71 @@ describe('freezing in the verified order', function (): void {
             ->and(array_unique($positions))->toHaveCount(4)
             ->and(array_key_last($positions))->toBe('moving@company.io');
     });
+
+    it('writes whoever moved into a stream it had counted, and nobody in another\'s place', function (?float $holdBack, int $sent): void {
+        $this->freezeTime();
+        $campaign = orderedCampaign(['order_settings' => ['hold_back' => $holdBack]]);
+        // The lowest id, so everyone of the stream it moves into comes a
+        // rank later than the plan counted them.
+        $moving = reader('moving@gmail.com', ['proven_at' => now()->subDays(3), 'proven_by' => 'delivered']);
+
+        foreach (range(1, 10) as $i) {
+            reader("unknown{$i}@gmail.com");
+        }
+
+        app()->bind(FreezeCampaignAction::class, fn () => new class(app(ContentRules::class), $moving) extends FreezeCampaignAction
+        {
+            public function __construct(ContentRules $rules, protected Subscriber $moving)
+            {
+                parent::__construct($rules);
+            }
+
+            protected function plan(Campaign $campaign, int $expected, ?BounceRates $rates): ?array
+            {
+                $plan = parent::plan($campaign, $expected, $rates);
+                $this->moving->forceFill(['proven_at' => null, 'proven_by' => null])->save();
+
+                return $plan;
+            }
+        });
+
+        app(StartCampaignAction::class)->execute($campaign, 11);
+        $positions = CampaignMessage::query()->orderBy('position')->pluck('position', 'email')->all();
+
+        expect($campaign->fresh())->status->toBe(CampaignStatus::Sending)->recipient_count->toBe($sent)->waiting_count->toBe(11 - $sent)
+            ->and($positions)->toHaveCount($sent)
+            ->and(array_unique($positions))->toHaveCount($sent);
+
+        // The last by id has no place left: after everyone, or waiting.
+        $holdBack === null
+            ? expect(array_key_last($positions))->toBe('unknown10@gmail.com')
+            : expect($positions)->not->toHaveKey('unknown10@gmail.com');
+    })->with([
+        'everyone goes' => [null, 11],
+        // 0.14 expected bounces at 2.8% each.
+        'five of the stream go' => [0.14, 5],
+    ]);
+
+    it('spreads people added together over the campaign, whom a hold back takes too', function (?float $holdBack, int $sent): void {
+        $this->freezeTime();
+        $campaign = orderedCampaign(['order_settings' => ['hold_back' => $holdBack]]);
+
+        foreach (range(1, 40) as $i) {
+            reader(($i > 30 ? 'imported' : 'joined')."{$i}@gmail.com");
+        }
+
+        app(StartCampaignAction::class)->execute($campaign, 40);
+        $emails = CampaignMessage::query()->orderBy('position')->pluck('email');
+        $imported = $emails->chunk((int) ceil($sent / 2))->map(fn (Collection $half): int => $half->filter(fn (string $email): bool => str_starts_with($email, 'imported'))->count())->all();
+
+        // The last ten ids, a quarter of everyone: a quarter of each half.
+        expect($emails)->toHaveCount($sent)
+            ->and($imported)->toHaveCount(2)->each->toBeGreaterThanOrEqual((int) floor($sent / 8))->toBeLessThanOrEqual((int) ceil($sent / 8) + 1);
+    })->with([
+        'everyone goes' => [null, 40],
+        // 0.56 expected bounces at 2.8% each.
+        'half of them go' => [0.56, 20],
+    ]);
 
     it('leaves waiting whoever moved into the rest between its two reads while it holds people back', function (): void {
         $this->freezeTime();
